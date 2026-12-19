@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.claude/settings.local.json
+
+# local builds of cmd/* at the repo root
+/api
+/mcp
+/projector

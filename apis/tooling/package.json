@@ -1,0 +1,9 @@
+{
+  "name": "workforce-scheduling-api-lint-tooling",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned devDependency for the api-lint CI job (Spectral): CI runs `npm ci --prefix apis/tooling` against the committed package-lock.json instead of an unpinned global `npm install -g` (repo_lint R13). scripts/new-service.sh renames the package to <service>-api-lint-tooling; the Dependabot npm entry for /apis/tooling keeps the pin moving.",
+  "devDependencies": {
+    "@stoplight/spectral-cli": "6.17.1"
+  }
+}
