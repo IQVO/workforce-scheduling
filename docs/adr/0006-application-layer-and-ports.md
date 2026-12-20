@@ -30,7 +30,9 @@ they must be able to start from this contract without reading the use cases.
    events together. Queries run outside a unit of work.
 4. **Optimistic concurrency by version.** `Save(aggregate, expectedVersion)` inserts when the expected version is 0 and
    otherwise updates only the row still holding that version. A stale version, or an insert of a key that exists, is
-   `calendar.ErrConcurrentUpdate`; the caller may retry from a fresh load. A second shift with the natural key (site,
+   `calendar.ErrConcurrentUpdate`; the caller may retry from a fresh load. Inserting an id that exists again for the very
+   same shift (same natural key too) trips both guards, and an adapter may report either sentinel; inserting an existing
+   id for a shift with another natural key can only be the id that clashes, and is always `ErrConcurrentUpdate`. A second shift with the natural key (site,
    local date, shift code) of another is `calendar.ErrShiftAlreadyScheduled`, whether the first shift is cancelled or
    not: a cancelled shift keeps its key. The use cases look the key up first to give an early, specific refusal; the
    repository enforces it as the backstop for a race.
@@ -52,18 +54,31 @@ they must be able to start from this contract without reading the use cases.
    `usecases.ErrInvalidListQuery` for a bad limit, status or cursor.
 9. **Keyset paging.** Shifts list in the order (local date, start instant, id) ascending. The page cursor is opaque to
    callers (a token holding that sort key); a page holds at most 500 rows and the default is 100.
+   The local date is compared before the instant: a shift dated the 22nd that starts at an earlier instant than one
+   dated the 21st still sorts after it.
 10. **The in-memory twin is for tests only.** `internal/adapters/outbound/memory` implements every port, and a fixed
     clock and a sequential id generator for tests. A runtime binary never imports it (the runtime fitness test fails a
     `cmd/` file that does). The real clock and the real id generator, a UUIDv7 built per RFC 9562 from the system clock
-    and `crypto/rand`, live in `internal/adapters/outbound/system`, which a binary may import.
+    and `crypto/rand`, live in `internal/adapters/outbound/system`, which a binary may import. Ids minted inside one millisecond have no order among
+    themselves (the random bits decide) and the clock may step back; only ids of different milliseconds sort by time.
+    Nothing relies on it: the id is the last tiebreak of the keyset, not a creation order.
 11. **The repository contract is the adapter obligation.** `internal/testing/repocontract` is one suite run against the
     twin and, in the next change, against Postgres on a real database. It covers: misses as `ErrNotFound`; the insert
-    and the version guard; the natural key, including a cancelled shift holding it; keyset paging in order, without a
-    duplicate or a skip when rows are inserted between pages, ties on the start instant broken by id; every filter;
-    shift codes ordering bytewise (a Postgres column needs the `C` collation); the round trip of a shift with the same
-    instants and the same zone offset, for a night shift in `America/Sao_Paulo` (-03:00), in `Europe/Lisbon` and in a
-    zone with a half-hour offset (the consequence of ADR 0005: the offset is stored beside the instants); and a unit of
-    work that fails leaving no row and no event. An adapter that does not pass it is not finished.
+    and the version guard; the natural key, including a cancelled shift holding it; keyset paging in order (local date
+    first, then the instant, not the wall-clock reading, then the id), without a duplicate or a skip when rows are
+    inserted between pages; every filter; shift codes ordering bytewise (a Postgres column needs the `C` collation); the
+    round trip of a shift with the same instants and the offset of each instant, for a night shift in
+    `America/Sao_Paulo` (-03:00), in `Europe/Lisbon` and in a zone with a half-hour offset, and for a Lisbon night shift
+    that spans a daylight saving change, whose start and end carry different offsets (the consequence of ADR 0005: the
+    offset of each instant is stored beside it, so an adapter keeps two offsets per shift, not one); eight writers
+    racing on one natural key (one wins, the rest get `ErrShiftAlreadyScheduled`), writers serialised by `GetForUpdate`
+    (none refused) and writers saving a stale version (one wins, the rest get `ErrConcurrentUpdate`); events read back
+    in the order they were appended; a unit of work that fails or panics leaving no row and no event while keeping what
+    earlier units committed. An adapter that does not pass it is not finished.
+12. **A change that changes nothing is refused or accepted, by command.** `RescheduleShift` to the window and breaks the
+    shift already has returns `calendar.ErrNoChange` to the caller: nothing is saved, no event is appended and the
+    version does not move. `RedefinePattern` with a definition identical to the current one succeeds and bumps the
+    version. The HTTP adapter maps the two as its own decision; the use cases do not hide either behind a success.
 
 ## Consequences
 
@@ -73,6 +88,18 @@ they must be able to start from this contract without reading the use cases.
 - Retrying a conflict is the caller's choice: the use cases return `ErrConcurrentUpdate` and do not loop.
 - The pattern lock taken while scheduling serialises scheduling against a redefinition or retirement of the same
   pattern, so a shift records the pattern version it was built from.
+- A `DeclareShift` that inserts the natural key a `ScheduleRange` is about to insert, between the range's lookup and its
+  save, makes the whole range fail with `ErrShiftAlreadyScheduled`: all-or-nothing keeps the store consistent and a
+  retry then reports that date as skipped. `DeclareShift` takes no pattern lock, so it does not wait for the range.
+- The Postgres change must make its `UnitOfWork` roll back when the function passed to `Do` panics and let the panic
+  continue to the caller, as the twin does; `system.IdGenerator` panics when the system has no entropy, so a panic
+  inside a unit of work is a real path, not a theoretical one.
+- The Postgres change must run the whole repository contract, concurrency cases included, against a real database, not
+  only the single-threaded cases: a lookup followed by an insert, or a lock request that takes no row lock, passes the
+  single-threaded cases and fails the concurrent ones.
+- The Postgres change must store the offset of the start and the offset of the end beside the two `timestamptz`
+  values, as two columns, and rebuild each instant with its own offset; a `timestamptz` alone drops the offset, and one
+  offset per shift corrupts a night shift that spans a daylight saving change.
 - The HTTP adapter, the outbox encoding and the Postgres adapter are separate changes that implement the ports above
   and map the errors of decision 8 to problem types.
 

@@ -5,8 +5,10 @@
 // The suite is split by concern to stay under the fleet's 300-line code cap: this file holds the
 // harness and the shared builders; patterns_contract.go the pattern repository;
 // shifts_contract.go the shift repository's keys and version guard; paging_contract.go the
-// keyset listing and its filters; fidelity_contract.go the snapshot round trip across zones;
-// uow_contract.go the unit of work and the event sink.
+// keyset listing and its filters; order_contract.go what the listing sorts by;
+// fidelity_contract.go the snapshot round trip across zones and offset changes;
+// concurrency_contract.go racing writers; uow_contract.go the unit of work, its panics and the
+// event sink.
 package repocontract
 
 import (
