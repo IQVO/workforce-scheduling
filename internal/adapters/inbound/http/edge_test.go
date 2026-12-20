@@ -82,6 +82,9 @@ func TestNULAnywhereIsAClientErrorBeforeTheKeyIsRecorded(t *testing.T) {
 	if a := f.withKey("POST", "/sites/WH1/shift-patterns", dayPattern, "nul-NUL escape in the body"); a.header.Get("Idempotency-Replayed") != "" || a.status != 201 {
 		t.Fatalf("a request rejected for a NUL recorded its key: %d %v", a.status, a.header)
 	}
+	if a := f.withKey("POST", "/sites/WH1/shift-patterns", strings.Replace(dayPattern, "DAY", "NITE", 1), "nul-raw NUL in the body"); a.header.Get("Idempotency-Replayed") != "" || a.status != 201 {
+		t.Fatalf("a request rejected for a raw NUL recorded its key: %d %v", a.status, a.header)
+	}
 }
 
 func TestBadPercentEncodingInTheQueryIsRefused(t *testing.T) {

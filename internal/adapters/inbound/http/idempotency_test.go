@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestKeyIsRequiredOnEveryPostAndPutAndValidated(t *testing.T) {
 			t.Fatalf("%s %s without a key = %d %s", op.method, op.target, a.status, a.body)
 		}
 	}
-	for name, key := range map[string]string{"too long": strings.Repeat("k", 129), "control character": "a\tb", "non ASCII": "chave-é", "DEL": "a\x7fb"} {
+	for name, key := range map[string]string{"too long": strings.Repeat("k", 129), "control character": "a\tb", "non ASCII": "chave-é", "DEL": "a\x7fb", "unit separator": "a\x1fb"} {
 		if a := f.withKey("POST", "/sites/WH1/shift-patterns", dayPattern, key); a.status != 400 || a.slug(t) != "idempotency-key-invalid" {
 			t.Fatalf("key %s = %d %s", name, a.status, a.body)
 		}
@@ -198,5 +199,24 @@ func TestEveryCommandRouteIsWrappedByTheKeyMiddleware(t *testing.T) {
 		if isWrite != keyed {
 			t.Errorf("%s %s: write=%v keyed=%v", op.Method, op.Pattern, isWrite, keyed)
 		}
+	}
+}
+
+// The middleware is generic over the route: the same key and path under another method is a
+// different request.
+func TestTheFingerprintIncludesTheMethod(t *testing.T) {
+	f := newFixture(t)
+	h := inboundhttp.KeyMiddleware(f.store.Idempotency(), f.store, f.clock.Now)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	send := func(method string) int {
+		req := httptest.NewRequest(method, "/anything", strings.NewReader("{}"))
+		req.Header.Set("Idempotency-Key", "same-key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if first, other := send(http.MethodPost), send(http.MethodPut); first != 201 || other != 409 {
+		t.Fatalf("POST then PUT under one key = %d, %d; want 201, 409", first, other)
 	}
 }
