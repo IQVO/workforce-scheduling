@@ -1,0 +1,114 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
+	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
+)
+
+var allTables = []string{"shift_patterns", "scheduled_shifts"}
+
+// latestMigration is the version of the newest migration pair in migrations/.
+const latestMigration = 1
+
+func tableExists(ctx context.Context, t *testing.T, conn *pgx.Conn, table string) bool {
+	t.Helper()
+	var reg *string
+	if err := conn.QueryRow(ctx, `SELECT to_regclass($1)::text`, "public."+table).Scan(&reg); err != nil {
+		t.Fatalf("probe %s: %v", table, err)
+	}
+	return reg != nil
+}
+
+func TestMigrationsApplyAndAreIdempotent(t *testing.T) {
+	dsn := pgtest.EmptyURL(t)
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatalf("second run must be a no-op: %v", err)
+	}
+	conn, ctx := connect(t, dsn)
+	for _, table := range allTables {
+		if !tableExists(ctx, t, conn, table) {
+			t.Fatalf("table %s missing after migration", table)
+		}
+	}
+	var version int
+	if err := conn.QueryRow(ctx, `SELECT version FROM schema_migrations`).Scan(&version); err != nil || version != latestMigration {
+		t.Fatalf("schema_migrations version = %d %v, want %d", version, err, latestMigration)
+	}
+}
+
+func TestMigrationsGoUpDownUp(t *testing.T) {
+	dsn := pgtest.EmptyURL(t)
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatal(err)
+	}
+	m, err := postgres.Migrator(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Down(); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	_, _ = m.Close()
+	conn, ctx := connect(t, dsn)
+	for _, table := range allTables {
+		if tableExists(ctx, t, conn, table) {
+			t.Fatalf("table %s survived the down migration", table)
+		}
+	}
+	var leftovers int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relname <> 'schema_migrations' AND c.relname NOT LIKE 'schema_migrations_%'`).Scan(&leftovers); err != nil || leftovers != 0 {
+		t.Fatalf("the down migration left %d relations behind: %v", leftovers, err)
+	}
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatalf("up again after down: %v", err)
+	}
+	for _, table := range allTables {
+		if !tableExists(ctx, t, conn, table) {
+			t.Fatalf("table %s missing after the second up", table)
+		}
+	}
+}
+
+// The schema carries the backstops the design relies on: the natural key as a unique
+// constraint over (site, date, code), the keyset index in its sort order, byte-order collation
+// on the codes, and the timestamptz columns that hold the instants.
+func TestMigrationsCarryTheDesignedBackstops(t *testing.T) {
+	conn, ctx := connect(t, pgtest.URL(t))
+	var def string
+	if err := conn.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'scheduled_shifts_natural_key'`).Scan(&def); err != nil || def != "UNIQUE (site, shift_date, code)" {
+		t.Fatalf("natural key constraint = %q, %v", def, err)
+	}
+	var indexdef string
+	if err := conn.QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = 'scheduled_shifts_keyset'`).Scan(&indexdef); err != nil || !strings.HasSuffix(indexdef, "(site, shift_date, start_at, id)") {
+		t.Fatalf("keyset index = %q, %v", indexdef, err)
+	}
+	for _, c := range []struct{ table, column, collation string }{
+		{"shift_patterns", "site", "C"}, {"shift_patterns", "code", "C"}, {"scheduled_shifts", "site", "C"}, {"scheduled_shifts", "code", "C"},
+	} {
+		var got *string
+		if err := conn.QueryRow(ctx, `SELECT collation_name FROM information_schema.columns WHERE table_name = $1 AND column_name = $2`, c.table, c.column).Scan(&got); err != nil || got == nil || *got != c.collation {
+			t.Fatalf("%s.%s collation = %v, %v; want %s", c.table, c.column, got, err, c.collation)
+		}
+	}
+	for _, c := range []struct{ column, dataType string }{
+		{"start_at", "timestamp with time zone"}, {"end_at", "timestamp with time zone"}, {"shift_date", "date"},
+		{"start_offset_seconds", "integer"}, {"end_offset_seconds", "integer"},
+	} {
+		var got string
+		if err := conn.QueryRow(ctx, `SELECT data_type FROM information_schema.columns WHERE table_name = 'scheduled_shifts' AND column_name = $1`, c.column).Scan(&got); err != nil || got != c.dataType {
+			t.Fatalf("scheduled_shifts.%s is %q, %v; want %s", c.column, got, err, c.dataType)
+		}
+	}
+}

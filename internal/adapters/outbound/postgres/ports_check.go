@@ -1,0 +1,10 @@
+package postgres
+
+import "github.com/claudioed/workforce-scheduling/internal/application/ports"
+
+// Compile-time proof the pgx adapters implement the outbound ports.
+var (
+	_ ports.PatternRepo = (*PatternRepo)(nil)
+	_ ports.ShiftRepo   = (*ShiftRepo)(nil)
+	_ ports.UnitOfWork  = (*UnitOfWork)(nil)
+)

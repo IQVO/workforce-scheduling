@@ -26,10 +26,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0004](docs/adr/0004-decisions-and-behaviour-moves.md) | Decisions D1 to D9 and the behaviour that moves in |
 | [ADR 0005](docs/adr/0005-shift-calendar-model.md) | The shift calendar model: patterns, scheduled shifts, DST rule, events |
 | [ADR 0006](docs/adr/0006-application-layer-and-ports.md) | The application layer: ports, unit of work, events inside the unit, the test-only twin, the repository contract |
+| [ADR 0007](docs/adr/0007-postgres-persistence.md) | Postgres persistence: schema, both offsets of a shift, the natural key backstop, the keyset index, the unit of work, what is not here yet |
 
 ## Architecture Decision Records
 
-Six ADRs under `docs/adr/` (indexed above).
+Seven ADRs under `docs/adr/` (indexed above).
 
 ## License
 

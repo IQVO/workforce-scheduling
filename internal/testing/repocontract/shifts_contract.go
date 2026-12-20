@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
@@ -20,6 +21,8 @@ func RunShiftRepoContract(t *testing.T, f Factory) {
 		"shift-natural-key": shiftNaturalKey, "shift-cancelled-holds-key": shiftCancelledHoldsKey,
 		"shift-paging": shiftPaging, "shift-paging-with-inserts": shiftPagingWithInserts, "shift-filters": shiftFilters,
 		"shift-fidelity": shiftFidelity, "shift-update-fidelity": shiftUpdateFidelity,
+		"shift-update-fidelity-across-daylight-saving": shiftUpdateAcrossDaylightSaving,
+		"shift-natural-key-per-site":                   shiftNaturalKeyPerSite, "shift-malformed-id-is-a-miss": shiftMalformedIdIsAMiss,
 		"shift-order-date-before-instant": orderDateBeforeInstant, "shift-order-instant-not-wall-clock": orderInstantNotWallClock,
 		"shift-offset-changes-inside-a-shift": offsetChangesInsideAShift,
 		"shift-concurrent-same-natural-key":   concurrentSameKey, "shift-concurrent-locked-updates": concurrentLockedUpdates,
@@ -122,6 +125,42 @@ func shiftNaturalKey(t *testing.T, e Env) {
 	} {
 		if err := e.Shifts.Save(ctx, s, 0); err != nil {
 			t.Fatalf("a different natural key (case %d): %v", n, err)
+		}
+	}
+}
+
+// The natural key belongs to a site: the same date and code at another site is another shift, and
+// a lookup answers for its own site only.
+func shiftNaturalKeyPerSite(t *testing.T, e Env) {
+	ctx := context.Background()
+	a := declaredAt(t, 1, "WH1", "S1", "2026-12-21T08:00:00Z", "2026-12-21T16:00:00Z")
+	b := declaredAt(t, 2, "WH2", "S1", "2026-12-21T08:00:00Z", "2026-12-21T16:00:00Z")
+	must(t, e.Shifts.Save(ctx, a, 0))
+	must(t, e.Shifts.Save(ctx, b, 0))
+	for _, want := range []*calendar.ScheduledShift{a, b} {
+		got, err := e.Shifts.GetByNaturalKey(ctx, want.Site(), want.Date(), want.Code())
+		must(t, err)
+		if got.Id() != want.Id() {
+			t.Fatalf("the shift of %s on that key is %s, want %s", want.Site(), got.Id(), want.Id())
+		}
+	}
+	if _, err := e.Shifts.GetByNaturalKey(ctx, "WH3", a.Date(), a.Code()); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("a third site finds a shift of another site: %v", err)
+	}
+}
+
+// An id that is not a canonical lower-case uuid is a miss on both reads, never a store error, and
+// the upper-case spelling of a stored id is a miss too.
+func shiftMalformedIdIsAMiss(t *testing.T, e Env) {
+	ctx := context.Background()
+	s := declared(t, 1, "S1", "2026-12-21T08:00:00Z", "2026-12-21T16:00:00Z")
+	must(t, e.Shifts.Save(ctx, s, 0))
+	for _, bad := range []shared.ScheduledShiftId{"not-a-uuid", "", shared.ScheduledShiftId(strings.ToUpper(id(1).String()))} {
+		if _, err := e.Shifts.Get(ctx, bad); !errors.Is(err, ports.ErrNotFound) {
+			t.Fatalf("Get(%q) = %v, want not found", bad, err)
+		}
+		if _, err := e.Shifts.GetForUpdate(ctx, bad); !errors.Is(err, ports.ErrNotFound) {
+			t.Fatalf("GetForUpdate(%q) = %v, want not found", bad, err)
 		}
 	}
 }
