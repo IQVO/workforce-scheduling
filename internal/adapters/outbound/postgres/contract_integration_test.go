@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
-	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 	"github.com/claudioed/workforce-scheduling/internal/testing/repocontract"
 )
 
@@ -15,7 +14,7 @@ import (
 // transactions and row locks.
 func TestPostgresSatisfiesTheRepositoryContract(t *testing.T) {
 	repocontract.Run(t, func(t *testing.T) repocontract.Env {
-		pool := pgtest.NewPool(t)
+		pool := newLeakSafePool(t)
 		sink := newRecordingSink(t, pool)
 		return repocontract.Env{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: postgres.NewUnitOfWork(pool), Events: sink,

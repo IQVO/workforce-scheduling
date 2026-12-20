@@ -11,9 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres/pgtx"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
 // connect opens one plain connection on the database at dsn, closed when the test ends.
@@ -102,4 +104,28 @@ func (s *recordingSink) names(t *testing.T) []string {
 		out = append(out, ev.Name)
 	}
 	return out
+}
+
+// newLeakSafePool returns a pool on a fresh database. The pool is closed when the test passes and
+// left alone when it fails: pgxpool.Close waits for every connection to come back, so a leaking
+// unit of work (a transaction nobody ended) would turn a failed assertion into a hang until the
+// test binary times out. The databases of a failed run die with the container.
+func newLeakSafePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return newLeakSafePoolWith(t, func(_ *testing.T, dsn string) string { return dsn })
+}
+
+// newLeakSafePoolWith is newLeakSafePool on a DSN the caller adjusts, for a session setting say.
+func newLeakSafePoolWith(t *testing.T, adjust func(*testing.T, string) string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := postgres.NewPool(context.Background(), adjust(t, pgtest.URL(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			pool.Close()
+		}
+	})
+	return pool
 }

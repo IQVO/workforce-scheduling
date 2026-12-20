@@ -46,7 +46,7 @@ func TestTheSessionOfTheTestPoolIsInTokyo(t *testing.T) {
 // connections set to Tokyo time and a day-first date style.
 func TestTheContractHoldsInATokyoSession(t *testing.T) {
 	repocontract.Run(t, func(t *testing.T) repocontract.Env {
-		pool := pgtest.Open(t, withSession(t, pgtest.URL(t)))
+		pool := newLeakSafePoolWith(t, withSession)
 		sink := newRecordingSink(t, pool)
 		return repocontract.Env{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: postgres.NewUnitOfWork(pool), Events: sink,

@@ -32,7 +32,7 @@ func patternRows(t *testing.T, pool *pgxpool.Pool) int {
 }
 
 func TestUnitOfWorkCommitsOnNilAndKeepsOneTransactionForTheWholeUnit(t *testing.T) {
-	pool := pgtest.NewPool(t)
+	pool := newLeakSafePool(t)
 	uow := postgres.NewUnitOfWork(pool)
 	err := uow.Do(context.Background(), func(ctx context.Context) error {
 		insertRaw(ctx, t, "A")
@@ -55,7 +55,7 @@ func TestUnitOfWorkCommitsOnNilAndKeepsOneTransactionForTheWholeUnit(t *testing.
 }
 
 func TestUnitOfWorkRollsBackAndReturnsTheErrorUnchanged(t *testing.T) {
-	pool := pgtest.NewPool(t)
+	pool := newLeakSafePool(t)
 	boom := errors.New("boom")
 	err := postgres.NewUnitOfWork(pool).Do(context.Background(), func(ctx context.Context) error {
 		insertRaw(ctx, t, "A")
@@ -71,7 +71,7 @@ func TestUnitOfWorkRollsBackAndReturnsTheErrorUnchanged(t *testing.T) {
 
 // A panic rolls the transaction back, releases its connection and goes on to the caller.
 func TestUnitOfWorkRollsBackOnPanicAndRePanics(t *testing.T) {
-	pool := pgtest.NewPool(t)
+	pool := newLeakSafePool(t)
 	uow := postgres.NewUnitOfWork(pool)
 	for range postgres.MaxConns + 2 { // a leaked connection would exhaust the pool
 		func() {
@@ -85,19 +85,19 @@ func TestUnitOfWorkRollsBackOnPanicAndRePanics(t *testing.T) {
 				panic("boom")
 			})
 		}()
+		if got := pool.Stat().AcquiredConns(); got != 0 {
+			t.Fatalf("%d connections still held after a panic", got)
+		}
 	}
 	if n := patternRows(t, pool); n != 0 {
 		t.Fatalf("%d rows survived a panic", n)
-	}
-	if got := pool.Stat().AcquiredConns(); got != 0 {
-		t.Fatalf("%d connections still held after the panics", got)
 	}
 }
 
 // A Do inside a Do joins it: the inner unit does not commit, and the outer failure takes its
 // rows down.
 func TestNestedUnitOfWorkJoinsTheOuterOne(t *testing.T) {
-	pool := pgtest.NewPool(t)
+	pool := newLeakSafePool(t)
 	uow := postgres.NewUnitOfWork(pool)
 	boom := errors.New("boom")
 	err := uow.Do(context.Background(), func(ctx context.Context) error {
@@ -134,7 +134,7 @@ func TestNestedUnitOfWorkJoinsTheOuterOne(t *testing.T) {
 
 // A cancelled request still rolls its transaction back.
 func TestUnitOfWorkRollsBackAfterTheContextIsCancelled(t *testing.T) {
-	pool := pgtest.NewPool(t)
+	pool := newLeakSafePool(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	err := postgres.NewUnitOfWork(pool).Do(ctx, func(ctx context.Context) error {
 		insertRaw(ctx, t, "A")
