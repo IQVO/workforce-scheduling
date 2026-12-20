@@ -25,7 +25,10 @@ decision records how the first adapter does it. It adds no HTTP surface, no outb
 2. **Two offsets beside two instants.** A shift stores `start_at` and `end_at` as `timestamptz`, which keep the
    instant and drop the offset, and `start_offset_seconds` and `end_offset_seconds` as two integer columns. Restore
    rebuilds each instant in `time.FixedZone` of its own offset, so a Lisbon night shift that spans a daylight saving
-   change comes back with two different offsets. The local date is a `date` column, written as `YYYY-MM-DD` and read
+   change comes back with two different offsets. Both columns are written again on every update (a cancel and a
+   reschedule are tested in both directions of the change, against the stored columns). `timestamptz` keeps
+   microseconds, and what makes it lossless is the domain's whole-minute rule for a window and its breaks: relaxing that
+   rule below the microsecond means revisiting this adapter first. The local date is a `date` column, written as `YYYY-MM-DD` and read
    with `to_char`, and the domain checks on restore that the start falls on that date in the offset it carries: a row
    whose offset and instant disagree with its date is `calendar.ErrInvalidSnapshot`, not a shift on another day.
 3. **The natural key is a constraint.** `UNIQUE (site, shift_date, code)` backs the lookup the use cases do first. A
@@ -54,25 +57,36 @@ decision records how the first adapter does it. It adds no HTTP surface, no outb
    already carries one, `Do` joins it: the outermost call owns the commit and the rollback, so the inner failure or the
    outer failure takes the inner rows down. It commits when `fn` returns nil, and rolls back when `fn` returns an error
    (the error is returned unchanged) or panics (the panic goes on to the caller, and the connection is released). The
-   rollback runs on a context that survives the cancellation of the request. A repository called outside a unit of
-   work runs each statement on its own connection.
+   rollback runs on a context that survives the cancellation of the request and has a deadline of its own
+   (`RollbackTimeout`, five seconds), so a connection that no longer answers cannot pin the caller. A joined unit has no
+   savepoint: the error of an inner function takes the inner rows down only when it propagates to the outermost
+   function. An outer function that swallows an inner failure, or recovers an inner panic, and returns nil commits the
+   inner writes (the twin does the same); a swallowed database error aborts the transaction, so the commit fails and
+   `Do` returns that error. A repository called outside a unit of work runs each statement on its own connection.
 7. **No dependence on the session.** The adapter sets no time zone or date style. Instants travel as typed parameters
    and come back as UTC, the offset is applied from the stored column, dates are written as ISO text with an explicit
    `::date` and read with `to_char`. The whole repository contract runs again against connections set to
    `Asia/Tokyo` and the `SQL,DMY` date style.
 8. **The database refuses what the domain refuses cheaply.** CHECK constraints mirror the cheap invariants: the status
    sets, `version >= 1`, `end_at > start_at`, a cancel reason when and only when the shift is cancelled, the shape of
-   the clock times, one to seven distinct weekday numbers, at most four breaks, lengths of names and codes. The rest
-   (zones, break arithmetic, an offset that disagrees with the date, a weekday list out of order) is the domain's
+   the clock times, weekday numbers that are each 0 to 6 and at most seven of them, at most four breaks, lengths of
+   names and codes. A CHECK cannot hold a subquery, so the weekdays are not required to be distinct or sorted there. The
+   rest (zones, break arithmetic, an offset that disagrees with the date, a weekday list that is unsorted or repeats a
+   day) is the domain's
    restore, which turns the row into `calendar.ErrInvalidSnapshot` wrapped with the key. A corrupt row never panics and
    every read path (`Get`, `GetForUpdate`, `GetByNaturalKey`, `List`, `ListBySite`) reports it.
-9. **Pool and migrations.** `NewPool` opens a `pgxpool` with ten connections and a statement timeout. `Migrator` and
+9. **Pool and migrations.** `NewPool` opens a `pgxpool` with ten connections and a statement timeout of ten seconds, where the fleet's other services use
+   five: a `ScheduleRange` of up to 92 dates is about two hundred statements in one transaction holding the pattern
+   lock, every writer of that pattern queues behind it, and the wait counts against the statement that waits. Revisit it
+   with measured latency once the HTTP surface exists (a `lock_timeout` and a mapped retryable error may serve better). `Migrator` and
    `RunMigrations` run the embedded migrations through golang-migrate; `MigrationsURL` picks a separate direct URL when
    the caller has one, so DDL can bypass a transaction pooler. The service binary reads no database URL yet.
 10. **Tests.** Every integration test boots Postgres through testcontainers (`internal/testing/pgtest`: one container
     per test binary, a template database with the migrations applied, one clone per test) and carries the `integration`
     build tag. None reads `DATABASE_URL` and none skips when Docker is missing. The repository contract runs whole,
-    against a fresh database per case, and so does the race detector run in `make integration`. A flow through
+    against a fresh database per case, and so does the race detector run in `make integration`. Parallel
+    writers of one pattern run without a deadlock, a stalled TCP proxy shows the rollback deadline, and a wrapper checks
+    that every top-level unit ends its transaction, so a leak fails the test that caused it. A flow through
     `usecases.Service` on these adapters, with a recording event sink that writes in the unit's transaction, proves the
     events and the rows commit and roll back together.
 
@@ -92,9 +106,22 @@ decision records how the first adapter does it. It adds no HTTP surface, no outb
 - The migration is not shipped yet, so it may still be edited in place; once released, every change is a new numbered
   pair and an existing migration is never edited.
 - The natural key backstop makes a race between two writers of one key end in `ErrShiftAlreadyScheduled` for the loser,
-  exactly as the twin does under its lock.
+  exactly as the twin does under its lock. For a range the loser is the whole range: a `DeclareShift` or `ScheduleShift`
+  that commits a date of the range between the range's lookup and its insert makes the range fail with
+  `ErrShiftAlreadyScheduled`, nothing of it is kept, and a retry reports that date as skipped (ADR 0006 says the same;
+  the twin's single lock cannot interleave that way, Postgres can).
 - Listings that filter on a code or a status without a range of dates may read a whole site; the plan test pins the
   listings the calendar views use.
+
+- Carried to the HTTP change: validate the site at the edge as the shift code and the name already are (no control
+  characters, valid UTF-8, a length bound; a NUL byte or invalid UTF-8 is refused by Postgres with a wrapped 22021, and a
+  very long site hits the btree row limit), and map SQLSTATE 40001 (what the loser of a version race gets when a role
+  runs `REPEATABLE READ` or `SERIALIZABLE` by default; the fleet runs `READ COMMITTED`) and 57014 (a statement that
+  waited out its timeout) to a retryable error. The twin and Postgres also differ on malformed dates handed straight to
+  the port (a zero `LocalDate`, `2026-02-30` in a filter): the twin answers not found or an empty page, Postgres a wrapped
+  22008. The use cases parse dates before they reach the port, so the edge must too.
+- The tables are named without a schema and follow the `search_path` of the role; the deployment change owns the role
+  and its settings.
 
 ## Related
 
