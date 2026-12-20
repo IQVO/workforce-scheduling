@@ -19,7 +19,10 @@ func RunIdempotencyContract(t *testing.T, f Factory) {
 		"idempotency-miss": idemMiss, "idempotency-round-trip": idemRoundTrip, "idempotency-first-writer-wins": idemFirstWriterWins,
 		"idempotency-window-on-read": idemWindowOnRead, "idempotency-expired-is-replaced": idemExpiredIsReplaced,
 		"idempotency-rolls-back-with-the-unit": idemRollsBack, "idempotency-commits-with-the-unit": idemCommits,
-		"idempotency-empty-body": idemEmptyBody,
+		"idempotency-empty-body":                     idemEmptyBody,
+		"idempotency-purge-removes-only-the-expired": idemPurgeOnlyExpired, "idempotency-purge-keeps-the-boundary": idemPurgeBoundary,
+		"idempotency-purge-is-bounded-and-oldest-first": idemPurgeBounded, "idempotency-purge-refuses-a-bad-limit": idemPurgeBadLimit,
+		"idempotency-purge-rolls-back-with-the-unit": idemPurgeRollsBack,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
@@ -119,5 +122,89 @@ func idemEmptyBody(t *testing.T, e Env) {
 	must(t, err)
 	if !found || len(got.Body) != 0 {
 		t.Fatalf("empty body round trip = %+v (found %v)", got, found)
+	}
+}
+
+// seenAt reads the key as a request made a minute after the row was written would: inside the
+// window, so only a purge can have removed it.
+func seenAt(t *testing.T, e Env, key string, at time.Time) bool {
+	t.Helper()
+	_, found, err := e.Idempotency.Lookup(context.Background(), key, at.Add(time.Minute))
+	must(t, err)
+	return found
+}
+
+// Rows written 25 hours, 23 hours and 0 hours before "now": a purge of everything older than the
+// window removes the first and only the first.
+func idemPurgeOnlyExpired(t *testing.T, e Env) {
+	ctx := context.Background()
+	now := created.Add(100 * time.Hour)
+	at := map[string]time.Time{"old": now.Add(-25 * time.Hour), "recent": now.Add(-23 * time.Hour), "new": now}
+	for key, when := range at {
+		must(t, e.Idempotency.Save(ctx, idemRecord(key, "fp-"+key, 201, key, when)))
+	}
+	cutoff := now.Add(-repository.IdempotencyWindow)
+	n, err := e.Idempotency.Purge(ctx, cutoff, 100)
+	must(t, err)
+	oldKept, recentKept, newKept := seenAt(t, e, "old", at["old"]), seenAt(t, e, "recent", at["recent"]), seenAt(t, e, "new", at["new"])
+	if n != 1 || oldKept || !recentKept || !newKept {
+		t.Fatalf("purged %d; old kept=%v recent kept=%v new kept=%v, want 1 and only the 25 hour row gone", n, oldKept, recentKept, newKept)
+	}
+	if again, err := e.Idempotency.Purge(ctx, cutoff, 100); err != nil || again != 0 {
+		t.Fatalf("a second purge removed %d rows, err %v", again, err)
+	}
+}
+
+// A row created exactly at the cutoff is not older than it.
+func idemPurgeBoundary(t *testing.T, e Env) {
+	ctx := context.Background()
+	must(t, e.Idempotency.Save(ctx, idemRecord("edge", "fp", 201, "x", created)))
+	if n, err := e.Idempotency.Purge(ctx, created, 10); err != nil || n != 0 {
+		t.Fatalf("purge at the row's own instant = %d, %v; want 0", n, err)
+	}
+	if n, err := e.Idempotency.Purge(ctx, created.Add(time.Microsecond), 10); err != nil || n != 1 {
+		t.Fatalf("purge a microsecond later = %d, %v; want 1", n, err)
+	}
+}
+
+// A batch is bounded by its limit and takes the oldest rows first.
+func idemPurgeBounded(t *testing.T, e Env) {
+	ctx := context.Background()
+	hours := map[string]time.Duration{"k3": 3, "k1": 5, "k2": 4, "k5": 1, "k4": 2} // saved out of age order on purpose
+	for k, h := range hours {
+		must(t, e.Idempotency.Save(ctx, idemRecord(k, "fp", 201, k, created.Add(-h*time.Hour))))
+	}
+	n, err := e.Idempotency.Purge(ctx, created, 2)
+	must(t, err)
+	k1, k2, k3 := seenAt(t, e, "k1", created.Add(-5*time.Hour)), seenAt(t, e, "k2", created.Add(-4*time.Hour)), seenAt(t, e, "k3", created.Add(-3*time.Hour))
+	if n != 2 || k1 || k2 || !k3 {
+		t.Fatalf("a batch of 2 removed %d rows (k1 kept %v, k2 kept %v, k3 kept %v); want the two oldest only", n, k1, k2, k3)
+	}
+	if n, err = e.Idempotency.Purge(ctx, created, 10); err != nil || n != 3 {
+		t.Fatalf("the rest = %d, %v; want 3", n, err)
+	}
+}
+
+func idemPurgeBadLimit(t *testing.T, e Env) {
+	for _, limit := range []int{0, -1} {
+		if _, err := e.Idempotency.Purge(context.Background(), created, limit); !errors.Is(err, repository.ErrInvalidPurgeLimit) {
+			t.Fatalf("limit %d: error = %v, want ErrInvalidPurgeLimit", limit, err)
+		}
+	}
+}
+
+// A purge inside a unit of work that fails deletes nothing.
+func idemPurgeRollsBack(t *testing.T, e Env) {
+	ctx := context.Background()
+	must(t, e.Idempotency.Save(ctx, idemRecord("keep", "fp", 201, "x", created)))
+	boom := errors.New("boom")
+	err := e.UoW.Do(ctx, func(ctx context.Context) error {
+		if n, err := e.Idempotency.Purge(ctx, created.Add(time.Hour), 10); err != nil || n != 1 {
+			t.Fatalf("purge in the unit = %d, %v", n, err)
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) || !seenAt(t, e, "keep", created) {
+		t.Fatalf("the purge of a failed unit was kept: err %v", err)
 	}
 }

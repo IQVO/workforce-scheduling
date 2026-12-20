@@ -94,9 +94,10 @@ decision records how the first adapter does it. It adds no HTTP surface, no outb
 
 - **The outbox table and the event encoding.** `ports.EventSink` is implemented by the outbox change; the tests record
   events in a table the test creates, not in the schema.
-- **Idempotency of retried requests and processed-event records.** They belong to the HTTP adapter and the consumers.
-- **The HTTP surface and the wiring in `cmd/api`.** The binary stays liveness-only until the REST change, which is also
-  when its boot starts to need `DATABASE_URL`. Postgres is not added to the runtime image or the chart here.
+- **Idempotency of retried requests and processed-event records.** The REST adapter's idempotency store and its purge
+  arrived with ADR 0008; the processed-event records belong to the consumers.
+- **The HTTP surface and the wiring in `cmd/api`.** Built in ADR 0008: the binary now needs `DATABASE_URL` at boot and
+  runs the REST API over this adapter. Postgres is not added to the runtime image or the chart here.
 - **A Postgres role per job and grants.** The deployment change owns the roles.
 
 ## Consequences

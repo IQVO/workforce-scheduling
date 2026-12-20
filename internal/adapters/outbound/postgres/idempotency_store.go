@@ -59,6 +59,24 @@ func (s *IdempotencyStore) Save(ctx context.Context, rec repository.IdempotencyR
 	return nil
 }
 
+// Purge implements ports.IdempotencyStore: one bounded batch, oldest first. The inner select skips
+// rows another transaction holds (a writer replacing an expired answer of the same key), so a
+// purge never waits on a request.
+func (s *IdempotencyStore) Purge(ctx context.Context, cutoff time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, repository.ErrInvalidPurgeLimit
+	}
+	tag, err := queryFor(ctx, s.pool).Exec(ctx, `
+		DELETE FROM idempotency_keys WHERE key IN (
+			SELECT key FROM idempotency_keys WHERE created_at < $1
+			ORDER BY created_at, key LIMIT $2 FOR UPDATE SKIP LOCKED)
+	`, cutoff.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge idempotency keys: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // nonNilBytes keeps a nil body from becoming SQL NULL (the column is NOT NULL).
 func nonNilBytes(b []byte) []byte {
 	if b == nil {

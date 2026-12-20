@@ -8,6 +8,7 @@
 //	MIGRATIONS_DATABASE_URL      direct DSN for the boot migrations (default DATABASE_URL)
 //	HTTP_ADDR                    listen address (default :8080)
 //	SHUTDOWN_DRAIN_DELAY         wait after /readyz flips to 503 before closing (default 5s, 0s to 5m)
+//	IDEMPOTENCY_PURGE_INTERVAL   how often expired Idempotency-Key answers are purged (default 1h, up to 24h)
 //	LOG_LEVEL                    debug|info|warn|error (default info)
 //	OTEL_SERVICE_NAME            service.name of spans and metrics (default workforce-scheduling)
 //	OTEL_EXPORTER_OTLP_ENDPOINT  Collector OTLP/gRPC endpoint, host:port or URL (default localhost:4317)
@@ -16,8 +17,8 @@
 //
 // A missing mandatory variable is a boot error naming it, raised before the listener binds. The
 // embedded migrations run at boot. GET /readyz is 200 only while Postgres answers a ping (verdict
-// cached 3s); on SIGTERM it flips to 503 first, the process waits the drain delay, then drains HTTP
-// and closes the pool last. The domain events a command raises are dropped by the discard sink until
+// cached 3s); on SIGTERM it flips to 503 first, the process waits the drain delay, drains HTTP, stops
+// the purge loop and closes the pool last. The domain events a command raises are dropped by the discard sink until
 // the outbox replaces it (ADR 0008).
 package main
 
@@ -75,7 +76,10 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 	if err != nil {
 		return err
 	}
-	defer app.pool.Close()
+	// Deferred calls run last-in first-out: the purge loop stops (and finishes its pass) before the
+	// pool it deletes through closes, and both come after the HTTP drain that serveUntilDone does.
+	stopPurger := startPurger(ctx, app.purger, cfg.purgeInterval)
+	defer stopBackgroundThenClosePool(stopPurger, app.pool.Close)
 
 	ln, err := net.Listen("tcp", cfg.httpAddr)
 	if err != nil {
@@ -89,7 +93,8 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 
 // serveUntilDone serves httpServer on ln until ctx is cancelled, SIGINT or SIGTERM arrives, or the
 // listener fails, then shuts down in the fleet order: (1) /readyz flips to 503, (2) wait the drain
-// delay, (3) drain HTTP; the caller's deferred pool close runs after all of it.
+// delay, (3) drain HTTP; the caller's deferred stop of the purge loop and close of the pool run
+// after all of it.
 func serveUntilDone(ctx context.Context, logger *slog.Logger, httpServer *http.Server, ln net.Listener, readiness *inboundhttp.Readiness, drainDelay time.Duration) error {
 	errCh := make(chan error, 1)
 	go func() {

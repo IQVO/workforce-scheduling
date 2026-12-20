@@ -24,6 +24,7 @@ the transactional outbox arrives.
 | `MIGRATIONS_DATABASE_URL` | `DATABASE_URL` | direct DSN the boot migrations run against (DDL needs a session connection behind a pooler) |
 | `HTTP_ADDR` | `:8080` | listen address |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | wait between `/readyz` flipping to 503 and the HTTP drain (`0s` to `5m`) |
+| `IDEMPOTENCY_PURGE_INTERVAL` | `1h` | how often answers older than the 24 hour idempotency window plus five minutes are deleted, in batches of 500 (above `0s`, up to `24h`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON and never carry a request body |
 | `OTEL_SERVICE_NAME` | `workforce-scheduling` | `service.name` of spans and metrics |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP/gRPC Collector, `host:port` or URL; an unreachable Collector never blocks the service |

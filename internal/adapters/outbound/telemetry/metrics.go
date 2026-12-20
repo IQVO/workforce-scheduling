@@ -16,6 +16,7 @@ type Metrics struct {
 	registry  *prometheus.Registry
 	requests  *prometheus.CounterVec
 	durations *prometheus.HistogramVec
+	purged    prometheus.Counter
 }
 
 // NewMetrics builds the registry and registers every collector.
@@ -29,9 +30,12 @@ func NewMetrics() (*Metrics, error) {
 			Name: "workforce_scheduling_http_request_duration_seconds", Help: "HTTP request duration by method and route pattern.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"method", "route"}),
+		purged: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_idempotency_purged_rows_total", Help: "Expired Idempotency-Key answers deleted by the purge.",
+		}),
 	}
 	for _, c := range []prometheus.Collector{
-		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), m.requests, m.durations,
+		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), m.requests, m.durations, m.purged,
 	} {
 		if err := m.registry.Register(c); err != nil {
 			return nil, err
@@ -50,3 +54,6 @@ func (m *Metrics) ObserveHTTP(method, route string, status int, took time.Durati
 	m.requests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
 	m.durations.WithLabelValues(method, route).Observe(took.Seconds())
 }
+
+// IdempotencyPurged adds the rows one purge batch deleted to the purged-rows counter.
+func (m *Metrics) IdempotencyPurged(n int) { m.purged.Add(float64(n)) }

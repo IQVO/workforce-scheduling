@@ -91,4 +91,8 @@ type IdempotencyStore interface {
 	// the first writer wins and a later Save of the same key changes nothing. An expired answer
 	// is replaced.
 	Save(ctx context.Context, rec repository.IdempotencyRecord) error
+	// Purge deletes at most limit answers created strictly before cutoff, oldest first, and returns
+	// how many it deleted. A limit below 1 is repository.ErrInvalidPurgeLimit. It is one bounded
+	// batch, never one unbounded delete: the caller loops.
+	Purge(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }

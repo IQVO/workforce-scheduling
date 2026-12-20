@@ -1,6 +1,12 @@
 package repository
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrInvalidPurgeLimit is returned by a purge asked for fewer than one row.
+var ErrInvalidPurgeLimit = errors.New("idempotency purge limit must be at least 1")
 
 // IdempotencyWindow is how long a stored answer stays valid: a request retried under its
 // Idempotency-Key within the window is answered from the store, after it the key is free again.

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
@@ -35,4 +36,34 @@ func (i *IdempotencyStore) Save(ctx context.Context, rec repository.IdempotencyR
 		i.s.st.keys[rec.Key] = rec
 	})
 	return nil
+}
+
+// Purge implements ports.IdempotencyStore: oldest first, at most limit rows created before cutoff.
+func (i *IdempotencyStore) Purge(ctx context.Context, cutoff time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, repository.ErrInvalidPurgeLimit
+	}
+	var n int
+	i.s.locked(ctx, func() {
+		var old []repository.IdempotencyRecord
+		for _, rec := range i.s.st.keys {
+			if rec.CreatedAt.Before(cutoff) {
+				old = append(old, rec)
+			}
+		}
+		sort.Slice(old, func(a, b int) bool {
+			if !old[a].CreatedAt.Equal(old[b].CreatedAt) {
+				return old[a].CreatedAt.Before(old[b].CreatedAt)
+			}
+			return old[a].Key < old[b].Key
+		})
+		if len(old) > limit {
+			old = old[:limit]
+		}
+		for _, rec := range old {
+			delete(i.s.st.keys, rec.Key)
+		}
+		n = len(old)
+	})
+	return n, nil
 }

@@ -48,5 +48,5 @@
   version, `EventSink.Append` of the raised events in the same unit. A refused command saves and appends nothing.
 - Persistence (ADR 0007): `internal/adapters/outbound/postgres` implements the repositories and the unit of work over
   the embedded migrations; the repository contract runs against it on a real database (`make integration`).
-- Not built yet: the CloudEvents encoding and the outbox, the HTTP surface, idempotency and the wiring of the api
-  binary to the database.
+- Not built yet: the CloudEvents encoding and the outbox (the REST surface, the idempotency store and its purge and the
+  wiring of `cmd/api` to the database exist: ADR 0008).
