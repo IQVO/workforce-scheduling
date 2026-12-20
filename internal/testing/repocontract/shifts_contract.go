@@ -20,6 +20,10 @@ func RunShiftRepoContract(t *testing.T, f Factory) {
 		"shift-natural-key": shiftNaturalKey, "shift-cancelled-holds-key": shiftCancelledHoldsKey,
 		"shift-paging": shiftPaging, "shift-paging-with-inserts": shiftPagingWithInserts, "shift-filters": shiftFilters,
 		"shift-fidelity": shiftFidelity, "shift-update-fidelity": shiftUpdateFidelity,
+		"shift-order-date-before-instant": orderDateBeforeInstant, "shift-order-instant-not-wall-clock": orderInstantNotWallClock,
+		"shift-offset-changes-inside-a-shift": offsetChangesInsideAShift,
+		"shift-concurrent-same-natural-key":   concurrentSameKey, "shift-concurrent-locked-updates": concurrentLockedUpdates,
+		"shift-concurrent-stale-updates": concurrentStaleUpdates,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}

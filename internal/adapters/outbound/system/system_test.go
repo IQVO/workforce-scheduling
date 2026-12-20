@@ -62,7 +62,9 @@ func formatMillis(ms int64) string {
 	return sb.String()
 }
 
-func TestRealIdsAreValidUniqueAndTimeOrdered(t *testing.T) {
+// Real ids are canonical version 7 UUIDs and do not repeat. Ids minted inside one millisecond have
+// no order among themselves; only ids of different milliseconds sort by time (next test).
+func TestRealIdsAreValidAndUnique(t *testing.T) {
 	g := system.NewIdGenerator()
 	seen := map[string]bool{}
 	for i := 0; i < 2000; i++ {

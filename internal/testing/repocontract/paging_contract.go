@@ -61,11 +61,16 @@ func after(s *calendar.ScheduledShift) *repository.ShiftAfter {
 	return &repository.ShiftAfter{Date: s.Date(), Start: s.Window().Start, Id: s.Id()}
 }
 
-// pageAll follows the keyset until a short page, returning every id in the order served.
+// pageAll follows the keyset until a short page, returning every id in the order served. A keyset
+// that repeats a row never reaches a short page, so the walk fails after as many pages as there
+// are rows plus two instead of hanging the suite.
 func pageAll(t *testing.T, e Env, f repository.ShiftFilter) []string {
 	t.Helper()
+	all := f
+	all.Limit, all.After = 1<<20, nil
+	maxPages := len(list(t, e, all)) + 2
 	var out []string
-	for {
+	for range maxPages {
 		page := list(t, e, f)
 		out = append(out, ids(page)...)
 		if len(page) < f.Limit {
@@ -73,6 +78,8 @@ func pageAll(t *testing.T, e Env, f repository.ShiftFilter) []string {
 		}
 		f.After = after(page[len(page)-1])
 	}
+	t.Fatalf("paging did not terminate after %d pages: %v", maxPages, out)
+	return nil
 }
 
 // Keyset paging serves (date, start instant, id) ascending, one row once.

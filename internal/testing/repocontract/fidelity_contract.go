@@ -50,6 +50,28 @@ func shiftFidelity(t *testing.T, e Env) {
 	}
 }
 
+// A night shift over a daylight saving change starts and ends at different offsets; both survive.
+// The fixture offsets are asserted before the save, so a changed zone database fails loudly
+// instead of the case passing without testing anything.
+func offsetChangesInsideAShift(t *testing.T, e Env) {
+	ctx := context.Background()
+	for n, c := range []struct {
+		code, date, why string
+		start, end      int
+	}{
+		{"SPRING", "2027-03-27", "Lisbon clocks go forward during the night", 0, 3600},
+		{"AUTUMN", "2026-10-24", "Lisbon clocks go back during the night", 3600, 0},
+	} {
+		p := newPattern(t, c.code, definition(t, "Europe/Lisbon", "22:00", "06:00", true))
+		s := fromPattern(t, n+1, p, c.date)
+		if gotStart, gotEnd := offset(s.Window().Start), offset(s.Window().End); gotStart != c.start || gotEnd != c.end {
+			t.Fatalf("%s: fixture offsets %d, %d, want %d, %d", c.why, gotStart, gotEnd, c.start, c.end)
+		}
+		must(t, e.Shifts.Save(ctx, s, 0))
+		assertStored(t, e, s)
+	}
+}
+
 // A rescheduled and a cancelled shift keep the offset of their zone through an update.
 func shiftUpdateFidelity(t *testing.T, e Env) {
 	ctx := context.Background()

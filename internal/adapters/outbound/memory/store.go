@@ -51,7 +51,8 @@ func NewStore() *Store { return &Store{st: newState()} }
 type txKey struct{}
 
 // Do implements ports.UnitOfWork: it serialises units of work, joins an open one carried in ctx
-// and restores the snapshot taken at the start when fn fails.
+// and restores the snapshot taken at the start when fn fails or panics (a panic goes on to the
+// caller after the restore).
 func (s *Store) Do(ctx context.Context, fn func(ctx context.Context) error) error {
 	if ctx.Value(txKey{}) != nil {
 		return fn(ctx)
@@ -59,10 +60,16 @@ func (s *Store) Do(ctx context.Context, fn func(ctx context.Context) error) erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before := s.st.clone()
+	committed := false
+	defer func() {
+		if !committed {
+			s.st = before
+		}
+	}()
 	if err := fn(context.WithValue(ctx, txKey{}, true)); err != nil {
-		s.st = before
 		return err
 	}
+	committed = true
 	return nil
 }
 
