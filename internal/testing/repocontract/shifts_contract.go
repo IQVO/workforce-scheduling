@@ -71,6 +71,15 @@ func shiftVersionGuard(t *testing.T, e Env) {
 	if err := e.Shifts.Save(ctx, s, 0); !errors.Is(err, calendar.ErrConcurrentUpdate) && !errors.Is(err, calendar.ErrShiftAlreadyScheduled) {
 		t.Fatalf("a second insert of the same shift: %v", err)
 	}
+	// An id that exists, reused for a shift with another natural key, can only be the id that
+	// clashes: the refusal is ErrConcurrentUpdate and the stored shift is untouched.
+	reused := declared(t, 1, "S2", "2026-12-21T08:00:00Z", "2026-12-21T16:00:00Z")
+	if err := e.Shifts.Save(ctx, reused, 0); !errors.Is(err, calendar.ErrConcurrentUpdate) {
+		t.Fatalf("an existing id reused for another natural key: %v", err)
+	}
+	if kept, err := e.Shifts.Get(ctx, id(1)); err != nil || kept.Code() != s.Code() {
+		t.Fatalf("a refused insert changed the stored shift: %v, %v", kept, err)
+	}
 	ghost := declared(t, 2, "S2", "2026-12-21T08:00:00Z", "2026-12-21T16:00:00Z")
 	if err := e.Shifts.Save(ctx, ghost, 1); !errors.Is(err, calendar.ErrConcurrentUpdate) {
 		t.Fatalf("update of a shift that was never stored: %v", err)
