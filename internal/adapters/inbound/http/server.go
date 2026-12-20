@@ -82,6 +82,7 @@ func NewRouter(s *Server) http.Handler {
 		name = DefaultServiceName
 	}
 	r.Use(s.observe)
+	r.Use(apiHeaders)
 	r.Use(otelchi.Middleware(name, otelchi.WithChiRoutes(r), otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" })))
 	duration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(name))
 	r.Use(func(next http.Handler) http.Handler { return duration(next) })
@@ -101,7 +102,7 @@ func NewRouter(s *Server) http.Handler {
 	for _, rt := range routes {
 		h := rt.handler(s)
 		if rt.keyed {
-			r.With(keyed).Method(rt.method, rt.pattern, h)
+			r.With(bodyRules, keyed).Method(rt.method, rt.pattern, h)
 		} else {
 			r.Method(rt.method, rt.pattern, h)
 		}
@@ -194,7 +195,10 @@ func (s *Server) requestLog(next http.Handler) http.Handler {
 func recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
-			if p := recover(); p != nil && p != http.ErrAbortHandler {
+			if p := recover(); p != nil {
+				if p == http.ErrAbortHandler {
+					panic(p) // net/http aborts the connection and stays quiet about it
+				}
 				slog.ErrorContext(r.Context(), "handler panicked", "method", logReplacer.Replace(r.Method), "path", logReplacer.Replace(r.URL.Path))
 				writeProblem(w, r, internalProblem, internalProblem.detail)
 			}

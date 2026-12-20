@@ -95,10 +95,12 @@ func TestBadPercentEncodingInTheQueryIsRefused(t *testing.T) {
 }
 
 // A body is bounded: a document over the limit is refused, never read whole.
+// changed because: an over-limit body is 413 payload-too-large now, no longer a 400 syntax error of
+// the truncated read.
 func TestAnOversizedBodyIsRefused(t *testing.T) {
 	f := newFixture(t)
 	big := `{"code":"X","name":"` + strings.Repeat("n", 70<<10) + `"}`
-	if a := f.post("/sites/WH1/shift-patterns", big); a.status != 400 || a.slug(t) != "malformed-request-body" {
+	if a := f.post("/sites/WH1/shift-patterns", big); a.status != 413 || a.slug(t) != "payload-too-large" {
 		t.Fatalf("= %d %.120s", a.status, a.body)
 	}
 }

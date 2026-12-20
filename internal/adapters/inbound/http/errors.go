@@ -2,7 +2,9 @@ package http
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"strings"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -76,6 +78,8 @@ var problemCatalogue = []catalogueEntry{
 	{errInvalidQuery, entry(400, "invalid-query-parameter", "Query parameter is invalid"), replayFinal},
 	{errInvalidPathParameter, entry(400, "invalid-path-parameter", "Path parameter is invalid"), replayFinal},
 	{usecases.ErrInvalidListQuery, entry(400, "invalid-list-query", "Limit, status or cursor is invalid"), replayFinal},
+	{errUnsupportedMediaType, entry(415, "unsupported-media-type", "The request body must be application/json"), replayFinal},
+	{errBodyTooLarge, entry(413, "payload-too-large", "The request body is too large"), replayFinal},
 
 	// The pattern is named by its caller-chosen code and defined by a later request: RETRYABLE. A
 	// shift id is minted here and never deleted, but the port reports both misses alike.
@@ -116,15 +120,23 @@ var problemCatalogue = []catalogueEntry{
 // driver.
 type sqlStater interface{ SQLState() string }
 
-// transient reports whether err is a Postgres serialization failure (40001) or a statement
-// timeout (57014) anywhere in its chain.
+// transient reports whether err says the database could not do the work now but may a moment
+// later, anywhere in its chain: a serialization failure (40001), a statement timeout (57014), a
+// connection exception (class 08), a server shutting down or not accepting connections (57P01,
+// 57P02, 57P03), too many connections (53300), or a network error (the dial of a connect error, a
+// reset connection, a deadline). The same request, sent again, is safe: nothing was committed.
 func transient(err error) bool {
 	var s sqlStater
-	if !errors.As(err, &s) {
-		return false
+	if errors.As(err, &s) {
+		code := s.SQLState()
+		switch code {
+		case "40001", "57014", "57P01", "57P02", "57P03", "53300":
+			return true
+		}
+		return strings.HasPrefix(code, "08")
 	}
-	code := s.SQLState()
-	return code == "40001" || code == "57014"
+	var network net.Error
+	return errors.As(err, &network)
 }
 
 // entryFor returns the first catalogue entry err matches.

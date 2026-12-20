@@ -55,6 +55,9 @@ func (b *booted) call(method, path, key, body string) (int, http.Header, []byte)
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		b.t.Fatalf("%s %s: %v", method, path, err)

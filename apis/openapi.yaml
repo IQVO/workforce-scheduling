@@ -19,8 +19,11 @@ info:
     `no-change`, `pattern-does-not-run`) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
-    database refusal (serialization failure, statement timeout) is `503 temporarily-unavailable` with `Retry-After`;
-    send the same request again. There is no authentication layer (fleet decision 2026-09-11).
+    database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
+    shutting down, too many connections) is `503 temporarily-unavailable` with `Retry-After`; send the same request again.
+    A body is at most 64 KiB (`413 payload-too-large`) and must be `application/json` (`415 unsupported-media-type`); a
+    duplicate member of a JSON object is not detected (the last one wins). Every answer carries `Cache-Control: no-store` and
+    `X-Content-Type-Options: nosniff`. Answers kept under an `Idempotency-Key` are purged after the 24 hour window. There is no authentication layer (fleet decision 2026-09-11).
   contact:
     name: workforce-scheduling maintainers
     url: https://github.com/IQVO/workforce-scheduling
@@ -77,8 +80,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ShiftPattern"
+              example:
+                site: WH1
+                code: DAY
+                name: Day shift
+                zone: Europe/Lisbon
+                weekdays: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+                start: "06:00"
+                end: "14:00"
+                crosses_midnight: false
+                breaks: [{ offset_minutes: 240, minutes: 30, paid: false }]
+                status: ACTIVE
+                version: 1
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "409":
           $ref: "#/components/responses/Conflict"
         "422":
@@ -87,6 +106,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
     get:
       operationId: listPatterns
       summary: List the shift patterns of a site
@@ -112,12 +133,12 @@ paths:
                 $ref: "#/components/schemas/ShiftPatternList"
         "400":
           $ref: "#/components/responses/BadRequest"
-        "422":
-          $ref: "#/components/responses/Unprocessable"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /sites/{site}/shift-patterns/{code}:
     get:
@@ -143,6 +164,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
     put:
       operationId: redefinePattern
       summary: Redefine a shift pattern
@@ -173,6 +196,10 @@ paths:
                 $ref: "#/components/schemas/ShiftPattern"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -183,6 +210,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /sites/{site}/shift-patterns/{code}/retirements:
     post:
@@ -217,6 +246,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /sites/{site}/shift-patterns/{code}/schedulings:
     post:
@@ -250,8 +281,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduledRange"
+              example:
+                created: []
+                skipped: ["2026-12-22"]
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -262,6 +300,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /sites/{site}/scheduled-shifts:
     post:
@@ -303,8 +343,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduledShift"
+              example:
+                scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                site: WH1
+                date: "2026-12-21"
+                code: DAY
+                start: "2026-12-21T06:00:00Z"
+                end: "2026-12-21T14:00:00Z"
+                breaks: [{ offset_minutes: 240, minutes: 30, paid: false }]
+                status: SCHEDULED
+                pattern_version: 1
+                version: 1
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -315,6 +370,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
     get:
       operationId: listShifts
       summary: List the scheduled shifts of a site
@@ -362,6 +419,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScheduledShiftPage"
+              example:
+                items:
+                  - scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                    site: WH1
+                    date: "2026-12-21"
+                    code: DAY
+                    start: "2026-12-21T06:00:00Z"
+                    end: "2026-12-21T14:00:00Z"
+                    breaks: []
+                    status: SCHEDULED
+                    version: 1
+                nextCursor: eyJkIjoiMjAyNi0xMi0yMSJ9
         "400":
           $ref: "#/components/responses/BadRequest"
         "422":
@@ -370,6 +439,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /scheduled-shifts/{id}:
     get:
@@ -394,6 +465,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /scheduled-shifts/{id}/reschedules:
     post:
@@ -426,6 +499,10 @@ paths:
                 $ref: "#/components/schemas/ScheduledShift"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -436,6 +513,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /scheduled-shifts/{id}/cancellations:
     post:
@@ -468,6 +547,10 @@ paths:
                 $ref: "#/components/schemas/ScheduledShift"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -478,6 +561,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
 
   /healthz:
     get:
@@ -529,6 +614,8 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+        "500":
+          $ref: "#/components/responses/InternalError"
 
 components:
   parameters:
@@ -575,6 +662,12 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-query-parameter
+            title: Query parameter is invalid
+            status: 400
+            detail: "query parameter is invalid: limit must be an integer"
+            instance: /sites/WH1/scheduled-shifts
     NotFound:
       description: |
         The pattern or the shift does not exist (`not-found`). RETRYABLE: the pattern may be defined by a later request.
@@ -589,6 +682,12 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/shift-already-scheduled
+            title: A shift with that site, date and code is already scheduled
+            status: 409
+            detail: shift DAY on 2026-12-21 at site WH1 is already scheduled
+            instance: /sites/WH1/scheduled-shifts
     Unprocessable:
       description: |
         A value the domain refuses. Problem types: `invalid-shift-request`, `pattern-does-not-run` (RETRYABLE),
@@ -598,6 +697,39 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/pattern-does-not-run
+            title: The pattern does not run on that date
+            status: 422
+            detail: pattern DAY does not run on 2026-12-26
+            instance: /sites/WH1/scheduled-shifts
+    PayloadTooLarge:
+      description: |
+        The request body is over 64 KiB (`payload-too-large`), by its declared length or by what was read. Nothing is stored
+        under the `Idempotency-Key`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnsupportedMediaType:
+      description: |
+        The request has a body whose `Content-Type` is not `application/json` (with no charset or `utf-8`):
+        `unsupported-media-type`. A request without a body takes no `Content-Type`. Nothing is stored under the `Idempotency-Key`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RouterProblem:
+      description: |
+        What the router answers before an operation runs, as a problem document: `not-found` (404) for a path no operation
+        has or one that holds a NUL byte, `method-not-allowed` (405, with an `Allow` header listing the methods of the path).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/method-not-allowed
+            title: Method not allowed
+            status: 405
+            detail: the method is not supported on this path
+            instance: /scheduled-shifts/0194f3c2-7b1a-7c3e-8a5d-000000000001
     InternalError:
       description: An unexpected error (`internal-error`). The cause is logged, never echoed. Never stored under an `Idempotency-Key`.
       content:
@@ -607,6 +739,7 @@ components:
       description: |
         A transient database refusal (`temporarily-unavailable`: a serialization failure or a statement timeout).
         Nothing was committed; send the same request again after `Retry-After`. Never stored under an `Idempotency-Key`.
+        Also answered when the database cannot be reached, is shutting down or has no free connection.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"

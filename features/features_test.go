@@ -61,6 +61,9 @@ func newWorld() *world {
 
 func (w *world) send(method, path, key, body string) answer {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}

@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +19,19 @@ import (
 
 // t0 is "now" in the tests: Sunday 2026-12-20 at noon UTC.
 var t0 = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+// seen records every (method, route pattern, status) any test of the package made the router answer, for
+// TestEveryStatusTheRouterAnsweredIsDeclaredForItsOperation.
+var (
+	seenMu sync.Mutex
+	seen   = map[[3]string]bool{}
+)
+
+func recordStatus(method, route string, status int, _ time.Duration) {
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	seen[[3]string{method, route, strconv.Itoa(status)}] = true
+}
 
 type fixture struct {
 	t     *testing.T
@@ -35,7 +50,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 	s := memory.NewStore()
 	clock := memory.NewFixedClock(t0)
 	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), UoW: s, Clock: clock, Ids: memory.NewSeqIds(), Events: s}
-	srv := &inboundhttp.Server{Idempotency: s.Idempotency(), UoW: s, Now: clock.Now}
+	srv := &inboundhttp.Server{Idempotency: s.Idempotency(), UoW: s, Now: clock.Now, Observe: recordStatus}
 	if adjust != nil {
 		adjust(&deps, srv)
 	}
@@ -86,10 +101,19 @@ func (f *fixture) do(method, target string, body string, headers ...string) answ
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
+	if body != "" && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if req.Header.Get("Content-Type") == noContentType {
+		req.Header.Del("Content-Type")
+	}
 	rec := httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)
 	return answer{status: rec.Code, header: rec.Header(), body: rec.Body.Bytes()}
 }
+
+// noContentType, as the value of a Content-Type header pair, sends the request without one.
+const noContentType = "<none>"
 
 var keySeq int
 

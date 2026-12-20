@@ -31,6 +31,12 @@ Routes, kept in sync with `apis/openapi.yaml` (`TestRoutesAndSpecAgree` fails on
 - Every `POST` and `PUT` needs `Idempotency-Key`; replay answers carry `Idempotency-Replayed: true`. FINAL answers are
   stored, RETRYABLE ones release the key, a 5xx is never stored.
 - Lists are `{items, nextCursor}` with `limit` and `cursor`; bodies are `snake_case`; dates `YYYY-MM-DD`.
+- Bodies: `application/json` only (415), at most 64 KiB (413), both refused before the idempotency key is looked at.
+  Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- Side effects of a handler (events, counters, outbound calls) live inside its unit of work: the losers of an
+  idempotency race run their handler and are rolled back.
+- Path parameters are decoded before they are validated (`pathParam`), so every spelling of an escape is one value.
+- A transient database error (40001, 57014, class 08, 57P01-03, 53300, a network error) is `503` with `Retry-After`.
 - `site` is validated at the edge with `shared.NewSiteCode`; query dates are parsed before any use case.
 - Auth: none. The fleet reverted REST and MCP auth on 2026-09-11; `internal/architecture`'s
   `TestNoAuthMiddlewareReintroduced` keeps it out.
