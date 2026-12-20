@@ -8,10 +8,6 @@ import (
 	"errors"
 	"slices"
 	"time"
-
-	// The embedded zone database keeps zone names loadable in a runtime image without
-	// the operating system's tzdata.
-	_ "time/tzdata"
 )
 
 const (
@@ -113,7 +109,8 @@ type Window struct {
 	End   time.Time
 }
 
-// lengthMinutes returns the whole minutes between two instants.
+// lengthMinutes returns the whole minutes between two instants (zero or negative when the end is
+// not after the start, which lengthInRange refuses, so no separate ordering check is needed).
 func lengthMinutes(start, end time.Time) int { return int(end.Sub(start) / time.Minute) }
 
 func lengthInRange(minutes int) bool {

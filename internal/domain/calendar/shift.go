@@ -90,7 +90,7 @@ func (s *ScheduledShift) validateShape() error {
 
 // validateWindow checks a window and the breaks against its real length.
 func validateWindow(w Window, breaks []PlannedBreak) error {
-	if !wholeMinute(w.Start) || !wholeMinute(w.End) || !w.End.After(w.Start) {
+	if !wholeMinute(w.Start) || !wholeMinute(w.End) {
 		return ErrInvalidWindow
 	}
 	length := lengthMinutes(w.Start, w.End)

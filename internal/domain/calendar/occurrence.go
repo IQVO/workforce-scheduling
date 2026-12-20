@@ -37,7 +37,7 @@ func (p ShiftPattern) Occurrence(date shared.LocalDate) (Window, error) {
 	}
 	start, startOk := resolveWall(p.loc, date, p.def.Start)
 	end, endOk := resolveWall(p.loc, endDate, p.def.End)
-	if !startOk || !endOk || !end.After(start) || !lengthInRange(lengthMinutes(start, end)) {
+	if !startOk || !endOk || !lengthInRange(lengthMinutes(start, end)) {
 		return Window{}, ErrInvalidWindow
 	}
 	return Window{Start: start, End: end}, nil
