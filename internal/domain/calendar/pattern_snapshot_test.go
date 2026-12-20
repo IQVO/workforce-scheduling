@@ -109,3 +109,14 @@ func TestRestoredErrorMessage(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// A pattern snapshot owns its weekdays and breaks: editing it leaves the pattern alone.
+func TestPatternSnapshotNeverSharesItsSlices(t *testing.T) {
+	p := newPattern(t, "S1", dayDef(t))
+	snap := p.Snapshot()
+	snap.Weekdays[0] = time.Sunday
+	snap.Breaks[0].Minutes = 99
+	if p.Weekdays()[0] != time.Monday || p.Breaks()[0].Minutes != 30 {
+		t.Errorf("the pattern shares its slices with the snapshot: %v %v", p.Weekdays(), p.Breaks())
+	}
+}

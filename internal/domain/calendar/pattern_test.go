@@ -230,3 +230,27 @@ func TestRetire(t *testing.T) {
 		t.Errorf("message = %q", calendar.ErrPatternRetired)
 	}
 }
+
+// A clock time outside 00:00..23:59 is refused by itself. The values below give a nominal length inside
+// 30 minutes..16 hours, so only the clock time check can refuse them.
+func TestNewShiftPatternRefusesAClockTimeOutsideTheDay(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		start, end shared.TimeOfDay
+	}{
+		{"minute 60", shared.TimeOfDay{Hour: 0, Minute: 60}, shared.TimeOfDay{Hour: 8, Minute: 0}},
+		{"negative hour", shared.TimeOfDay{Hour: -1, Minute: 0}, shared.TimeOfDay{Hour: 6, Minute: 0}},
+		{"hour 24", shared.TimeOfDay{Hour: 20, Minute: 0}, shared.TimeOfDay{Hour: 24, Minute: 0}},
+		{"negative minute", shared.TimeOfDay{Hour: 8, Minute: -1}, shared.TimeOfDay{Hour: 16, Minute: 0}},
+	} {
+		def := dayDef(t)
+		def.Start, def.End, def.Breaks = c.start, c.end, nil
+		if _, err := calendar.NewShiftPattern(mustSite(t), mustCode(t, "S1"), def); !errors.Is(err, calendar.ErrInvalidWindow) {
+			t.Errorf("%s: NewShiftPattern error = %v", c.name, err)
+		}
+		p := newPattern(t, "S1", dayDef(t))
+		if err := p.Redefine(def); !errors.Is(err, calendar.ErrInvalidWindow) {
+			t.Errorf("%s: Redefine error = %v", c.name, err)
+		}
+	}
+}

@@ -115,3 +115,30 @@ func TestRestoreShiftErrorMessages(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// Reschedule, Snapshot and RestoreShift each keep their own copy of the breaks.
+func TestShiftNeverSharesBreaksWithTheCallerOrItsSnapshot(t *testing.T) {
+	s := declared(t)
+	br := []calendar.PlannedBreak{{OffsetMinutes: 60, Minutes: 15}}
+	if err := s.Reschedule(t0, win(monday, mondayE), br); err != nil {
+		t.Fatal(err)
+	}
+	br[0].Minutes = 99
+	if s.Breaks()[0].Minutes != 15 {
+		t.Errorf("Reschedule kept the caller's slice: %v", s.Breaks())
+	}
+	snap := s.Snapshot()
+	snap.Breaks[0].Minutes = 98
+	if s.Breaks()[0].Minutes != 15 {
+		t.Errorf("Snapshot shares the breaks: %v", s.Breaks())
+	}
+	snap = s.Snapshot()
+	back, err := calendar.RestoreShift(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Breaks[0].Minutes = 97
+	if back.Breaks()[0].Minutes != 15 {
+		t.Errorf("RestoreShift keeps the snapshot's slice: %v", back.Breaks())
+	}
+}

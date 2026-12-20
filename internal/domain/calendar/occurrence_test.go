@@ -205,3 +205,14 @@ func TestDatesBetweenRangeLimits(t *testing.T) {
 		t.Errorf("message = %q", calendar.ErrInvalidRange)
 	}
 }
+
+// A day that does not exist (30 February) next to a real one is refused, not expanded.
+func TestDatesBetweenRefusesAnImpossibleDay(t *testing.T) {
+	p := newPattern(t, "S1", dayDef(t))
+	if _, err := p.DatesBetween(shared.LocalDate{Year: 2026, Month: time.February, Day: 30}, day(t, "2026-03-05")); !errors.Is(err, calendar.ErrInvalidRange) {
+		t.Errorf("an impossible from: %v", err)
+	}
+	if _, err := p.DatesBetween(day(t, "2026-02-20"), shared.LocalDate{Year: 2026, Month: time.February, Day: 31}); !errors.Is(err, calendar.ErrInvalidRange) {
+		t.Errorf("an impossible to: %v", err)
+	}
+}

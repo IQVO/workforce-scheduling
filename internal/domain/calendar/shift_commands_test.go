@@ -196,3 +196,50 @@ func TestCancelRefusesAnInvalidReason(t *testing.T) {
 		}
 	}
 }
+
+// A change of the breaks alone, with the same count, is an effective change: the version goes up and one
+// event is raised. Offset, length and the paid flag each count.
+func TestRescheduleWithOnlyDifferentBreaksOfTheSameCountIsAChange(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		breaks []calendar.PlannedBreak
+	}{
+		{"paid flag only", []calendar.PlannedBreak{{OffsetMinutes: 240, Minutes: 30, Paid: true}}},
+		{"offset only", []calendar.PlannedBreak{{OffsetMinutes: 180, Minutes: 30}}},
+		{"minutes only", []calendar.PlannedBreak{{OffsetMinutes: 240, Minutes: 45}}},
+	} {
+		s := declared(t)
+		s.PullEvents()
+		if err := s.Reschedule(t0, win(monday, mondayE), c.breaks); err != nil {
+			t.Errorf("%s: error = %v, want a change", c.name, err)
+			continue
+		}
+		ev := s.PullEvents()
+		if s.Version() != 2 || len(ev) != 1 || ev[0].(calendar.ShiftScheduled).Breaks[0] != c.breaks[0] || ev[0].(calendar.ShiftScheduled).Version != 2 {
+			t.Errorf("%s: v%d events %+v", c.name, s.Version(), ev)
+		}
+	}
+}
+
+// The local date compares year, month and day: the same day number in another month or year is another day.
+func TestAShiftNeverMovesToTheSameDayNumberOfAnotherMonthOrYear(t *testing.T) {
+	site, code, id := mustSite(t), mustCode(t, "S1"), sid(t, shiftId1)
+	for _, c := range []struct{ name, start string }{
+		{"previous month", "2026-11-21T08:00:00Z"},
+		{"next year", "2027-12-21T08:00:00Z"},
+		{"previous year", "2025-12-21T08:00:00Z"},
+	} {
+		start, err := time.Parse(time.RFC3339, c.start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := win(start, start.Add(8*time.Hour))
+		if _, err := calendar.DeclareShift(t0, id, site, day(t, "2026-12-21"), code, w, nil); !errors.Is(err, calendar.ErrInvalidWindow) {
+			t.Errorf("DeclareShift %s: error = %v, want ErrInvalidWindow", c.name, err)
+		}
+		s := declared(t)
+		if err := s.Reschedule(t0, w, lunch()); !errors.Is(err, calendar.ErrShiftDateChanged) {
+			t.Errorf("Reschedule %s: error = %v, want ErrShiftDateChanged", c.name, err)
+		}
+	}
+}
