@@ -29,8 +29,10 @@ type ShiftRepo struct {
 func NewShiftRepo(pool *pgxpool.Pool) *ShiftRepo { return &ShiftRepo{pool: pool} }
 
 // shiftColumns selects the date as text built by to_char, so the read does not depend on the
-// session's DateStyle, and leaves the instants to pgx, which reads them as UTC.
-const shiftColumns = `id::text, site, to_char(shift_date, 'YYYY-MM-DD'), code, start_at, end_at, start_offset_seconds, end_offset_seconds,
+// session's DateStyle, and leaves the instants to pgx, which reads them as UTC. The id gets its
+// own output name: a bare ORDER BY id would sort by the text column instead of the uuid and
+// could not use the index.
+const shiftColumns = `id::text AS id_text, site, to_char(shift_date, 'YYYY-MM-DD'), code, start_at, end_at, start_offset_seconds, end_offset_seconds,
 	breaks, status, cancel_reason, pattern_version, version`
 
 // Save implements ports.ShiftRepo: an insert when expectedVersion is 0, else an update of the
@@ -135,7 +137,7 @@ func scanShift(row pgx.Row) (calendar.ShiftSnapshot, error) {
 	snap.End = end.UTC().In(time.FixedZone("", int(endOffset)))
 	var err error
 	if snap.Breaks, err = decodeBreaks(breaks); err != nil {
-		return calendar.ShiftSnapshot{}, err
+		return calendar.ShiftSnapshot{}, fmt.Errorf("shift %s: %w", snap.Id, err)
 	}
 	return snap, nil
 }

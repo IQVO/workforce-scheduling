@@ -66,8 +66,8 @@ CREATE TABLE scheduled_shifts (
         start_offset_seconds BETWEEN -86400 AND 86400 AND end_offset_seconds BETWEEN -86400 AND 86400),
     CONSTRAINT scheduled_shifts_breaks_check CHECK (jsonb_typeof(breaks) = 'array' AND jsonb_array_length(breaks) <= 4),
     CONSTRAINT scheduled_shifts_status_check CHECK (status IN ('SCHEDULED', 'CANCELLED')),
-    CONSTRAINT scheduled_shifts_cancel_reason_check CHECK (
-        (status = 'SCHEDULED' AND cancel_reason = '') OR (status = 'CANCELLED' AND cancel_reason <> '')),
+    -- a reason when, and only when, the shift is cancelled
+    CONSTRAINT scheduled_shifts_cancel_reason_check CHECK ((status = 'CANCELLED') = (cancel_reason <> '')),
     CONSTRAINT scheduled_shifts_pattern_version_check CHECK (pattern_version >= 0),
     CONSTRAINT scheduled_shifts_version_check CHECK (version >= 1)
 );

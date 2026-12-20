@@ -124,7 +124,7 @@ func scanPattern(row pgx.Row) (calendar.PatternSnapshot, error) {
 	}
 	var err error
 	if snap.Breaks, err = decodeBreaks(breaks); err != nil {
-		return calendar.PatternSnapshot{}, err
+		return calendar.PatternSnapshot{}, fmt.Errorf("pattern %s at %s: %w", snap.Code, snap.Site, err)
 	}
 	return snap, nil
 }

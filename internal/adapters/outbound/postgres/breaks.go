@@ -31,7 +31,7 @@ func encodeBreaks(breaks []calendar.PlannedBreak) ([]byte, error) {
 func decodeBreaks(raw []byte) ([]calendar.PlannedBreak, error) {
 	var in []breakJSON
 	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, fmt.Errorf("decode breaks: %w", err)
+		return nil, fmt.Errorf("%w: breaks: %w", calendar.ErrInvalidSnapshot, err)
 	}
 	if len(in) == 0 {
 		return nil, nil
