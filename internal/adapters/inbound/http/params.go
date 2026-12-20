@@ -26,11 +26,32 @@ func invalidPath(name string, cause error) error {
 	return fmt.Errorf("%w: %s: %w", errInvalidPathParameter, name, cause)
 }
 
+// pathParam returns the DECODED value of a path parameter. chi routes on the request's RawPath
+// when it has one (lower-case hex in an escape, an escaped slash) and then hands a handler the raw,
+// still-escaped segment; a request without RawPath carries it decoded already. Every spelling of an
+// escape (%c3%a9, %C3%A9, the letters themselves) must name one value, and the rule that follows
+// applies to that value, so a control character cannot pass as its own escape text.
+func pathParam(r *http.Request, name string) (string, error) {
+	raw := chi.URLParam(r, name)
+	if r.URL.RawPath == "" {
+		return raw, nil
+	}
+	v, err := url.PathUnescape(raw)
+	if err != nil {
+		return "", invalidPath(name, errors.New("is not valid percent-encoding"))
+	}
+	return v, nil
+}
+
 // pathSite reads {site} and validates it with the domain rule: a canonical site code (no
-// surrounding whitespace, no control character, valid UTF-8, at most 64 bytes). It runs before any
-// use case, so a NUL byte or invalid UTF-8 never reaches a Postgres text parameter.
+// surrounding whitespace, no control character, valid UTF-8, at most 64 bytes), applied to the
+// decoded value. It runs before any use case, so a NUL byte or invalid UTF-8 never reaches a
+// Postgres text parameter.
 func pathSite(r *http.Request) (string, error) {
-	raw := chi.URLParam(r, "site")
+	raw, err := pathParam(r, "site")
+	if err != nil {
+		return "", err
+	}
 	site, err := shared.NewSiteCode(raw)
 	if err != nil || site.String() != raw {
 		return "", invalidPath("site", errors.Join(shared.ErrInvalidSiteCode, err))
@@ -40,7 +61,10 @@ func pathSite(r *http.Request) (string, error) {
 
 // pathCode reads {code} and validates it as a shift code.
 func pathCode(r *http.Request) (string, error) {
-	raw := chi.URLParam(r, "code")
+	raw, err := pathParam(r, "code")
+	if err != nil {
+		return "", err
+	}
 	if _, err := shared.NewShiftCode(raw); err != nil {
 		return "", invalidPath("code", err)
 	}
@@ -49,7 +73,10 @@ func pathCode(r *http.Request) (string, error) {
 
 // pathShiftID reads {id} and validates it as a scheduled shift id.
 func pathShiftID(r *http.Request) (string, error) {
-	raw := chi.URLParam(r, "id")
+	raw, err := pathParam(r, "id")
+	if err != nil {
+		return "", err
+	}
 	if _, err := shared.NewScheduledShiftId(raw); err != nil {
 		return "", invalidPath("id", err)
 	}

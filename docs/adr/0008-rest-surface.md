@@ -61,7 +61,11 @@ MCP tool, no Kafka message and no outbox.
    writer of the key and otherwise stay.
 7. **Edge validation.** `site` is a canonical site code: 1..64 bytes of valid UTF-8, no control character, no
    surrounding whitespace. `shared.NewSiteCode` now enforces the same rule, so the edge and the domain cannot
-   disagree. A NUL in the path is `404`, in the query or a body `400`, before an idempotency key is recorded; a query
+   disagree. The rule applies to the DECODED value of every path parameter (`{site}`, `{code}`, `{id}`): the
+   router hands a handler the raw segment when the request carries a raw path (lower-case hex, an escaped slash),
+   so the adapter unescapes it first, and `Caf%c3%a9`, `Caf%C3%A9` and `Café` are one site, `a%2Fb` is the site
+   `a/b`, and `a%0ab` is refused like `a%0Ab`. A row stored under an earlier, looser rule that the stricter site
+   code refuses is not loadable (the restore fails for that row); there is none before the first release. A NUL in the path is `404`, in the query or a body `400`, before an idempotency key is recorded; a query
    that does not percent-decode is `400`; the query dates `from` and `to` are parsed at the edge, so a malformed date
    never reaches SQL.
 8. **Readiness.** `/readyz` is the drain gate plus a Postgres ping cached for three seconds; `/healthz` never flips.
