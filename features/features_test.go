@@ -1,0 +1,109 @@
+// Package features_test hosts the godog (Cucumber for Go) acceptance suite next to the .feature
+// files it runs (no Go file lives at the repo root). It drives the REAL chi router over HTTP and the
+// REAL use cases over the in-memory twin, wired the way cmd/api wires them over Postgres. The
+// storage invariants the twin enforces are the ones the Postgres adapter proves in the repository
+// contract suite.
+package features_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cucumber/godog"
+
+	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
+	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+)
+
+// TestFeatures runs every Gherkin feature in this directory.
+func TestFeatures(t *testing.T) {
+	suite := godog.TestSuite{
+		ScenarioInitializer: InitializeScenario,
+		Options:             &godog.Options{Format: "pretty", Paths: []string{"."}, Strict: true, TestingT: t},
+	}
+	if suite.Run() != 0 {
+		t.Fatal("non-zero status returned, failed to run feature tests")
+	}
+}
+
+// answer is the last HTTP answer.
+type answer struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// world is the per-scenario state.
+type world struct {
+	clock   *memory.FixedClock
+	handler http.Handler
+	last    answer
+	prev    answer
+	shiftID string
+	keys    int
+}
+
+func newWorld() *world {
+	store := memory.NewStore()
+	clock := memory.NewFixedClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	svc := usecases.NewService(usecases.Deps{Patterns: store.Patterns(), Shifts: store.Shifts(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
+	srv := &inboundhttp.Server{Service: svc, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	return &world{clock: clock, handler: inboundhttp.NewRouter(srv)}
+}
+
+func (w *world) send(method, path, key, body string) answer {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, req)
+	w.prev = w.last
+	w.last = answer{status: rec.Code, header: rec.Header(), body: rec.Body.Bytes()}
+	return w.last
+}
+
+// freshKey sends a request under a key no other request of the scenario used.
+func (w *world) freshKey(method, path, body string) answer {
+	w.keys++
+	return w.send(method, path, fmt.Sprintf("scenario-key-%d", w.keys), body)
+}
+
+func (w *world) object() map[string]any {
+	var m map[string]any
+	if err := json.Unmarshal(w.last.body, &m); err != nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+func (w *world) problemSlug() string {
+	typ, _ := w.object()["type"].(string)
+	return typ[strings.LastIndex(typ, "/")+1:]
+}
+
+// InitializeScenario registers every step.
+func InitializeScenario(sc *godog.ScenarioContext) {
+	w := &world{}
+	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
+		*w = *newWorld()
+		return ctx, nil
+	})
+	registerSetup(sc, w)
+	registerWhen(sc, w)
+	registerThen(sc, w)
+}
+
+func jsonBody(v any) string {
+	b := &bytes.Buffer{}
+	_ = json.NewEncoder(b).Encode(v)
+	return b.String()
+}
