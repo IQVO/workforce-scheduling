@@ -55,7 +55,7 @@ make guide-lint   # these guides: skills load, references resolve, context budge
 make harness-test # unit-test the agent hooks
 ```
 
-Not built yet: the first runnable binary is the api binary (plan Wave 1). Required env vars will be listed here with it.
+Only liveness is built so far: `cmd/api` serves `/healthz` and reads `HTTP_ADDR` (default `:8080`). The other required env vars are listed here as Postgres, the REST surface, the outbox relay and Kafka are wired in.
 
 ## Where things are written down (read before editing the matching area)
 
