@@ -6,7 +6,7 @@ associates are scheduled on which dated shift, within the site's work rules and 
 availability, and does that schedule cover the labour the plan requires. It does NOT own the labour requirement
 (warehouse-planning), path assignment during a shift (workforce-management), standards and performance
 (labor-performance), task dispatch (fulfillment-execution), or payroll, timecards, hiring and HR records (out
-of the fleet). Richest aggregate: `WorkSchedule` (package `schedule`). Binaries under cmd/: the api binary first.
+of the fleet). Richest aggregate: `WorkSchedule` (package `schedule`). The first domain packages built are `shared` (value types) and `calendar` (`ShiftPattern`, `ScheduledShift`; ADR 0005). Binaries under cmd/: the api binary first.
 
 ## Hard rules (each one cost an incident or is fitness-tested)
 
