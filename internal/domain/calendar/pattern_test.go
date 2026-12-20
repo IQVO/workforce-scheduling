@@ -77,15 +77,32 @@ func TestNewShiftPatternRefusesNames(t *testing.T) {
 	}
 }
 
+// Zone names must be canonical IANA names, whatever the host's file system accepts: a name that
+// loads on a case-insensitive file system but not on Linux would fail every restore there.
 func TestNewShiftPatternRefusesZones(t *testing.T) {
-	for _, zone := range []string{"", "Local", "Mars/Olympus", "lisbon", "../etc/passwd", " Europe/Lisbon"} {
+	refused := []string{
+		"", "Local", "Mars/Olympus", "lisbon", "../etc/passwd", " Europe/Lisbon", "Europe/Lisbon ",
+		"europe/lisbon", "EUROPE/LISBON", "Europe/LISBON", "Europe/lisbon", "America/ARGENTINA/Buenos_Aires",
+		"Factory", "posixrules", "posix/Europe/Lisbon", "right/Europe/Lisbon",
+		"EST", "EST5EDT", "GMT", "Zulu", "UCT", "Etc", "Europe/", "/Europe/Lisbon", "Europe//Lisbon", "Europe/Lis bon",
+		"Europe/Lisbon/", "Europe/Lis\x00bon", "Europe/Lisbon\n", "Europe/Lisb\u00f3n", "utc", "Utc",
+	}
+	for _, zone := range refused {
 		def := dayDef(t)
 		def.Zone = zone
 		if _, err := calendar.NewShiftPattern(mustSite(t), mustCode(t, "S1"), def); !errors.Is(err, calendar.ErrInvalidZone) {
 			t.Errorf("zone %q error = %v, want ErrInvalidZone", zone, err)
 		}
+		if err := newPattern(t, "S1", dayDef(t)).Redefine(def); !errors.Is(err, calendar.ErrInvalidZone) {
+			t.Errorf("Redefine with zone %q error = %v, want ErrInvalidZone", zone, err)
+		}
 	}
-	for _, zone := range []string{"UTC", "America/New_York", "Asia/Kolkata", "America/Sao_Paulo"} {
+	accepted := []string{
+		"UTC", "Etc/UTC", "Etc/GMT+12", "Etc/GMT-14", "America/New_York", "Asia/Kolkata", "America/Sao_Paulo",
+		"Australia/Lord_Howe", "Pacific/Apia", "Pacific/Auckland", "America/Argentina/Buenos_Aires",
+		"America/Port-au-Prince", "America/Indiana/Knox", "America/North_Dakota/New_Salem", "Antarctica/DumontDUrville",
+	}
+	for _, zone := range accepted {
 		def := dayDef(t)
 		def.Zone = zone
 		if _, err := calendar.NewShiftPattern(mustSite(t), mustCode(t, "S1"), def); err != nil {

@@ -174,6 +174,16 @@ func TestScheduleFromPatternRecordsTheCurrentPatternVersion(t *testing.T) {
 	}
 }
 
+func TestScheduleFromPatternRefusesNoPattern(t *testing.T) {
+	s, err := calendar.ScheduleFromPattern(t0, sid(t, shiftId1), nil, day(t, "2026-12-21"))
+	if s != nil || !errors.Is(err, calendar.ErrInvalidPattern) {
+		t.Errorf("a nil pattern: %v, %v", s, err)
+	}
+	if calendar.ErrInvalidPattern.Error() != "a shift pattern is required" {
+		t.Errorf("message = %q", calendar.ErrInvalidPattern)
+	}
+}
+
 func TestScheduleFromPatternRefusals(t *testing.T) {
 	p := newPattern(t, "S1", dayDef(t))
 	if _, err := calendar.ScheduleFromPattern(t0, sid(t, shiftId1), p, day(t, "2026-12-20")); !errors.Is(err, calendar.ErrPatternDoesNotRun) {

@@ -36,8 +36,11 @@ type ScheduledShift struct {
 // ScheduleFromPattern schedules the occurrence of a pattern on a local date. It copies the
 // pattern's breaks and records the pattern version it was built from. ErrPatternDoesNotRun
 // is returned when the pattern does not run that weekday and ErrPatternRetired for a
-// retired pattern. now is the time the command happens and stamps the event.
+// retired pattern, ErrInvalidPattern for no pattern. now is the time the command happens and stamps the event.
 func ScheduleFromPattern(now time.Time, id shared.ScheduledShiftId, p *ShiftPattern, date shared.LocalDate) (*ScheduledShift, error) {
+	if p == nil {
+		return nil, ErrInvalidPattern
+	}
 	window, err := p.Occurrence(date)
 	if err != nil {
 		return nil, err

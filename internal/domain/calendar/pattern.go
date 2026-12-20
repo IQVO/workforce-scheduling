@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -161,8 +162,19 @@ func normalizeDefinition(def PatternDefinition) (PatternDefinition, *time.Locati
 	return norm, loc, nil
 }
 
+// zoneName is the shape of a canonical IANA zone name: one or more path segments, each starting
+// with an upper-case letter. It keeps out names that only some file systems resolve (a name in
+// the wrong case, a doubled slash) and the tzdata directories that are not zones (posix/..., posixrules).
+var zoneName = regexp.MustCompile(`^[A-Z][A-Za-z0-9_+-]*(/[A-Z][A-Za-z0-9_+-]*)*$`)
+
+// shoutedWord matches four upper-case letters in a row, as in "EUROPE/LISBON": no IANA segment has
+// one, and a case-insensitive file system would load the name that has.
+var shoutedWord = regexp.MustCompile(`[A-Z]{4}`)
+
+// loadZone loads a zone by its canonical IANA name. "UTC" is the only name accepted without a
+// slash: the others (EST, GMT, Factory, and "Local") are legacy links or not zones.
 func loadZone(name string) (*time.Location, error) {
-	if name == "" || name == "Local" {
+	if !zoneName.MatchString(name) || shoutedWord.MatchString(name) || (name != "UTC" && !strings.Contains(name, "/")) {
 		return nil, ErrInvalidZone
 	}
 	loc, err := time.LoadLocation(name)

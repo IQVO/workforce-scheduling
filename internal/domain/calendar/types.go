@@ -45,6 +45,8 @@ var (
 	ErrInvalidZone = errors.New("zone must be an IANA time zone name")
 	// ErrInvalidWeekdays is returned for an empty set of weekdays or a value outside Sunday..Saturday.
 	ErrInvalidWeekdays = errors.New("weekdays must be a non-empty set of Sunday..Saturday")
+	// ErrInvalidPattern is returned when a shift is to be scheduled from no pattern at all.
+	ErrInvalidPattern = errors.New("a shift pattern is required")
 	// ErrPatternRetired is returned by a command on a retired pattern.
 	ErrPatternRetired = errors.New("shift pattern is retired")
 	// ErrPatternDoesNotRun is returned when the pattern does not run on the requested weekday.
