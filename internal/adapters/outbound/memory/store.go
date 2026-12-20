@@ -10,6 +10,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 )
 
@@ -19,10 +20,11 @@ type state struct {
 	patterns map[patternKey]calendar.PatternSnapshot
 	shifts   map[string]shiftRow
 	events   []calendar.Event
+	keys     map[string]repository.IdempotencyRecord
 }
 
 func newState() state {
-	return state{patterns: map[patternKey]calendar.PatternSnapshot{}, shifts: map[string]shiftRow{}}
+	return state{patterns: map[patternKey]calendar.PatternSnapshot{}, shifts: map[string]shiftRow{}, keys: map[string]repository.IdempotencyRecord{}}
 }
 
 // clone copies the maps; the rows are values whose slices are never mutated in place.
@@ -33,6 +35,9 @@ func (s state) clone() state {
 	}
 	for k, v := range s.shifts {
 		c.shifts[k] = v
+	}
+	for k, v := range s.keys {
+		c.keys[k] = v
 	}
 	c.events = append([]calendar.Event(nil), s.events...)
 	return c
