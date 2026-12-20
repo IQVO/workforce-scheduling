@@ -288,6 +288,28 @@ jobs:
         run: go test ./internal/architecture/... -v
 
   # ============================================================
+  # CLASSIFICATION: LINTERS & STATIC ANALYSIS (API contracts)
+  # ============================================================
+  # The OpenAPI spec against the fleet REST guideline (.spectral/functions/restGuideline.js: rules
+  # R1-R8) and the spectral:oas ruleset. Same command as `make api-lint`.
+  api-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "20"
+      - name: Install Spectral
+        # `npm ci` against the committed, reviewed lockfile (apis/tooling/) instead of an unpinned
+        # global `npm install -g`.
+        run: |
+          npm ci --prefix apis/tooling
+          echo "$PWD/apis/tooling/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Lint OpenAPI spec
+        run: spectral lint apis/openapi.yaml --ruleset .spectral.yaml --fail-severity=warn
+
+  # ============================================================
   # CLASSIFICATION: CONTRACT TESTING (producer breaking-change gate)
   # ============================================================
   # A PR that edits this repo's API specs must not break the consumers that pin
@@ -487,6 +509,7 @@ jobs:
       - pinned-contracts
       - vuln
       - arch-test
+      - api-lint
       - spec-breaking
       - trivy-scan
     steps:

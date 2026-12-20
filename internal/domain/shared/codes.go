@@ -3,6 +3,8 @@ package shared
 import (
 	"errors"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -11,13 +13,16 @@ const (
 	// MinReasonCodeLength and MaxReasonCodeLength bound a reason code, in characters.
 	MinReasonCodeLength = 2
 	MaxReasonCodeLength = 40
+	// MaxSiteCodeLength is the longest site code, in bytes: a site is a btree key in Postgres.
+	MaxSiteCodeLength = 64
 	// scheduledShiftIdLength is the length of a canonical UUID string.
 	scheduledShiftIdLength = 36
 )
 
 var (
-	// ErrInvalidSiteCode is returned when a site code is blank.
-	ErrInvalidSiteCode = errors.New("site code must not be blank")
+	// ErrInvalidSiteCode is returned when a site code is blank, longer than 64 bytes, not valid UTF-8
+	// or holds a control character.
+	ErrInvalidSiteCode = errors.New("site code must be 1..64 bytes of valid UTF-8 without control characters")
 	// ErrInvalidShiftCode is returned when a shift code is not 1..32 characters of [A-Za-z0-9._-] starting with a letter or digit.
 	ErrInvalidShiftCode = errors.New("shift code must be 1..32 characters of A-Z a-z 0-9 . _ -, starting with a letter or digit")
 	// ErrInvalidScheduledShiftId is returned when an id is not a canonical lower-case version 7 UUID.
@@ -27,25 +32,35 @@ var (
 )
 
 // SiteCode is the canonical site identifier of the fleet (for example "WH1"). The value
-// is accepted as given after its surrounding whitespace is trimmed; this context never
-// validates it against facility-layout.
+// is accepted as given after its surrounding whitespace is trimmed, provided it is 1..64 bytes of
+// valid UTF-8 without a control character (a NUL byte or invalid UTF-8 cannot be stored in Postgres
+// text, and a very long value breaks its btree key limit); this context never validates it against
+// facility-layout.
 type SiteCode string
 
-// NewSiteCode trims the input and refuses a blank code.
+// NewSiteCode trims the input and refuses a blank code, a code longer than 64 bytes, one that is
+// not valid UTF-8 and one with a control character.
 func NewSiteCode(v string) (SiteCode, error) {
 	trimmed := strings.TrimSpace(v)
-	if trimmed == "" {
+	if !validSiteCode(trimmed) {
 		return "", ErrInvalidSiteCode
 	}
 	return SiteCode(trimmed), nil
 }
 
+func validSiteCode(v string) bool {
+	if v == "" || len(v) > MaxSiteCodeLength || !utf8.ValidString(v) {
+		return false
+	}
+	return !strings.ContainsFunc(v, unicode.IsControl)
+}
+
 // String returns the code.
 func (s SiteCode) String() string { return string(s) }
 
-// Valid reports whether the code is non-blank and already trimmed.
+// Valid reports whether the code is already trimmed and satisfies the site code rule.
 func (s SiteCode) Valid() bool {
-	return s != "" && string(s) == strings.TrimSpace(string(s))
+	return string(s) == strings.TrimSpace(string(s)) && validSiteCode(string(s))
 }
 
 // ShiftCode is the opaque token of a shift, the fleet's legacy shift_id (for example "S1", "NIGHT").

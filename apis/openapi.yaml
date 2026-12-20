@@ -1,0 +1,800 @@
+openapi: 3.1.0
+info:
+  title: workforce-scheduling API
+  version: 1.0.0
+  description: |
+    The shift calendar of the `workforce-scheduling` bounded context (ADR 0005, ADR 0008): the **shift patterns** a
+    site defines (a name, a zone, weekdays, a start and an end, planned breaks) and the **scheduled shifts** dated from
+    them or declared one by one. A scheduled shift is identified by `scheduled_shift_id`, a UUIDv7 minted only here
+    (ADR 0002), and by its natural key (site, local date, shift code), which it keeps for ever, cancelled or not.
+
+    Dates are `YYYY-MM-DD` local dates of the site, clock times `HH:MM`, instants RFC 3339 with their offset. A shift
+    never changes day: rescheduling moves its window within the same local date. A cancelled shift cannot be
+    rescheduled. A range of dates is scheduled all or nothing.
+
+    Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
+    carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
+    is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
+    for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
+    `no-change`, `pattern-does-not-run`) is not stored, the key is released and the retry executes again. A `5xx` is
+    never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
+    problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
+    database refusal (serialization failure, statement timeout) is `503 temporarily-unavailable` with `Retry-After`;
+    send the same request again. There is no authentication layer (fleet decision 2026-09-11).
+  contact:
+    name: workforce-scheduling maintainers
+    url: https://github.com/IQVO/workforce-scheduling
+  license:
+    name: UNLICENSED
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Shift patterns
+    description: The weekly shape of a shift at a site, keyed by its shift code.
+  - name: Scheduled shifts
+    description: Dated shifts, scheduled from a pattern or declared one by one.
+  - name: Health
+    description: Liveness, readiness and metrics probes.
+
+paths:
+  /sites/{site}/shift-patterns:
+    post:
+      operationId: definePattern
+      summary: Define a shift pattern
+      description: |
+        Defines a pattern at version 1. A site and shift code that already have a pattern, retired or not, are
+        `409 pattern-already-defined`: redefine it instead. Requires an `Idempotency-Key`. The answer carries the
+        `Location` of the new pattern.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DefinePatternRequest"
+            example:
+              code: DAY
+              name: Day shift
+              zone: Europe/Lisbon
+              weekdays: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+              start: "06:00"
+              end: "14:00"
+              crosses_midnight: false
+              breaks: [{ offset_minutes: 240, minutes: 30, paid: false }]
+      responses:
+        "201":
+          description: The pattern is defined.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      operationId: listPatterns
+      summary: List the shift patterns of a site
+      description: |
+        Lists the patterns of a site ordered by shift code (bytewise); retired ones only with `include_retired=true`.
+        A site with none answers `200` with `{"items": []}`. A site holds a few dozen patterns at most, so the whole
+        set is one view and is not paged.
+      tags: [Shift patterns]
+      x-pagination-exempt: view
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - name: include_retired
+          in: query
+          required: false
+          description: Include retired patterns.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The patterns of the site.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPatternList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /sites/{site}/shift-patterns/{code}:
+    get:
+      operationId: getPattern
+      summary: Get a shift pattern
+      description: Returns one pattern, retired or not.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+      responses:
+        "200":
+          description: The pattern.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      operationId: redefinePattern
+      summary: Redefine a shift pattern
+      description: |
+        Replaces every definable field of the pattern (a full replace, not a patch) and bumps its version. A
+        redefinition identical to the current one succeeds and bumps the version too. Shifts already scheduled keep
+        what they were built from. A retired pattern is `409 pattern-retired`. Requires an `Idempotency-Key`.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RedefinePatternRequest"
+      responses:
+        "200":
+          description: The pattern is redefined.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /sites/{site}/shift-patterns/{code}/retirements:
+    post:
+      operationId: retirePattern
+      summary: Retire a shift pattern
+      description: |
+        Retires the pattern: it stays readable and produces no new shifts. The request has no body. Retiring a
+        retired pattern is `409 pattern-retired`. Requires an `Idempotency-Key`. The answer is the pattern (`200`):
+        a retirement is a state change of an existing resource, like a lift or a suspension elsewhere in the fleet.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The pattern is retired.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /sites/{site}/shift-patterns/{code}/schedulings:
+    post:
+      operationId: scheduleRange
+      summary: Schedule a pattern over a range of dates
+      description: |
+        Schedules every occurrence of the pattern in the inclusive range `from`..`to` (at most 92 days) in ONE
+        unit of work: all of them or none. A date that already has a shift on that site and code, cancelled or not,
+        is skipped and listed in `skipped`. A date the pattern cannot produce (a wall-clock time a daylight saving
+        change skips) refuses the whole range and nothing is saved. A retired pattern is `409 pattern-retired`.
+        Requires an `Idempotency-Key`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleRangeRequest"
+            example: { from: "2026-12-21", to: "2026-12-27" }
+      responses:
+        "201":
+          description: The range is scheduled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledRange"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /sites/{site}/scheduled-shifts:
+    post:
+      operationId: createShift
+      summary: Schedule a shift
+      description: |
+        Creates one scheduled shift. With `pattern_code` and `date` it schedules the pattern's occurrence on that
+        date (the pattern must run on that weekday and not be retired). Without `pattern_code` it declares a
+        one-off shift: `code`, `date`, `start`, `end` and optional `breaks`. The two shapes never mix: a body that
+        names `pattern_code` together with `code`, `start`, `end` or `breaks`, or names neither `pattern_code` nor
+        `code`, is `422 invalid-shift-request`. A shift on that site, date and code that exists, cancelled or not, is
+        `409 shift-already-scheduled`. Requires an `Idempotency-Key`. The answer carries the `Location` of the shift.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShiftRequest"
+            examples:
+              fromPattern:
+                summary: The occurrence of a pattern
+                value: { pattern_code: DAY, date: "2026-12-21" }
+              oneOff:
+                summary: A one-off shift
+                value: { code: EXTRA, date: "2026-12-21", start: "2026-12-21T18:00:00+00:00", end: "2026-12-21T22:00:00+00:00" }
+      responses:
+        "201":
+          description: The shift is scheduled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      operationId: listShifts
+      summary: List the scheduled shifts of a site
+      description: |
+        Lists shifts ordered by local date, start instant and id, ascending, one page at a time (`limit`, `cursor`;
+        keyset). The default page is 100 shifts and the largest 500. `from` and `to` are inclusive local dates. An empty
+        result is `200` with `{"items": []}`. Every filter must be repeated on every page request.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - name: from
+          in: query
+          required: false
+          description: First local date, inclusive.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: Last local date, inclusive.
+          schema: { type: string, format: date }
+        - name: code
+          in: query
+          required: false
+          description: Narrow to one shift code.
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          description: Narrow to one status.
+          schema: { $ref: "#/components/schemas/ShiftStatus" }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of shifts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShiftPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /scheduled-shifts/{id}:
+    get:
+      operationId: getShift
+      summary: Get a scheduled shift
+      description: Returns one scheduled shift by its `scheduled_shift_id`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/ShiftId"
+      responses:
+        "200":
+          description: The shift.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /scheduled-shifts/{id}/reschedules:
+    post:
+      operationId: rescheduleShift
+      summary: Reschedule a shift
+      description: |
+        Gives a shift that has not started a new window and breaks on the same local date. A window on another
+        day is `409 shift-date-changed` (a shift never moves to another day: cancel it and schedule another); a
+        cancelled shift is `409 shift-cancelled`; one that has started is `409 shift-started`; the window and breaks
+        the shift already has are `409 no-change`. Requires an `Idempotency-Key`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/ShiftId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RescheduleRequest"
+      responses:
+        "200":
+          description: The shift is rescheduled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /scheduled-shifts/{id}/cancellations:
+    post:
+      operationId: cancelShift
+      summary: Cancel a shift
+      description: |
+        Cancels a shift with a reason code (upper case, 2 to 40 characters of `A-Z`, `0-9` and `_`, starting with
+        a letter; a code, never free text). A shift keeps its natural key once cancelled. A cancelled shift is
+        `409 shift-already-cancelled`, one that has ended `409 shift-ended`. Requires an `Idempotency-Key`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/ShiftId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelRequest"
+            example: { reason: SITE_CLOSED }
+      responses:
+        "200":
+          description: The shift is cancelled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Liveness
+      description: Answers `200` while the process runs. It never flips on shutdown.
+      tags: [Health]
+      responses:
+        "200":
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Readiness
+      description: |
+        `200 {"status":"ready"}` while the service takes traffic. `503 {"status":"not_ready"}` once shutdown started
+        (the drain gate), and `503` `dependency-unavailable` problem naming the dependency while Postgres does not
+        answer a ping (the verdict is cached for a few seconds).
+      tags: [Health]
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "503":
+          description: Draining or a dependency is down.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /metrics:
+    get:
+      operationId: getMetrics
+      summary: Prometheus metrics
+      description: The Prometheus text exposition of the process and request metrics.
+      tags: [Health]
+      responses:
+        "200":
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema: { type: string }
+
+components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique value per logical request, 1 to 128 printable ASCII characters. A retry sends the same key and body.
+      schema: { type: string, minLength: 1, maxLength: 128, pattern: "^[ -~]+$" }
+    Site:
+      name: site
+      in: path
+      required: true
+      description: The site code. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace.
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    Code:
+      name: code
+      in: path
+      required: true
+      description: The shift code.
+      schema: { $ref: "#/components/schemas/ShiftCode" }
+    ShiftId:
+      name: id
+      in: path
+      required: true
+      description: The `scheduled_shift_id`, a canonical lower-case UUID version 7.
+      schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+  headers:
+    IdempotencyReplayed:
+      description: "`true` on a response replayed from the stored answer of an earlier request with the same `Idempotency-Key`."
+      schema: { type: string, enum: ["true"] }
+    Location:
+      description: The path of the created resource.
+      schema: { type: string }
+    RetryAfter:
+      description: Seconds to wait before sending the same request again.
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: |
+        The request itself is malformed. Problem types: `malformed-request-body`, `unknown-query-parameter`,
+        `invalid-query-parameter`, `invalid-path-parameter`, `invalid-list-query` (limit, status or cursor),
+        `idempotency-key-required`, `idempotency-key-invalid`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: |
+        The pattern or the shift does not exist (`not-found`). RETRYABLE: the pattern may be defined by a later request.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: |
+        A conflict or an illegal state. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE),
+        `shift-already-scheduled`, `pattern-already-defined`, `pattern-retired`, `shift-cancelled`,
+        `shift-already-cancelled`, `shift-started`, `shift-ended`, `shift-date-changed`, `no-change` (RETRYABLE).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-shift-request`, `pattern-does-not-run` (RETRYABLE),
+        `invalid-breaks`, `invalid-window`, `invalid-name`, `invalid-zone`, `invalid-weekdays`, `invalid-pattern`,
+        `invalid-range`, `invalid-site-code`, `invalid-shift-code`, `invalid-scheduled-shift-id`, `invalid-reason-code`,
+        `invalid-local-date`, `invalid-time-of-day`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    InternalError:
+      description: An unexpected error (`internal-error`). The cause is logged, never echoed. Never stored under an `Idempotency-Key`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unavailable:
+      description: |
+        A transient database refusal (`temporarily-unavailable`: a serialization failure or a statement timeout).
+        Nothing was committed; send the same request again after `Retry-After`. Never stored under an `Idempotency-Key`.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      description: An RFC 7807 problem document.
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, format: uri, description: "`https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`" }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, description: The request path. }
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    ShiftCode:
+      type: string
+      description: 1 to 32 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or a digit.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"
+    ScheduledShiftId:
+      type: string
+      description: A canonical lower-case UUID version 7.
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    ShiftStatus:
+      type: string
+      enum: [SCHEDULED, CANCELLED]
+    PatternStatus:
+      type: string
+      enum: [ACTIVE, RETIRED]
+    Weekday:
+      type: string
+      description: An English weekday name, upper case in answers, any case in requests.
+      enum: [SUNDAY, MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY]
+    ClockTime:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      description: A clock time written HH:MM.
+    Break:
+      type: object
+      additionalProperties: false
+      required: [offset_minutes, minutes, paid]
+      properties:
+        offset_minutes: { type: integer, description: Minutes from the shift start to the break start. }
+        minutes: { type: integer, description: Length of the break, 5 to 240. }
+        paid: { type: boolean }
+    DefinePatternRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, zone, weekdays, start, end]
+      properties:
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        name: { type: string, description: 1 to 60 characters without control characters. }
+        zone: { type: string, description: An IANA time zone name, for example `Europe/Lisbon`. }
+        weekdays:
+          type: array
+          minItems: 1
+          maxItems: 7
+          items: { type: string }
+        start: { $ref: "#/components/schemas/ClockTime" }
+        end: { $ref: "#/components/schemas/ClockTime" }
+        crosses_midnight: { type: boolean, default: false }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    RedefinePatternRequest:
+      type: object
+      additionalProperties: false
+      required: [name, zone, weekdays, start, end]
+      properties:
+        name: { type: string }
+        zone: { type: string }
+        weekdays:
+          type: array
+          minItems: 1
+          maxItems: 7
+          items: { type: string }
+        start: { $ref: "#/components/schemas/ClockTime" }
+        end: { $ref: "#/components/schemas/ClockTime" }
+        crosses_midnight: { type: boolean, default: false }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    ShiftPattern:
+      type: object
+      required: [site, code, name, zone, weekdays, start, end, crosses_midnight, breaks, status, version]
+      properties:
+        site: { type: string }
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        name: { type: string }
+        zone: { type: string }
+        weekdays:
+          type: array
+          items: { $ref: "#/components/schemas/Weekday" }
+        start: { $ref: "#/components/schemas/ClockTime" }
+        end: { $ref: "#/components/schemas/ClockTime" }
+        crosses_midnight: { type: boolean }
+        breaks:
+          type: array
+          items: { $ref: "#/components/schemas/Break" }
+        status: { $ref: "#/components/schemas/PatternStatus" }
+        version: { type: integer, format: int64, description: Starts at 1 and grows with every redefinition and retirement. }
+    ShiftPatternList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ShiftPattern" }
+    ScheduleRangeRequest:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: { type: string, format: date, description: First local date, inclusive. }
+        to: { type: string, format: date, description: Last local date, inclusive; at most 92 days after `from`. }
+    CreateShiftRequest:
+      type: object
+      additionalProperties: false
+      required: [date]
+      properties:
+        pattern_code: { $ref: "#/components/schemas/ShiftCode" }
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        date: { type: string, format: date, description: The local date of the shift. }
+        start: { type: string, format: date-time, description: "One-off only: the start instant, RFC 3339 with offset." }
+        end: { type: string, format: date-time, description: "One-off only: the end instant, RFC 3339 with offset." }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    RescheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [start, end]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    CancelRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 40, pattern: "^[A-Z][A-Z0-9_]*$" }
+    ScheduledShift:
+      type: object
+      required: [scheduled_shift_id, site, date, code, start, end, breaks, status, version]
+      properties:
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        site: { type: string }
+        date: { type: string, format: date }
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        breaks:
+          type: array
+          items: { $ref: "#/components/schemas/Break" }
+        status: { $ref: "#/components/schemas/ShiftStatus" }
+        cancel_reason: { type: string, description: Present only on a cancelled shift. }
+        pattern_version: { type: integer, format: int64, description: The version of the pattern the shift was built from; absent on a one-off shift. }
+        version: { type: integer, format: int64 }
+    ScheduledShiftPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ScheduledShift" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    ScheduledRange:
+      type: object
+      required: [created, skipped]
+      properties:
+        created:
+          type: array
+          items: { $ref: "#/components/schemas/ScheduledShift" }
+        skipped:
+          type: array
+          description: The dates skipped because a shift with that natural key existed already.
+          items: { type: string, format: date }
