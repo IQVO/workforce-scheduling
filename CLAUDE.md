@@ -55,7 +55,7 @@ make guide-lint   # these guides: skills load, references resolve, context budge
 make harness-test # unit-test the agent hooks
 ```
 
-Only liveness is built so far: `cmd/api` serves `/healthz` and reads `HTTP_ADDR` (default `:8080`). The other required env vars are listed here as Postgres, the REST surface, the outbox relay and Kafka are wired in.
+`cmd/api` serves the REST API (`apis/openapi.yaml`) over Postgres, the only runtime (no in-memory mode). Environment: `DATABASE_URL` (required), `MIGRATIONS_DATABASE_URL` (a direct DSN for the boot migrations; default `DATABASE_URL`), `HTTP_ADDR` (default `:8080`), `SHUTDOWN_DRAIN_DELAY` (default `5s`: the wait between `/readyz` flipping to 503 and the HTTP drain), `LOG_LEVEL` (default `info`), `OTEL_SERVICE_NAME` (default `workforce-scheduling`), `OTEL_EXPORTER_OTLP_ENDPOINT` (default `localhost:4317`), `SERVICE_VERSION` and `ENVIRONMENT`. A missing `DATABASE_URL` is a boot error naming it, raised before the listener binds. The domain events a command raises are dropped by `internal/adapters/outbound/discard` until the outbox replaces it (ADR 0008); the relay and Kafka variables arrive with the outbox.
 
 ## Where things are written down (read before editing the matching area)
 

@@ -9,8 +9,29 @@ labour requirement (warehouse-planning), path assignment during a shift (workfor
 performance (labor-performance), task dispatch (fulfillment-execution), or payroll, timecards, hiring and HR
 records.
 
-Status: scaffolded from warehouse-harness-template on 2026-12-19. No domain code, API or chart exists yet; the
-README sections that document a runnable service are added with the code they describe.
+Status: the shift calendar (shift patterns and scheduled shifts) is built end to end: domain, application layer,
+Postgres and the REST API served by `cmd/api`. No chart exists yet, and the domain events are not published until
+the transactional outbox arrives.
+
+## Running the API
+
+`cmd/api` runs on Postgres only and applies the embedded migrations at boot. The API is `apis/openapi.yaml`
+(lint it with `make api-lint`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | none, required | Postgres DSN; a missing value is a boot error, before the listener binds |
+| `MIGRATIONS_DATABASE_URL` | `DATABASE_URL` | direct DSN the boot migrations run against (DDL needs a session connection behind a pooler) |
+| `HTTP_ADDR` | `:8080` | listen address |
+| `SHUTDOWN_DRAIN_DELAY` | `5s` | wait between `/readyz` flipping to 503 and the HTTP drain (`0s` to `5m`) |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON and never carry a request body |
+| `OTEL_SERVICE_NAME` | `workforce-scheduling` | `service.name` of spans and metrics |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP/gRPC Collector, `host:port` or URL; an unreachable Collector never blocks the service |
+| `SERVICE_VERSION` | `dev` | `service.version` of spans and metrics |
+| `ENVIRONMENT` | `local` | `deployment.environment.name` of spans and metrics |
+
+`GET /healthz` is liveness, `GET /readyz` the drain gate plus a Postgres ping, `GET /metrics` the Prometheus
+metrics. Every `POST` and `PUT` needs an `Idempotency-Key`.
 
 ## Disclaimer
 
