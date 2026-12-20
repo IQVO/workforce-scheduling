@@ -40,4 +40,10 @@
 
 ## Key use cases (internal/application/usecases)
 
-- Not built yet: the application layer, the CloudEvents encoding and the persistence come in later work.
+- `Service` (ADR 0006): `DefinePattern`, `RedefinePattern`, `RetirePattern`, `GetPattern`, `ListPatterns`;
+  `ScheduleShift` (from a pattern, one date), `ScheduleRange` (every date the pattern runs on in at most 92 days, one
+  unit of work, taken dates skipped), `DeclareShift` (one-off), `RescheduleShift`, `CancelShift`, `GetShift`,
+  `ListShifts` (keyset paging by date, start instant, id).
+- Every command: read the clock once, one unit of work, `GetForUpdate`, aggregate command, `Save` with the loaded
+  version, `EventSink.Append` of the raised events in the same unit. A refused command saves and appends nothing.
+- Not built yet: the Postgres adapter, the CloudEvents encoding and the outbox, the HTTP surface and idempotency.
