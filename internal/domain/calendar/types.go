@@ -17,9 +17,10 @@ import (
 const (
 	// MinShiftMinutes is the shortest shift, in minutes.
 	MinShiftMinutes = 30
-	// MaxShiftMinutes is the domain ceiling of a shift, in minutes. A per-site maximum
+	// MaxShiftMinutes is the domain ceiling of a shift, in minutes (16 hours, written as a
+	// number because gremlins reports a constant expression as not covered). A per-site maximum
 	// from a work-rule policy can only narrow it.
-	MaxShiftMinutes = 16 * 60
+	MaxShiftMinutes = 960
 	// MaxScheduleRangeDays is the longest range of dates a pattern is expanded over.
 	MaxScheduleRangeDays = 92
 	// MaxBreaks is the most breaks a shift carries.

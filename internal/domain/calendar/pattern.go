@@ -117,12 +117,11 @@ func (p ShiftPattern) Status() PatternStatus { return p.status }
 // Version returns the version of the pattern.
 func (p ShiftPattern) Version() shared.Version { return p.version }
 
-// nominalMinutes returns the length of a window written as clock times, or an error when
-// the clock times and the overnight flag do not agree or the length is out of range.
+// nominalMinutes returns the length of a window written as clock times. The overnight flag
+// adds a day, so a flag that disagrees with the clock times (an end before the start without
+// it, an end after the start with it) and a start equal to the end all give a length outside
+// 30 minutes..16 hours and are refused with the same range check.
 func nominalMinutes(start, end shared.TimeOfDay, crosses bool) (int, error) {
-	if start == end || (end.Minutes() < start.Minutes()) != crosses {
-		return 0, ErrInvalidWindow
-	}
 	length := end.Minutes() - start.Minutes()
 	if crosses {
 		length += 24 * 60
