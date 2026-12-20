@@ -1,14 +1,20 @@
 package calendar_test
 
 import (
-	"testing"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
-func tod(t testing.TB, s string) shared.TimeOfDay {
+// tb is the part of testing.TB that both *testing.T and *rapid.T provide.
+type tb interface {
+	Helper()
+	Fatal(args ...any)
+	Fatalf(format string, args ...any)
+}
+
+func tod(t tb, s string) shared.TimeOfDay {
 	t.Helper()
 	v, err := shared.ParseTimeOfDay(s)
 	if err != nil {
@@ -17,7 +23,7 @@ func tod(t testing.TB, s string) shared.TimeOfDay {
 	return v
 }
 
-func day(t testing.TB, s string) shared.LocalDate {
+func day(t tb, s string) shared.LocalDate {
 	t.Helper()
 	v, err := shared.ParseLocalDate(s)
 	if err != nil {
@@ -26,7 +32,7 @@ func day(t testing.TB, s string) shared.LocalDate {
 	return v
 }
 
-func mustSite(t testing.TB) shared.SiteCode {
+func mustSite(t tb) shared.SiteCode {
 	t.Helper()
 	s, err := shared.NewSiteCode("WH1")
 	if err != nil {
@@ -35,7 +41,7 @@ func mustSite(t testing.TB) shared.SiteCode {
 	return s
 }
 
-func mustCode(t testing.TB, c string) shared.ShiftCode {
+func mustCode(t tb, c string) shared.ShiftCode {
 	t.Helper()
 	v, err := shared.NewShiftCode(c)
 	if err != nil {
@@ -49,7 +55,7 @@ const (
 	shiftId2 = "0194f3c2-7b1a-7c3e-9a5d-1234567890ac"
 )
 
-func sid(t testing.TB, raw string) shared.ScheduledShiftId {
+func sid(t tb, raw string) shared.ScheduledShiftId {
 	t.Helper()
 	v, err := shared.NewScheduledShiftId(raw)
 	if err != nil {
@@ -63,7 +69,7 @@ func weekdays() []time.Weekday {
 }
 
 // dayDef is a valid day-shift definition: 06:00-14:00 in Lisbon, Monday..Friday, one break.
-func dayDef(t testing.TB) calendar.PatternDefinition {
+func dayDef(t tb) calendar.PatternDefinition {
 	t.Helper()
 	return calendar.PatternDefinition{
 		Name: "Day", Zone: "Europe/Lisbon", Weekdays: weekdays(),
@@ -73,7 +79,7 @@ func dayDef(t testing.TB) calendar.PatternDefinition {
 }
 
 // nightDef is a valid overnight definition: 22:00-06:00 in Lisbon, every day.
-func nightDef(t testing.TB) calendar.PatternDefinition {
+func nightDef(t tb) calendar.PatternDefinition {
 	t.Helper()
 	return calendar.PatternDefinition{
 		Name: "Night", Zone: "Europe/Lisbon",
@@ -82,7 +88,7 @@ func nightDef(t testing.TB) calendar.PatternDefinition {
 	}
 }
 
-func newPattern(t testing.TB, code string, def calendar.PatternDefinition) *calendar.ShiftPattern {
+func newPattern(t tb, code string, def calendar.PatternDefinition) *calendar.ShiftPattern {
 	t.Helper()
 	p, err := calendar.NewShiftPattern(mustSite(t), mustCode(t, code), def)
 	if err != nil {

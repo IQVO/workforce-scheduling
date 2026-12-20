@@ -23,7 +23,7 @@ func lunch() []calendar.PlannedBreak {
 }
 
 // declared is a one-off shift on Monday 2026-12-21, 08:00-16:00 UTC, with one break.
-func declared(t testing.TB) *calendar.ScheduledShift {
+func declared(t tb) *calendar.ScheduledShift {
 	t.Helper()
 	s, err := calendar.DeclareShift(t0, sid(t, shiftId1), mustSite(t), day(t, "2026-12-21"), mustCode(t, "S1"), win(monday, mondayE), lunch())
 	if err != nil {
