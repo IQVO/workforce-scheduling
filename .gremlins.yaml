@@ -31,7 +31,7 @@ unleash:
     # WRITE A PLAIN NUMBER, NEVER A QUOTED STRING. gremlins v0.6.0 reads these two keys with
     # a float type assertion (internal/report/report.go `assess`), so `efficacy: "95"` (a YAML
     # string) is read as 0 and the gate NEVER fails. Verified: a package at 95.24% efficacy exits 0
-    # with "99" and exits 10 with 99. The values below stay 0 (dormant) until you replace them:
-    # efficacy = 0, mutant-coverage = 0.
-    efficacy: 0
-    mutant-coverage: 0
+    # with "99" and exits 10 with 99. Both values below are 99, live: `shared` and `calendar` measured
+    # 100.00% efficacy and 100.00% mutant coverage (2026-12-19).
+    efficacy: 99
+    mutant-coverage: 99

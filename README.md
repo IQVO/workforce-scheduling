@@ -24,10 +24,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0002](docs/adr/0002-scheduled-shift-key.md) | The `scheduled_shift_id` key and its additive migration |
 | [ADR 0003](docs/adr/0003-local-copies-consumed-contracts-and-event-catalogue.md) | Planned events published and consumed |
 | [ADR 0004](docs/adr/0004-decisions-and-behaviour-moves.md) | Decisions D1 to D9 and the behaviour that moves in |
+| [ADR 0005](docs/adr/0005-shift-calendar-model.md) | The shift calendar model: patterns, scheduled shifts, DST rule, events |
 
 ## Architecture Decision Records
 
-Four ADRs under `docs/adr/` (indexed above).
+Five ADRs under `docs/adr/` (indexed above).
 
 ## License
 
