@@ -3,6 +3,7 @@ package repocontract
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
@@ -85,6 +86,41 @@ func shiftUpdateFidelity(t *testing.T, e Env) {
 	must(t, s.Cancel(created, "SITE_CLOSED"))
 	must(t, e.Shifts.Save(ctx, s, 2))
 	assertStored(t, e, s)
+}
+
+// A night shift across a daylight saving change keeps the two different offsets of its start and
+// its end through the update of a cancel and of a reschedule, in both directions of the change.
+func shiftUpdateAcrossDaylightSaving(t *testing.T, e Env) {
+	ctx := context.Background()
+	n := 0
+	for _, c := range []struct {
+		name, code, date, start, end string
+		wantStart, wantEnd           int
+	}{
+		{"spring", "SP", "2027-03-27", "2027-03-27T22:00:00+00:00", "2027-03-28T06:00:00+01:00", 0, 3600},
+		{"autumn", "AU", "2027-10-30", "2027-10-30T22:00:00+01:00", "2027-10-31T06:00:00+00:00", 3600, 0},
+	} {
+		for _, change := range []string{"cancel", "reschedule"} {
+			n++
+			w := calendar.Window{Start: instant(t, c.start), End: instant(t, c.end)}
+			if offset(w.Start) != c.wantStart || offset(w.End) != c.wantEnd {
+				t.Fatalf("%s: the fixture offsets are %d, %d, want %d, %d", c.name, offset(w.Start), offset(w.End), c.wantStart, c.wantEnd)
+			}
+			s, err := calendar.DeclareShift(created, id(n), site, localDate(t, c.date), shiftCode(t, c.code+change[:3]), w, nil)
+			must(t, err)
+			must(t, e.Shifts.Save(ctx, s, 0))
+			loaded, err := e.Shifts.GetForUpdate(ctx, s.Id())
+			must(t, err)
+			if change == "cancel" {
+				must(t, loaded.Cancel(created, "SITE_CLOSED"))
+			} else {
+				later := calendar.Window{Start: w.Start.Add(30 * time.Minute), End: w.End.Add(30 * time.Minute)}
+				must(t, loaded.Reschedule(created, later, nil))
+			}
+			must(t, e.Shifts.Save(ctx, loaded, 1))
+			assertStored(t, e, loaded)
+		}
+	}
 }
 
 func assertStored(t *testing.T, e Env, want *calendar.ScheduledShift) {
