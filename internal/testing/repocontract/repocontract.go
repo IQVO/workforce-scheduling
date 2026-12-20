@@ -1,0 +1,127 @@
+// Package repocontract is the behavioural contract every implementation of the outbound ports
+// must satisfy: the in-memory twin and the Postgres adapter both run it, so they cannot drift
+// apart. A factory hands the suite one fresh, empty implementation per test.
+//
+// The suite is split by concern to stay under the fleet's 300-line code cap: this file holds the
+// harness and the shared builders; patterns_contract.go the pattern repository;
+// shifts_contract.go the shift repository's keys and version guard; paging_contract.go the
+// keyset listing and its filters; fidelity_contract.go the snapshot round trip across zones;
+// uow_contract.go the unit of work and the event sink.
+package repocontract
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
+	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+)
+
+// Env is one fresh, empty implementation under test.
+type Env struct {
+	Patterns ports.PatternRepo
+	Shifts   ports.ShiftRepo
+	UoW      ports.UnitOfWork
+	Events   ports.EventSink
+	// Recorded returns the names of the events appended and committed so far, in order.
+	Recorded func(t *testing.T) []string
+}
+
+// Factory builds a fresh Env per test.
+type Factory func(t *testing.T) Env
+
+// Run executes the whole contract.
+func Run(t *testing.T, f Factory) {
+	t.Helper()
+	RunPatternRepoContract(t, f)
+	RunShiftRepoContract(t, f)
+	RunUnitOfWorkContract(t, f)
+}
+
+// created is the instant every aggregate of the suite is built at.
+var created = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+const site shared.SiteCode = "WH1"
+
+func id(n int) shared.ScheduledShiftId {
+	return shared.ScheduledShiftId(fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5d-%012x", n))
+}
+
+func shiftCode(t *testing.T, s string) shared.ShiftCode {
+	t.Helper()
+	c, err := shared.NewShiftCode(s)
+	must(t, err)
+	return c
+}
+
+func localDate(t *testing.T, s string) shared.LocalDate {
+	t.Helper()
+	d, err := shared.ParseLocalDate(s)
+	must(t, err)
+	return d
+}
+
+func clock(t *testing.T, s string) shared.TimeOfDay {
+	t.Helper()
+	v, err := shared.ParseTimeOfDay(s)
+	must(t, err)
+	return v
+}
+
+func instant(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.Parse(time.RFC3339, s)
+	must(t, err)
+	return v
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func everyDay() []time.Weekday {
+	return []time.Weekday{time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday}
+}
+
+// definition is an every-day pattern in the zone from start to end with one unpaid break.
+func definition(t *testing.T, zone, start, end string, crosses bool) calendar.PatternDefinition {
+	t.Helper()
+	return calendar.PatternDefinition{
+		Name: "Contract " + start, Zone: zone, Weekdays: everyDay(), Start: clock(t, start), End: clock(t, end),
+		CrossesMidnight: crosses, Breaks: []calendar.PlannedBreak{{OffsetMinutes: 120, Minutes: 30, Paid: true}},
+	}
+}
+
+func newPattern(t *testing.T, code string, def calendar.PatternDefinition) *calendar.ShiftPattern {
+	t.Helper()
+	p, err := calendar.NewShiftPattern(site, shiftCode(t, code), def)
+	must(t, err)
+	return p
+}
+
+// fromPattern schedules the pattern's occurrence on the local date as shift n.
+func fromPattern(t *testing.T, n int, p *calendar.ShiftPattern, date string) *calendar.ScheduledShift {
+	t.Helper()
+	s, err := calendar.ScheduleFromPattern(created, id(n), p, localDate(t, date))
+	must(t, err)
+	return s
+}
+
+// declared declares a one-off shift of the site; its local date is the date of start.
+func declared(t *testing.T, n int, code, start, end string) *calendar.ScheduledShift {
+	t.Helper()
+	return declaredAt(t, n, site, code, start, end)
+}
+
+func declaredAt(t *testing.T, n int, siteCode shared.SiteCode, code, start, end string) *calendar.ScheduledShift {
+	t.Helper()
+	w := calendar.Window{Start: instant(t, start), End: instant(t, end)}
+	s, err := calendar.DeclareShift(created, id(n), siteCode, localDate(t, start[:10]), shiftCode(t, code), w, nil)
+	must(t, err)
+	return s
+}
