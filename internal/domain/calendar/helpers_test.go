@@ -44,6 +44,20 @@ func mustCode(t testing.TB, c string) shared.ShiftCode {
 	return v
 }
 
+const (
+	shiftId1 = "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"
+	shiftId2 = "0194f3c2-7b1a-7c3e-9a5d-1234567890ac"
+)
+
+func sid(t testing.TB, raw string) shared.ScheduledShiftId {
+	t.Helper()
+	v, err := shared.NewScheduledShiftId(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 func weekdays() []time.Weekday {
 	return []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday}
 }
