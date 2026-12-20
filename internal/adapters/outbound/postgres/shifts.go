@@ -35,6 +35,10 @@ func NewShiftRepo(pool *pgxpool.Pool) *ShiftRepo { return &ShiftRepo{pool: pool}
 const shiftColumns = `id::text AS id_text, site, to_char(shift_date, 'YYYY-MM-DD'), code, start_at, end_at, start_offset_seconds, end_offset_seconds,
 	breaks, status, cancel_reason, pattern_version, version`
 
+// Instants are stored as timestamptz, which keeps microseconds. The whole-minute rule of the domain
+// (a window and its breaks are whole minutes) is what makes that lossless: if it is ever relaxed
+// below the microsecond, this adapter must be revisited before it is.
+
 // Save implements ports.ShiftRepo: an insert when expectedVersion is 0, else an update of the
 // row still holding that version. An id that exists, a version that moved or a row that is not
 // there is calendar.ErrConcurrentUpdate; a second shift on a natural key is

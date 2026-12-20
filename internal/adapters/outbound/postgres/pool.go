@@ -15,8 +15,12 @@ import (
 // MaxConns is this adapter's per-process connection ceiling.
 const MaxConns = 10
 
-// StatementTimeout bounds how long one statement may hold a connection: every statement here
-// is a single-row read or write, a row lock or one bounded page.
+// StatementTimeout bounds how long one statement may run, and so how long it may wait for a row
+// lock. It is 10s where the fleet's other services use 5s: a ScheduleRange of up to 92 dates is
+// about two hundred statements in one transaction that holds the pattern lock, and every writer
+// of that pattern queues behind it, the wait counting against the statement that waits. Revisit
+// with measured latency once the HTTP surface exists (it may prefer lock_timeout and a mapped
+// retryable error).
 const StatementTimeout = "10s"
 
 // NewPool opens a connection pool against databaseURL with MaxConns and StatementTimeout

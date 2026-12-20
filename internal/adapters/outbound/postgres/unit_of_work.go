@@ -3,11 +3,16 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres/pgtx"
 )
+
+// RollbackTimeout bounds how long the rollback of a unit may take. The rollback does not depend on
+// the request context (a cancelled request must still roll back), so it needs a deadline of its own.
+const RollbackTimeout = 5 * time.Second
 
 // UnitOfWork is the pgx-backed ports.UnitOfWork. Do begins one transaction and carries it in
 // the ctx handed to fn (see package pgtx). It commits when fn returns nil, and rolls back when
@@ -33,8 +38,13 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 	}
 	// Rollback after a successful Commit is a harmless pgx.ErrTxClosed; it is what undoes the
 	// work when fn panics. It runs on a context that outlives ctx, so a cancelled request still
-	// rolls back.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// rolls back, and that has its own deadline, so a connection that no longer answers cannot
+	// pin the request.
+	defer func() {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RollbackTimeout)
+		defer cancel()
+		_ = tx.Rollback(rollbackCtx)
+	}()
 	if err := fn(pgtx.With(ctx, tx)); err != nil {
 		return err
 	}

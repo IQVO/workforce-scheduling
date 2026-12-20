@@ -4,6 +4,8 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres/pgtx"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
@@ -122,10 +125,88 @@ func newLeakSafePoolWith(t *testing.T, adjust func(*testing.T, string) string) *
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := pool.Config().MaxConns; got != documentedMaxConns {
+		t.Fatalf("the pool holds at most %d connections, ADR 0007 says %d", got, documentedMaxConns)
+	}
 	t.Cleanup(func() {
 		if !t.Failed() {
 			pool.Close()
 		}
 	})
 	return pool
+}
+
+// documentedMaxConns is the pool size ADR 0007 states. The tests run writers in parallel and need
+// it: a pool of one would turn every second connection into a wait.
+const documentedMaxConns = 10
+
+// shiftID is the n-th valid shift id of a test.
+func shiftID(n int) shared.ScheduledShiftId {
+	return shared.ScheduledShiftId(fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5d-%012x", n))
+}
+
+// declareShift declares a one-off shift whose local date is the date of start (RFC 3339 text,
+// carrying the offset the shift keeps).
+func declareShift(t *testing.T, n int, site shared.SiteCode, code, start, end string) *calendar.ScheduledShift {
+	t.Helper()
+	w := calendar.Window{Start: mustTime(t, start), End: mustTime(t, end)}
+	date, err := shared.ParseLocalDate(start[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := calendar.DeclareShift(now, shiftID(n), site, date, shared.ShiftCode(code), w, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func mustTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// watchedUnitOfWork wraps the real unit of work and, when a top-level unit returns (normally, with
+// an error or by panic), checks that the transaction it opened has ended: a transaction left open
+// holds its row locks and its pooled connection, and would otherwise show up only as a wedge of
+// the tests that come after it. A leaked transaction is rolled back here so the pool stays usable.
+type watchedUnitOfWork struct {
+	t     *testing.T
+	inner ports.UnitOfWork
+}
+
+func watched(t *testing.T, pool *pgxpool.Pool) watchedUnitOfWork {
+	return watchedUnitOfWork{t: t, inner: postgres.NewUnitOfWork(pool)}
+}
+
+func (w watchedUnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error) error {
+	if _, nested := pgtx.From(ctx); nested {
+		return w.inner.Do(ctx, fn)
+	}
+	var tx pgx.Tx
+	defer func() { w.assertEnded(tx) }()
+	return w.inner.Do(ctx, func(ctx context.Context) error {
+		tx, _ = pgtx.From(ctx)
+		return fn(ctx)
+	})
+}
+
+// assertEnded fails the test when the transaction still answers: a finished one refuses every
+// statement with pgx.ErrTxClosed.
+func (w watchedUnitOfWork) assertEnded(tx pgx.Tx) {
+	w.t.Helper()
+	if tx == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := tx.Exec(ctx, `SELECT 1`); errors.Is(err, pgx.ErrTxClosed) {
+		return
+	}
+	w.t.Errorf("the unit of work returned and left its transaction open")
+	_ = tx.Rollback(ctx)
 }

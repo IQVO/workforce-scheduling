@@ -33,7 +33,7 @@ func patternRows(t *testing.T, pool *pgxpool.Pool) int {
 
 func TestUnitOfWorkCommitsOnNilAndKeepsOneTransactionForTheWholeUnit(t *testing.T) {
 	pool := newLeakSafePool(t)
-	uow := postgres.NewUnitOfWork(pool)
+	uow := watched(t, pool)
 	err := uow.Do(context.Background(), func(ctx context.Context) error {
 		insertRaw(ctx, t, "A")
 		first, _ := pgtx.From(ctx)
@@ -57,7 +57,7 @@ func TestUnitOfWorkCommitsOnNilAndKeepsOneTransactionForTheWholeUnit(t *testing.
 func TestUnitOfWorkRollsBackAndReturnsTheErrorUnchanged(t *testing.T) {
 	pool := newLeakSafePool(t)
 	boom := errors.New("boom")
-	err := postgres.NewUnitOfWork(pool).Do(context.Background(), func(ctx context.Context) error {
+	err := watched(t, pool).Do(context.Background(), func(ctx context.Context) error {
 		insertRaw(ctx, t, "A")
 		return boom
 	})
@@ -72,7 +72,7 @@ func TestUnitOfWorkRollsBackAndReturnsTheErrorUnchanged(t *testing.T) {
 // A panic rolls the transaction back, releases its connection and goes on to the caller.
 func TestUnitOfWorkRollsBackOnPanicAndRePanics(t *testing.T) {
 	pool := newLeakSafePool(t)
-	uow := postgres.NewUnitOfWork(pool)
+	uow := watched(t, pool)
 	for range postgres.MaxConns + 2 { // a leaked connection would exhaust the pool
 		func() {
 			defer func() {
@@ -98,7 +98,7 @@ func TestUnitOfWorkRollsBackOnPanicAndRePanics(t *testing.T) {
 // rows down.
 func TestNestedUnitOfWorkJoinsTheOuterOne(t *testing.T) {
 	pool := newLeakSafePool(t)
-	uow := postgres.NewUnitOfWork(pool)
+	uow := watched(t, pool)
 	boom := errors.New("boom")
 	err := uow.Do(context.Background(), func(ctx context.Context) error {
 		outer, _ := pgtx.From(ctx)
@@ -136,7 +136,7 @@ func TestNestedUnitOfWorkJoinsTheOuterOne(t *testing.T) {
 func TestUnitOfWorkRollsBackAfterTheContextIsCancelled(t *testing.T) {
 	pool := newLeakSafePool(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	err := postgres.NewUnitOfWork(pool).Do(ctx, func(ctx context.Context) error {
+	err := watched(t, pool).Do(ctx, func(ctx context.Context) error {
 		insertRaw(ctx, t, "A")
 		cancel()
 		return ctx.Err()
