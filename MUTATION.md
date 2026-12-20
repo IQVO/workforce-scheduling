@@ -11,14 +11,14 @@
 
 The property and model-based tests (`TestProp*`) run inside gremlins' test command (no build tags), at rapid's default 100 checks.
 
-## Per package (measured 2026-12-19, `gremlins unleash <package>` on this branch)
+## Per package (measured 2026-12-20, `gremlins unleash <package>` on this branch, after the review fixes)
 
 Killed / lived / not covered, test efficacy, mutator coverage.
 
 | Package | Class | Measured |
 |---|---|---|
-| `internal/domain/shared` | B | 101 / 0 / 0, 100.00%, 100.00% |
-| `internal/domain/calendar` | A | 103 / 0 / 0, 100.00%, 100.00% |
+| `internal/domain/shared` | B | 101 / 0 / 0, 100.00%, 100.00% (54 s) |
+| `internal/domain/calendar` | A | 103 / 0 / 0, 100.00%, 100.00% (1 min 7 s) |
 
 ## Code shapes written for the gate
 
@@ -33,3 +33,8 @@ Killed / lived / not covered, test efficacy, mutator coverage.
 ## Equivalent mutants
 
 None: no mutant lived in either package.
+
+Gremlins has no operator on two guards that were removed because they could never decide an outcome: `end after start` in
+window validation and in `Occurrence`. `lengthMinutes` is zero or negative whenever the end is not after the start, so the
+length range already refuses it. Hand mutants (a build overlay) that removed them survived, which is why they are gone.
+The package no longer embeds the zone database (`time/tzdata`); the runtime image installs it.

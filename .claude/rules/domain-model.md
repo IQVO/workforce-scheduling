@@ -17,12 +17,14 @@
 ## Aggregates
 
 - **ShiftPattern** (`internal/domain/calendar`): non-empty set of weekdays, `Start != End`, the overnight flag agrees
-  with the clock times, nominal length 30 minutes to 16 hours, a valid IANA zone (never `Local`), a name of 1 to 60
+  with the clock times, nominal length 30 minutes to 16 hours, a canonical IANA zone name (`Europe/Lisbon` or `UTC`; not `Local`, not a wrong-case name, not a legacy link such as `EST`), a name of 1 to 60
   characters, valid breaks. `Redefine` replaces every definable field (version +1); `Retire` is final. A retired
   pattern is readable and produces no shifts. `Occurrence` follows the wall-clock rule: a skipped wall-clock time is
-  refused, a repeated one resolves to its first occurrence. `DatesBetween` covers at most 92 days.
+  refused, a repeated one resolves to its first occurrence, and the breaks are checked against the real length of
+  that day, so `ScheduleFromPattern` can return `ErrInvalidBreaks` on a clock-change day. `DatesBetween` covers at most
+  92 days and, unlike `Occurrence`, still returns dates for a retired pattern.
 - **ScheduledShift** (`internal/domain/calendar`): end after start, length 30 minutes to 16 hours, the start's own
-  local date equals `Date`, whole-minute instants, valid breaks. `Reschedule` only while scheduled and before the
+  local date equals `Date`, whole-minute instants (seconds or nanoseconds are refused), valid breaks. `Reschedule` only while scheduled and before the
   start, on the same local date, and a no-op is `ErrNoChange`. `Cancel` is final and allowed until the end.
   Every command takes `now`; the aggregate never reads a clock.
 - Break rules (`ValidateBreaks`): at most 4, each 5 to 240 minutes, offset at or after the start, ending inside the

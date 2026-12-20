@@ -25,7 +25,12 @@ rely on when a shift changes.
    round-trips. Occurrences follow the wall-clock rule: on a daylight saving day the shift keeps its local clock
    times and the real duration may differ from the nominal one. A wall-clock time that does not exist (the hour
    skipped when clocks go forward) is refused; a time that exists twice (the hour repeated when clocks go back)
-   resolves to its first occurrence. The real length must still be 30 minutes to 16 hours.
+   resolves to its first occurrence. The real length must still be 30 minutes to 16 hours, and the breaks are
+   validated against that real length too, so scheduling from a pattern can be refused with `ErrInvalidBreaks` on a
+   daylight saving day where the nominal length would have passed. Window instants are whole minutes. Zone names
+   must be canonical IANA names (`Europe/Lisbon`, `UTC`): a name in the wrong case, a legacy link without a slash
+   (`EST`, `GMT`) or `Factory` is refused, because a name that only a case-insensitive file system resolves would
+   fail to restore on Linux.
 4. **The overnight flag is explicit.** A pattern states `crosses midnight` itself and it must agree with the clock
    times: an end before the start requires it, an end after the start forbids it. Equal start and end are refused.
 5. **A scheduled shift never changes day.** Rescheduling moves the window and the breaks within the same local
@@ -37,7 +42,8 @@ rely on when a shift changes.
 7. **Domain ceiling of 16 hours.** A shift is 30 minutes to 16 hours long, with at most four breaks. A per-site
    maximum from a work-rule policy can arrive later and can only narrow this ceiling, never widen it.
 8. **Retired patterns.** A pattern is retired, never deleted: it stays readable, refuses redefinition, and produces
-   no new shifts. Shifts already scheduled from it are not touched.
+   no new shifts (`Occurrence` refuses it; `DatesBetween` on a retired pattern still returns its dates). Shifts already
+   scheduled from it are not touched.
 9. **Commands take the time.** Aggregates never read a clock; every command that cares about time receives `now`,
    and it stamps the events raised.
 
@@ -49,6 +55,13 @@ rely on when a shift changes.
   one-off shift instead. This is rare (shifts rarely start at 02:00) and the failure is explicit.
 - A reschedule that crosses the date is a cancel plus a new schedule, so the new shift gets its own id and version
   history.
+- Zone rules come from the system tz database (the runtime image installs it); the domain package does not embed one.
+  A binary that ships on an image without tzdata imports `time/tzdata` in its own entry point.
+- A scheduled shift holds two instants and no zone, and derives its local date from the offset its start carries.
+  The persistence layer must therefore store the UTC offset beside both instants and restore them with
+  `time.FixedZone`; a timestamp column alone returns UTC, which changes the local date of every night shift and early
+  start and makes a stored shift fail to restore. Its repository contract tests need a night shift in a zone away
+  from UTC, and any event encoding keeps the RFC 3339 offset.
 
 ## Related
 
