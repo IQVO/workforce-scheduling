@@ -41,6 +41,14 @@ func newMux() *http.ServeMux {
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(log); err != nil {
+		log.Error("api stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// run serves until the listener fails or a termination signal arrives, then drains.
+func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -52,15 +60,12 @@ func main() {
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "error", err)
-			os.Exit(1)
+			return err
 		}
+		return nil
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			log.Error("shutdown failed", "error", err)
-			os.Exit(1)
-		}
+		return srv.Shutdown(shutdownCtx)
 	}
 }
