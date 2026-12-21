@@ -25,7 +25,7 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-const fixedEventID = "0194f3c2-0000-4000-8000-00000000e001"
+const fixedEventID = "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e6f"
 
 func fixedEncoder() events.Encoder {
 	return events.Encoder{NewID: func() string { return fixedEventID }}
