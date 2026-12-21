@@ -10,8 +10,8 @@ performance (labor-performance), task dispatch (fulfillment-execution), or payro
 records.
 
 Status: the shift calendar (shift patterns and scheduled shifts) is built end to end: domain, application layer,
-Postgres and the REST API served by `cmd/api`. No chart exists yet, and the domain events are not published until
-the transactional outbox arrives.
+Postgres, the REST API and the events it publishes (`apis/asyncapi.yaml`) through a transactional outbox and a Kafka
+relay, all served by `cmd/api`. No chart exists yet.
 
 ## Running the API
 
@@ -24,15 +24,22 @@ the transactional outbox arrives.
 | `MIGRATIONS_DATABASE_URL` | `DATABASE_URL` | direct DSN the boot migrations run against (DDL needs a session connection behind a pooler) |
 | `HTTP_ADDR` | `:8080` | listen address |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | wait between `/readyz` flipping to 503 and the HTTP drain (`0s` to `5m`) |
-| `IDEMPOTENCY_PURGE_INTERVAL` | `1h` | how often answers older than the 24 hour idempotency window plus five minutes are deleted, in batches of 500 (above `0s`, up to `24h`) |
+| `IDEMPOTENCY_PURGE_INTERVAL` | `1h` | how often answers older than the 24 hour idempotency window plus five minutes are deleted, and published outbox rows older than `OUTBOX_RETENTION`, in batches of 500 (above `0s`, up to `24h`) |
+| `KAFKA_BROKERS` | none, required | comma-separated brokers the outbox relay publishes to; a missing value is a boot error naming it |
+| `OUTBOX_RELAY_INTERVAL` | `500ms` | wait between relay passes that found nothing (above `0s`, up to `1m`); failed passes back off up to 30 seconds |
+| `OUTBOX_BATCH_SIZE` | `100` | rows one relay pass claims (1 to 1000) |
+| `OUTBOX_MAX_ATTEMPTS` | `20` | failed sends after which a row is no longer claimed and logged at ERROR; `0` means unlimited. An operator re-arms a row with `UPDATE outbox_events SET attempts = 0 WHERE id = ...` |
+| `OUTBOX_RETENTION` | `168h` | how long a published outbox row is kept before the purge deletes it (above `0s`, up to `8760h`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON and never carry a request body |
 | `OTEL_SERVICE_NAME` | `workforce-scheduling` | `service.name` of spans and metrics |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP/gRPC Collector, `host:port` or URL; an unreachable Collector never blocks the service |
 | `SERVICE_VERSION` | `dev` | `service.version` of spans and metrics |
 | `ENVIRONMENT` | `local` | `deployment.environment.name` of spans and metrics |
 
-`GET /healthz` is liveness, `GET /readyz` the drain gate plus a Postgres ping, `GET /metrics` the Prometheus
-metrics. Every `POST` and `PUT` needs an `Idempotency-Key`.
+`GET /healthz` is liveness, `GET /readyz` the drain gate plus a Postgres ping (Kafka is not part of readiness: the
+outbox keeps the events while the broker is away), `GET /metrics` the Prometheus metrics, among them
+`workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_oldest_unpublished_age_seconds` and the
+published, failed and purged counters. Every `POST` and `PUT` needs an `Idempotency-Key`.
 
 ## Disclaimer
 

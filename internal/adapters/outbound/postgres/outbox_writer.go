@@ -70,6 +70,18 @@ func marshalHeaders(hs []events.Header) ([]byte, error) {
 	return json.Marshal(out)
 }
 
+func unmarshalHeaders(raw []byte) ([]events.Header, error) {
+	var in []headerJSON
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, err
+	}
+	out := make([]events.Header, len(in))
+	for i, h := range in {
+		out[i] = events.Header{Key: h.Key, Value: h.Value}
+	}
+	return out, nil
+}
+
 // insertMessages inserts the messages one statement each, in order, so their ids follow the order
 // the events were raised in.
 func insertMessages(ctx context.Context, q querier, msgs []events.Message) error {

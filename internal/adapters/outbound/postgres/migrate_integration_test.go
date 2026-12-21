@@ -152,7 +152,7 @@ func TestMigration0002StepsDownAndUpWithoutTouchingTheCalendar(t *testing.T) {
 }
 
 // Migration 0003 on its own: one step down removes the outbox table and its indexes and leaves every
-// earlier table alone, and one step up brings it back with the two partial indexes the relay and the
+// earlier table alone, and one step up brings it back with the three partial indexes the relay and the
 // purge rely on.
 func TestMigration0003StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
@@ -179,7 +179,7 @@ func TestMigration0003StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	if err := m.Steps(1); err != nil {
 		t.Fatalf("one step up: %v", err)
 	}
-	for _, index := range []string{"outbox_events_unpublished", "outbox_events_published_at"} {
+	for _, index := range []string{"outbox_events_unpublished", "outbox_events_unpublished_key", "outbox_events_published_at"} {
 		var pred *string
 		if err := conn.QueryRow(ctx, `SELECT pg_get_expr(i.indpred, i.indrelid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = $1`, index).Scan(&pred); err != nil || pred == nil {
 			t.Fatalf("index %s is missing or not partial: %v", index, err)

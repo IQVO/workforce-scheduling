@@ -25,5 +25,9 @@ CREATE TABLE outbox_events (
 -- The relay only ever reads the unpublished tail: keep that scan tiny.
 CREATE INDEX outbox_events_unpublished ON outbox_events (id) WHERE published_at IS NULL;
 
+-- A row may only be claimed while no earlier unpublished row of the same key exists, so the relay probes the
+-- unpublished rows of one key by (key, id).
+CREATE INDEX outbox_events_unpublished_key ON outbox_events (key, id) WHERE published_at IS NULL;
+
 -- The purge deletes published rows by age, oldest first.
 CREATE INDEX outbox_events_published_at ON outbox_events (published_at, id) WHERE published_at IS NOT NULL;

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
+	"github.com/claudioed/workforce-scheduling/internal/testing/kafkatest"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
@@ -26,7 +28,11 @@ type booted struct {
 
 func boot(t *testing.T, dsn string, extra map[string]string) *booted {
 	t.Helper()
-	env := map[string]string{"DATABASE_URL": dsn, "HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_DRAIN_DELAY": "0s", "LOG_LEVEL": "error"}
+	kafkatest.EnsureTopic(t, events.TopicEvents)
+	env := map[string]string{
+		"DATABASE_URL": dsn, "HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_DRAIN_DELAY": "0s", "LOG_LEVEL": "error",
+		"KAFKA_BROKERS": strings.Join(kafkatest.Brokers(t), ","), "OUTBOX_RELAY_INTERVAL": "50ms",
+	}
 	for k, v := range extra {
 		env[k] = v
 	}
