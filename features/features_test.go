@@ -49,6 +49,7 @@ type world struct {
 	prev    answer
 	shiftID string
 	keys    int
+	store   *memory.Store
 }
 
 func newWorld() *world {
@@ -56,7 +57,7 @@ func newWorld() *world {
 	clock := memory.NewFixedClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
 	svc := usecases.NewService(usecases.Deps{Patterns: store.Patterns(), Shifts: store.Shifts(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
 	srv := &inboundhttp.Server{Service: svc, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
-	return &world{clock: clock, handler: inboundhttp.NewRouter(srv)}
+	return &world{clock: clock, store: store, handler: inboundhttp.NewRouter(srv)}
 }
 
 func (w *world) send(method, path, key, body string) answer {
@@ -103,6 +104,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerSetup(sc, w)
 	registerWhen(sc, w)
 	registerThen(sc, w)
+	registerEvents(sc, w)
 }
 
 func jsonBody(v any) string {

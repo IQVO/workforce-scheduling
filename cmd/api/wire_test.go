@@ -21,12 +21,25 @@ func TestTheHTTPServerBoundsTheTimeAndTheSizeOfWhatItReads(t *testing.T) {
 	}
 }
 
-// The loops that use the pool stop before the pool closes.
+// The loops that use the pool stop, in the order given, before the pool closes.
 func TestTheBackgroundLoopsStopBeforeThePoolCloses(t *testing.T) {
 	var order []string
-	stopBackgroundThenClosePool(func() { order = append(order, "purger stopped") }, func() { order = append(order, "pool closed") })
-	if strings.Join(order, ",") != "purger stopped,pool closed" {
+	note := func(s string) func() { return func() { order = append(order, s) } }
+	stopBackgroundThenClosePool([]func(){note("relay stopped"), note("producer closed"), note("purger stopped")}, note("pool closed"))
+	if strings.Join(order, ",") != "relay stopped,producer closed,purger stopped,pool closed" {
 		t.Fatalf("order = %v", order)
+	}
+}
+
+// The shutdown stops the relay first, closes the producer it used, then ends the purges.
+func TestTheShutdownOrderIsRelayProducerPurges(t *testing.T) {
+	var order []string
+	note := func(s string) func() { return func() { order = append(order, s) } }
+	for _, stop := range shutdownOrder(note("relay"), note("producer"), note("purger"), note("outbox purger")) {
+		stop()
+	}
+	if got := strings.Join(order, ","); got != "relay,producer,purger,outbox purger" {
+		t.Fatalf("order = %v", got)
 	}
 }
 

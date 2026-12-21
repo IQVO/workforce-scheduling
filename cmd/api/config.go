@@ -3,7 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
+
+	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
+	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
 )
 
 // Environment variable names.
@@ -14,6 +18,11 @@ const (
 	envDrainDelay    = "SHUTDOWN_DRAIN_DELAY"
 	envPurgeInterval = "IDEMPOTENCY_PURGE_INTERVAL"
 	envLogLevel      = "LOG_LEVEL"
+	envKafkaBrokers  = "KAFKA_BROKERS"
+	envRelayInterval = "OUTBOX_RELAY_INTERVAL"
+	envRelayBatch    = "OUTBOX_BATCH_SIZE"
+	envMaxAttempts   = "OUTBOX_MAX_ATTEMPTS"
+	envRetention     = "OUTBOX_RETENTION"
 	envServiceName   = "OTEL_SERVICE_NAME"
 	envOTLPEndpoint  = "OTEL_EXPORTER_OTLP_ENDPOINT"
 	envVersion       = "SERVICE_VERSION"
@@ -25,6 +34,13 @@ const (
 
 	defaultPurgeInterval = time.Hour
 	maxPurgeInterval     = 24 * time.Hour
+
+	defaultRelayInterval = 500 * time.Millisecond
+	maxRelayInterval     = time.Minute
+	defaultRelayBatch    = 100
+	maxRelayBatch        = 1000
+	defaultMaxAttempts   = 20
+	maxRetention         = 365 * 24 * time.Hour
 )
 
 // config is the API's boot configuration.
@@ -35,6 +51,11 @@ type config struct {
 	logLevel       string
 	drainDelay     time.Duration
 	purgeInterval  time.Duration
+	kafkaBrokers   []string
+	relayInterval  time.Duration
+	relayBatch     int
+	maxAttempts    int
+	retention      time.Duration
 	serviceName    string
 	otlpEndpoint   string
 	serviceVersion string
@@ -42,8 +63,9 @@ type config struct {
 
 // loadConfig reads the environment. There is no in-memory mode: a missing DATABASE_URL, or a
 // SHUTDOWN_DRAIN_DELAY that is not a duration between 0 and five minutes, or an
-// IDEMPOTENCY_PURGE_INTERVAL that is not one above 0 and up to 24 hours, is a boot error naming the
-// variable, raised before the listener binds and listing every problem at once.
+// IDEMPOTENCY_PURGE_INTERVAL that is not one above 0 and up to 24 hours, a missing KAFKA_BROKERS or an
+// outbox variable out of its range is a boot error naming the variable, raised before the listener
+// binds and listing every problem at once.
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
 		httpAddr:       orDefault(getenv(envHTTPAddr), defaultHTTPAddr),
@@ -58,6 +80,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if cfg.databaseURL == "" {
 		errs = append(errs, fmt.Errorf("%s is required: the Postgres URL (there is no in-memory mode)", envDatabaseURL))
 	}
+	if cfg.kafkaBrokers = outboundkafka.ParseBrokers(getenv(envKafkaBrokers)); len(cfg.kafkaBrokers) == 0 {
+		errs = append(errs, fmt.Errorf("%s is required: the comma-separated Kafka brokers the outbox relay publishes to", envKafkaBrokers))
+	}
+	errs = append(errs, cfg.loadOutbox(getenv)...)
 	var err error
 	if cfg.drainDelay, err = parseDrainDelay(getenv(envDrainDelay)); err != nil {
 		errs = append(errs, err)
@@ -101,4 +127,49 @@ func orDefault(v, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// loadOutbox reads the relay and retention variables, each with its default, and returns every
+// problem it finds.
+func (cfg *config) loadOutbox(getenv func(string) string) []error {
+	var errs []error
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var err error
+	cfg.relayInterval, err = parseBoundedDuration(envRelayInterval, getenv(envRelayInterval), defaultRelayInterval, maxRelayInterval)
+	add(err)
+	cfg.relayBatch, err = parseIntInRange(envRelayBatch, getenv(envRelayBatch), defaultRelayBatch, 1, maxRelayBatch)
+	add(err)
+	cfg.maxAttempts, err = parseIntInRange(envMaxAttempts, getenv(envMaxAttempts), defaultMaxAttempts, 0, 1<<20)
+	add(err)
+	cfg.retention, err = parseBoundedDuration(envRetention, getenv(envRetention), housekeeping.DefaultOutboxRetention, maxRetention)
+	add(err)
+	return errs
+}
+
+// parseBoundedDuration reads a Go duration above zero and at most limit; empty is fallback.
+func parseBoundedDuration(name, raw string, fallback, limit time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 || d > limit {
+		return 0, fmt.Errorf("%s must be a Go duration above 0s and at most %s, got %q", name, limit, raw)
+	}
+	return d, nil
+}
+
+// parseIntInRange reads an integer between lo and hi; empty is fallback.
+func parseIntInRange(name, raw string, fallback, lo, hi int) (int, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf("%s must be a whole number from %d to %d, got %q", name, lo, hi, raw)
+	}
+	return n, nil
 }

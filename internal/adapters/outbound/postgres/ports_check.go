@@ -8,4 +8,6 @@ var (
 	_ ports.ShiftRepo        = (*ShiftRepo)(nil)
 	_ ports.UnitOfWork       = (*UnitOfWork)(nil)
 	_ ports.IdempotencyStore = (*IdempotencyStore)(nil)
+	_ ports.EventSink        = (*OutboxWriter)(nil)
+	_ ports.OutboxRetention  = (*OutboxStore)(nil)
 )

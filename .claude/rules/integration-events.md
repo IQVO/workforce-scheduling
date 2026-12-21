@@ -64,8 +64,18 @@ event envelope" under docs/docs/adr/.
 
 ### Published types
 
-None built yet. Planned types are listed in ADR 0003; a row is added here, with its exact `type`, in the PR that
-ships the event and its golden test.
+`warehouse.workforce-scheduling.events` (integration), built and golden-tested (ADR 0009). One message per event; the
+Kafka key and the CloudEvents `subject` are the `scheduled_shift_id`; `dataschema` is
+`urn:warehouse:workforce-scheduling:events:<EventName>:v1`. The analytics topic carries no calendar fact (ADR 0003).
+
+| `type` | raised when |
+| --- | --- |
+| `com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled` | a shift is scheduled, and again after every change to its window or breaks (the full state; keep the highest `version`) |
+| `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled` | a shift is cancelled |
+
+A new domain event needs, in the same change: an encoder in `internal/adapters/outbound/events`, a golden envelope, its
+schema and message in `apis/asyncapi.yaml`, and a row here; `TestEveryDomainEventHasAnEncoder` and the AsyncAPI drift
+test fail otherwise. Events leave only through the outbox (`postgres.OutboxWriter`) and the relay in `cmd/api`.
 
 ### Consumed types
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,9 +11,12 @@ import (
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 func TestLoadConfigDefaults(t *testing.T) {
-	cfg, err := loadConfig(env(map[string]string{"DATABASE_URL": "postgres://db"}))
+	cfg, err := loadConfig(env(map[string]string{"DATABASE_URL": "postgres://db", "KAFKA_BROKERS": "k:9092"}))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.relayInterval != 500*time.Millisecond || cfg.relayBatch != 100 || cfg.maxAttempts != 20 || cfg.retention != 7*24*time.Hour || !reflect.DeepEqual(cfg.kafkaBrokers, []string{"k:9092"}) {
+		t.Fatalf("outbox defaults = %+v", cfg)
 	}
 	if cfg.httpAddr != ":8080" || cfg.migrationsURL != "postgres://db" || cfg.drainDelay != 5*time.Second || cfg.purgeInterval != time.Hour || cfg.serviceName != "workforce-scheduling" {
 		t.Fatalf("defaults = %+v", cfg)
@@ -22,8 +26,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 func TestLoadConfigReadsEveryVariable(t *testing.T) {
 	cfg, err := loadConfig(env(map[string]string{
 		"DATABASE_URL": "postgres://db", "MIGRATIONS_DATABASE_URL": "postgres://direct", "HTTP_ADDR": ":9090", "SHUTDOWN_DRAIN_DELAY": "0s",
-		"IDEMPOTENCY_PURGE_INTERVAL": "90s",
-		"LOG_LEVEL":                  "debug", "OTEL_SERVICE_NAME": "ws", "OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317", "SERVICE_VERSION": "1.2.3",
+		"IDEMPOTENCY_PURGE_INTERVAL": "90s", "KAFKA_BROKERS": "a:9092, b:9092", "OUTBOX_RELAY_INTERVAL": "250ms", "OUTBOX_BATCH_SIZE": "7",
+		"OUTBOX_MAX_ATTEMPTS": "0", "OUTBOX_RETENTION": "48h",
+		"LOG_LEVEL": "debug", "OTEL_SERVICE_NAME": "ws", "OTEL_EXPORTER_OTLP_ENDPOINT": "collector:4317", "SERVICE_VERSION": "1.2.3",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -32,11 +37,17 @@ func TestLoadConfigReadsEveryVariable(t *testing.T) {
 		cfg.serviceName != "ws" || cfg.otlpEndpoint != "collector:4317" || cfg.serviceVersion != "1.2.3" {
 		t.Fatalf("config = %+v", cfg)
 	}
+	if !reflect.DeepEqual(cfg.kafkaBrokers, []string{"a:9092", "b:9092"}) || cfg.relayInterval != 250*time.Millisecond || cfg.relayBatch != 7 || cfg.maxAttempts != 0 || cfg.retention != 48*time.Hour {
+		t.Fatalf("outbox config = %+v", cfg)
+	}
 }
 
 func TestLoadConfigNamesEveryProblemAtOnce(t *testing.T) {
-	_, err := loadConfig(env(map[string]string{"SHUTDOWN_DRAIN_DELAY": "soon", "IDEMPOTENCY_PURGE_INTERVAL": "never"}))
-	for _, name := range []string{"DATABASE_URL", "SHUTDOWN_DRAIN_DELAY", "IDEMPOTENCY_PURGE_INTERVAL"} {
+	_, err := loadConfig(env(map[string]string{
+		"SHUTDOWN_DRAIN_DELAY": "soon", "IDEMPOTENCY_PURGE_INTERVAL": "never", "OUTBOX_RELAY_INTERVAL": "often", "OUTBOX_BATCH_SIZE": "lots",
+		"OUTBOX_MAX_ATTEMPTS": "-1", "OUTBOX_RETENTION": "forever",
+	}))
+	for _, name := range []string{"DATABASE_URL", "KAFKA_BROKERS", "SHUTDOWN_DRAIN_DELAY", "IDEMPOTENCY_PURGE_INTERVAL", "OUTBOX_RELAY_INTERVAL", "OUTBOX_BATCH_SIZE", "OUTBOX_MAX_ATTEMPTS", "OUTBOX_RETENTION"} {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Fatalf("error = %v, want %s named", err, name)
 		}

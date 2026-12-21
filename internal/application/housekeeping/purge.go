@@ -1,5 +1,5 @@
-// Package housekeeping holds the background maintenance the service runs on its own: today the
-// bounded purge of expired Idempotency-Key answers.
+// Package housekeeping holds the background maintenance the service runs on its own: the bounded
+// purge of expired Idempotency-Key answers and the bounded purge of published outbox rows.
 package housekeeping
 
 import (
@@ -75,10 +75,16 @@ func (p *IdempotencyPurger) Pass(ctx context.Context) (int, error) {
 // in flight has finished, so the caller can close the connection pool right after it. A failed
 // pass is logged and the loop goes on.
 func (p *IdempotencyPurger) Run(ctx context.Context, interval time.Duration) {
+	runEvery(ctx, interval, p.logPass)
+}
+
+// runEvery calls pass at once and then every interval until ctx is cancelled; it returns after the
+// pass in flight.
+func runEvery(ctx context.Context, interval time.Duration, pass func(context.Context)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		p.logPass(ctx)
+		pass(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -93,10 +99,15 @@ func (p *IdempotencyPurger) logPass(ctx context.Context) {
 		logger = slog.Default()
 	}
 	n, err := p.Pass(ctx)
+	logPurge(ctx, logger, "idempotency purge", n, err)
+}
+
+// logPurge logs one pass: a failure at WARN unless the context ended it, a purge that deleted rows at INFO.
+func logPurge(ctx context.Context, logger *slog.Logger, what string, n int, err error) {
 	switch {
 	case err != nil && ctx.Err() == nil:
-		logger.WarnContext(ctx, "idempotency purge failed", "purged", n, "error", err.Error())
+		logger.WarnContext(ctx, what+" failed", "purged", n, "error", err.Error())
 	case n > 0:
-		logger.InfoContext(ctx, "idempotency purge", "purged", n)
+		logger.InfoContext(ctx, what, "purged", n)
 	}
 }

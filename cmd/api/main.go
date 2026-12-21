@@ -8,7 +8,12 @@
 //	MIGRATIONS_DATABASE_URL      direct DSN for the boot migrations (default DATABASE_URL)
 //	HTTP_ADDR                    listen address (default :8080)
 //	SHUTDOWN_DRAIN_DELAY         wait after /readyz flips to 503 before closing (default 5s, 0s to 5m)
-//	IDEMPOTENCY_PURGE_INTERVAL   how often expired Idempotency-Key answers are purged (default 1h, up to 24h)
+//	IDEMPOTENCY_PURGE_INTERVAL   how often expired Idempotency-Key answers and old published outbox rows are purged (default 1h, up to 24h)
+//	KAFKA_BROKERS                comma-separated brokers the outbox relay publishes to (REQUIRED)
+//	OUTBOX_RELAY_INTERVAL        wait between relay passes that found nothing (default 500ms, up to 1m)
+//	OUTBOX_BATCH_SIZE            rows one relay pass claims (default 100, 1 to 1000)
+//	OUTBOX_MAX_ATTEMPTS          failed sends before a row is no longer claimed (default 20, 0 = unlimited)
+//	OUTBOX_RETENTION             how long a published outbox row is kept (default 168h, up to 8760h)
 //	LOG_LEVEL                    debug|info|warn|error (default info)
 //	OTEL_SERVICE_NAME            service.name of spans and metrics (default workforce-scheduling)
 //	OTEL_EXPORTER_OTLP_ENDPOINT  Collector OTLP/gRPC endpoint, host:port or URL (default localhost:4317)
@@ -18,8 +23,9 @@
 // A missing mandatory variable is a boot error naming it, raised before the listener binds. The
 // embedded migrations run at boot. GET /readyz is 200 only while Postgres answers a ping (verdict
 // cached 3s); on SIGTERM it flips to 503 first, the process waits the drain delay, drains HTTP, stops
-// the purge loop and closes the pool last. The domain events a command raises are dropped by the discard sink until
-// the outbox replaces it (ADR 0008).
+// the relay (it finishes the send in flight), the Kafka writer and the purge loops and closes the pool last. The
+// domain events a command raises are written to the transactional outbox in the same transaction as the write
+// and published by the relay (ADR 0009); /readyz does not look at Kafka.
 package main
 
 import (
@@ -76,10 +82,10 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 	if err != nil {
 		return err
 	}
-	// Deferred calls run last-in first-out: the purge loop stops (and finishes its pass) before the
-	// pool it deletes through closes, and both come after the HTTP drain that serveUntilDone does.
-	stopPurger := startPurger(ctx, app.purger, cfg.purgeInterval)
-	defer stopBackgroundThenClosePool(stopPurger, app.pool.Close)
+	// Deferred calls run last-in first-out: the relay stops claiming and finishes the send in flight,
+	// the Kafka writer closes, the purges finish their pass, and only then the pool closes; all of it
+	// comes after the HTTP drain that serveUntilDone does.
+	defer stopBackgroundThenClosePool(app.backgroundStops(ctx, cfg), app.pool.Close)
 
 	ln, err := net.Listen("tcp", cfg.httpAddr)
 	if err != nil {

@@ -96,3 +96,12 @@ type IdempotencyStore interface {
 	// batch, never one unbounded delete: the caller loops.
 	Purge(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
+
+// OutboxRetention deletes the outbox rows that were published long enough ago.
+type OutboxRetention interface {
+	// PurgePublished deletes at most limit published rows whose publication is strictly before
+	// cutoff, oldest first, and returns how many it deleted. A row not yet published is never
+	// deleted. A limit below 1 is repository.ErrInvalidPurgeLimit. It is one bounded batch: the caller
+	// loops.
+	PurgePublished(ctx context.Context, cutoff time.Time, limit int) (int, error)
+}

@@ -3,6 +3,7 @@ package memory_test
 import (
 	"testing"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/testing/repocontract"
 )
@@ -13,6 +14,7 @@ func TestMemoryStoreSatisfiesTheRepositoryContract(t *testing.T) {
 		return repocontract.Env{
 			Patterns: s.Patterns(), Shifts: s.Shifts(), UoW: s, Events: s, Idempotency: s.Idempotency(),
 			Recorded: func(*testing.T) []string { return s.EventNames() },
+			Messages: func(*testing.T) []events.Message { return s.Messages() },
 		}
 	})
 }

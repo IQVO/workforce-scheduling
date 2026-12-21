@@ -17,6 +17,10 @@ type Metrics struct {
 	requests  *prometheus.CounterVec
 	durations *prometheus.HistogramVec
 	purged    prometheus.Counter
+
+	outboxPublished prometheus.Counter
+	outboxFailed    prometheus.Counter
+	outboxPurged    prometheus.Counter
 }
 
 // NewMetrics builds the registry and registers every collector.
@@ -33,9 +37,19 @@ func NewMetrics() (*Metrics, error) {
 		purged: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "workforce_scheduling_idempotency_purged_rows_total", Help: "Expired Idempotency-Key answers deleted by the purge.",
 		}),
+		outboxPublished: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_outbox_published_total", Help: "Outbox rows the relay published to Kafka.",
+		}),
+		outboxFailed: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_outbox_failed_total", Help: "Sends of an outbox row to Kafka that failed.",
+		}),
+		outboxPurged: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_outbox_purged_rows_total", Help: "Published outbox rows deleted by the retention purge.",
+		}),
 	}
 	for _, c := range []prometheus.Collector{
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), m.requests, m.durations, m.purged,
+		m.outboxPublished, m.outboxFailed, m.outboxPurged,
 	} {
 		if err := m.registry.Register(c); err != nil {
 			return nil, err
@@ -57,3 +71,12 @@ func (m *Metrics) ObserveHTTP(method, route string, status int, took time.Durati
 
 // IdempotencyPurged adds the rows one purge batch deleted to the purged-rows counter.
 func (m *Metrics) IdempotencyPurged(n int) { m.purged.Add(float64(n)) }
+
+// OutboxPublished adds the rows the relay published in one pass.
+func (m *Metrics) OutboxPublished(n int) { m.outboxPublished.Add(float64(n)) }
+
+// OutboxFailed counts one failed send.
+func (m *Metrics) OutboxFailed() { m.outboxFailed.Inc() }
+
+// OutboxPurged adds the rows one retention-purge batch deleted.
+func (m *Metrics) OutboxPurged(n int) { m.outboxPurged.Add(float64(n)) }

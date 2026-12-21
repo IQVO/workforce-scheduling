@@ -84,7 +84,7 @@ MCP tool, no Kafka message and no outbox.
    percent-decode is `400`; the query dates `from` and `to` are parsed at the edge, so a malformed date never reaches
    SQL.
 8. **Readiness.** `/readyz` is the drain gate plus a Postgres ping cached for three seconds; `/healthz` never flips.
-9. **The discard sink is temporary.** `internal/adapters/outbound/discard` is the `EventSink` of this change because
+9. **The discard sink is temporary** (replaced by the outbox writer of [ADR 0009](./0009-cloudevents-events-and-outbox.md); the package is gone). `internal/adapters/outbound/discard` is the `EventSink` of this change because
    the outbox arrives in the next one. It drops the events a unit of work raised: until then no domain event is
    published and nothing consumes one. The composition root names it where it wires it; the outbox change replaces it
    and deletes the package.

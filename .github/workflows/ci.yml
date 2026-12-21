@@ -308,6 +308,8 @@ jobs:
           echo "$PWD/apis/tooling/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Lint OpenAPI spec
         run: spectral lint apis/openapi.yaml --ruleset .spectral.yaml --fail-severity=warn
+      - name: Lint AsyncAPI spec
+        run: spectral lint apis/asyncapi.yaml --ruleset .spectral.asyncapi.yaml --fail-severity=warn
 
   # ============================================================
   # CLASSIFICATION: CONTRACT TESTING (producer breaking-change gate)

@@ -13,12 +13,12 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-// changed because: migration 0002 adds the idempotency_keys table, so the schema now holds three tables.
-var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys"}
+// changed because: migration 0003 adds the outbox_events table, so the schema now holds four tables.
+var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys", "outbox_events"}
 
 // latestMigration is the version of the newest migration pair in migrations/.
-// changed because: migration 0002 is the newest pair now.
-const latestMigration = 2
+// changed because: migration 0003 is the newest pair now.
+const latestMigration = 3
 
 func tableExists(ctx context.Context, t *testing.T, conn *pgx.Conn, table string) bool {
 	t.Helper()
@@ -127,6 +127,10 @@ func TestMigration0002StepsDownAndUpWithoutTouchingTheCalendar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = m.Close() }()
+	// changed because: migration 0003 is the newest pair now, so the test first goes to version 2.
+	if err := m.Migrate(2); err != nil {
+		t.Fatalf("down to 2: %v", err)
+	}
 	if err := m.Steps(-1); err != nil {
 		t.Fatalf("one step down: %v", err)
 	}
@@ -144,5 +148,41 @@ func TestMigration0002StepsDownAndUpWithoutTouchingTheCalendar(t *testing.T) {
 	}
 	if !tableExists(ctx, t, conn, "idempotency_keys") {
 		t.Fatal("idempotency_keys missing after the up migration")
+	}
+}
+
+// Migration 0003 on its own: one step down removes the outbox table and its indexes and leaves every
+// earlier table alone, and one step up brings it back with the three partial indexes the relay and the
+// purge rely on.
+func TestMigration0003StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
+	dsn := pgtest.EmptyURL(t)
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatal(err)
+	}
+	m, err := postgres.Migrator(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.Close() }()
+	if err := m.Steps(-1); err != nil {
+		t.Fatalf("one step down: %v", err)
+	}
+	conn, ctx := connect(t, dsn)
+	if tableExists(ctx, t, conn, "outbox_events") {
+		t.Fatal("outbox_events survived its down migration")
+	}
+	for _, table := range []string{"shift_patterns", "scheduled_shifts", "idempotency_keys"} {
+		if !tableExists(ctx, t, conn, table) {
+			t.Fatalf("%s was dropped by the down migration of 0003", table)
+		}
+	}
+	if err := m.Steps(1); err != nil {
+		t.Fatalf("one step up: %v", err)
+	}
+	for _, index := range []string{"outbox_events_unpublished", "outbox_events_unpublished_key", "outbox_events_published_at"} {
+		var pred *string
+		if err := conn.QueryRow(ctx, `SELECT pg_get_expr(i.indpred, i.indrelid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = $1`, index).Scan(&pred); err != nil || pred == nil {
+			t.Fatalf("index %s is missing or not partial: %v", index, err)
+		}
 	}
 }
