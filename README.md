@@ -28,7 +28,7 @@ relay, all served by `cmd/api`. No chart exists yet.
 | `KAFKA_BROKERS` | none, required | comma-separated brokers the outbox relay publishes to; a missing value is a boot error naming it |
 | `OUTBOX_RELAY_INTERVAL` | `500ms` | wait between relay passes that found nothing (above `0s`, up to `1m`); failed passes back off up to 30 seconds |
 | `OUTBOX_BATCH_SIZE` | `100` | rows one relay pass claims (1 to 1000) |
-| `OUTBOX_MAX_ATTEMPTS` | `20` | failed sends after which a row is no longer claimed and logged at ERROR; `0` means unlimited. An operator re-arms a row with `UPDATE outbox_events SET attempts = 0 WHERE id = ...` |
+| `OUTBOX_MAX_ATTEMPTS` | `20` | failed sends after which a row is parked: no longer claimed and logged at ERROR (a row the broker refuses for good is parked at once); `0` means unlimited. An operator re-arms a row with `UPDATE outbox_events SET attempts = 0 WHERE id = ...` |
 | `OUTBOX_RETENTION` | `168h` | how long a published outbox row is kept before the purge deletes it (above `0s`, up to `8760h`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON and never carry a request body |
 | `OTEL_SERVICE_NAME` | `workforce-scheduling` | `service.name` of spans and metrics |
@@ -38,8 +38,8 @@ relay, all served by `cmd/api`. No chart exists yet.
 
 `GET /healthz` is liveness, `GET /readyz` the drain gate plus a Postgres ping (Kafka is not part of readiness: the
 outbox keeps the events while the broker is away), `GET /metrics` the Prometheus metrics, among them
-`workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_oldest_unpublished_age_seconds` and the
-published, failed and purged counters. Every `POST` and `PUT` needs an `Idempotency-Key`.
+`workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_parked` (unpublished rows at the attempt cap),
+`workforce_scheduling_outbox_oldest_unpublished_age_seconds` and the published, failed and purged counters. Every `POST` and `PUT` needs an `Idempotency-Key`.
 
 ## Disclaimer
 
