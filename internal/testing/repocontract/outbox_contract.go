@@ -22,6 +22,7 @@ func RunOutboxContract(t *testing.T, f Factory) {
 		"outbox-ids-are-minted-per-occurrence":        outboxIdsDiffer,
 		"outbox-encode-failure-fails-the-unit":        outboxEncodeFailure,
 		"outbox-rolled-back-unit-leaves-no-message":   outboxRollbackLeavesNothing,
+		"outbox-panicking-unit-leaves-no-message":     outboxPanicLeavesNothing,
 		"outbox-messages-follow-the-order-of-events":  outboxOrder,
 		"outbox-append-nothing-writes-no-message":     outboxAppendNothing,
 		"outbox-batch-commits-or-rolls-back-together": outboxBatchAtomic,
@@ -127,6 +128,27 @@ func outboxRollbackLeavesNothing(t *testing.T, e Env) {
 	if got := e.Messages(t); len(got) != 0 {
 		t.Fatalf("messages after a rollback = %d", len(got))
 	}
+}
+
+// A unit of work that panics after appending leaves no message either, and the panic still reaches
+// the caller: the twin and Postgres are held to the same rollback on a panic as on an error.
+func outboxPanicLeavesNothing(t *testing.T, e Env) {
+	p, s := scenario(t)
+	func() {
+		defer func() {
+			if r := recover(); r != "boom" {
+				t.Fatalf("recovered %v, want the panic of the function to reach the caller", r)
+			}
+		}()
+		_ = e.UoW.Do(context.Background(), func(ctx context.Context) error {
+			must(t, saveWithEvents(ctx, t, e, p, s))
+			panic("boom")
+		})
+	}()
+	if got := e.Messages(t); len(got) != 0 {
+		t.Fatalf("messages after a panic = %d, want none", len(got))
+	}
+	assertNothingKept(t, e, p, s)
 }
 
 // The messages of one unit follow the order the events were appended in; the cancel of a shift

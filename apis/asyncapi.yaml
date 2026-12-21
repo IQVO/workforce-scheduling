@@ -20,7 +20,9 @@ info:
 
     **Consumed.** None yet. ADR 0003 plans `LabourPlanCommitted`, the two attendance events and the process-path catalogue; each is added here when its consumer ships, copied from its producer's own contract.
 
-    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.shift.<EventName>`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type`, ignore unknown types, dedupe on `id`, keep the highest `version` per shift.
+    **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, and the W3C `traceparent` (and `tracestate`) of the request that raised the event. `specversion`, `id`, `source` (`/warehouse/workforce-scheduling`), `type`, `subject`, `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:warehouse:workforce-scheduling:events:<EventName>:v1`) are all required. Type = `com.warehouse.wms.workforce-scheduling.shift.<EventName>`. A breaking payload change is a new `.v2` type with its own dataschema, never a mutation. Dispatch on the full `type` and ignore unknown types.
+
+    **What a consumer must do.** Delivery is at-least-once, and a parked event that an operator re-arms can arrive after newer events of its shift, so receive order is not the order of events. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `scheduled_shift_id`**: apply an event only when its `version` is higher than the one held, and never apply by receive order or receive time. (3) **Tombstone a cancel that arrives first**: `ShiftCancelled` carries the site, the date, the code and the `version`, so a consumer that has never seen the shift records it as cancelled at that version, and a later `ShiftScheduled` of a lower version is refused. `ShiftCancelled` is terminal: no higher-versioned `ShiftScheduled` follows it.
 
     **Conventions.** `data` is snake_case; the date is the site's local date (`YYYY-MM-DD`); instants are RFC 3339 with the offset the shift stores; codes are opaque; no person data exists in these events.
 servers:
@@ -64,6 +66,8 @@ components:
       summary: A shift was scheduled, or its window or breaks changed.
       description: CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled`. The full current state of the shift; the first one has `version` 1 and each reschedule raises it. Keep the highest `version` per `scheduled_shift_id`.
       contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
       payload:
         $ref: '#/components/schemas/ShiftScheduledEvent'
       bindings:
@@ -75,7 +79,7 @@ components:
       - name: scheduled
         payload:
           specversion: '1.0'
-          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e6f
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e01
           source: /warehouse/workforce-scheduling
           type: com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled
           subject: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
@@ -98,7 +102,7 @@ components:
       - name: rescheduled
         payload:
           specversion: '1.0'
-          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e6f
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e02
           source: /warehouse/workforce-scheduling
           type: com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled
           subject: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
@@ -122,6 +126,8 @@ components:
       summary: A shift was cancelled.
       description: CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled`. Terminal for the shift; `reason_code` is a code, never free text.
       contentType: application/cloudevents+json
+      headers:
+        $ref: '#/components/schemas/EventHeaders'
       payload:
         $ref: '#/components/schemas/ShiftCancelledEvent'
       bindings:
@@ -133,7 +139,7 @@ components:
       - name: cancelled
         payload:
           specversion: '1.0'
-          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e6f
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e03
           source: /warehouse/workforce-scheduling
           type: com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled
           subject: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
@@ -338,3 +344,18 @@ components:
           const: urn:warehouse:workforce-scheduling:events:ShiftCancelled:v1
         data:
           $ref: '#/components/schemas/ShiftCancelledData'
+    EventHeaders:
+      type: object
+      description: The Kafka headers every message carries. `content-type` marks the structured CloudEvents mode; `traceparent` and `tracestate` are the W3C trace context of the request that raised the event, captured when the event was written (not when the relay sent it).
+      required:
+      - content-type
+      properties:
+        content-type:
+          type: string
+          const: application/cloudevents+json; charset=UTF-8
+        traceparent:
+          type: string
+          description: W3C trace context `traceparent` of the request that raised the event; absent when the request carried no trace.
+        tracestate:
+          type: string
+          description: W3C `tracestate` of that request; present only when the request carried one.

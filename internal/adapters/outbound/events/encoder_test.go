@@ -25,10 +25,20 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-const fixedEventID = "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e6f"
+// goldenIDs are the event ids of the golden envelopes: one per file, so the published examples
+// (which equal the goldens) never show two different events with one id.
+var goldenIDs = map[string]string{
+	"shift_scheduled":   "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e01",
+	"shift_rescheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e02",
+	"shift_cancelled":   "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e03",
+}
 
-func fixedEncoder() events.Encoder {
-	return events.Encoder{NewID: func() string { return fixedEventID }}
+const fixedEventID = "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5eff"
+
+func fixedEncoder() events.Encoder { return encoderWithID(fixedEventID) }
+
+func encoderWithID(id string) events.Encoder {
+	return events.Encoder{NewID: func() string { return id }}
 }
 
 // golden compares got with testdata/<name>.golden.json (or rewrites it under -update).
@@ -59,10 +69,10 @@ func TestEnvelopeGoldenFiles(t *testing.T) {
 		"shift_scheduled": scheduled[0], "shift_rescheduled": rescheduled[0], "shift_cancelled": cancelled[0],
 	} {
 		t.Run(name, func(t *testing.T) {
-			m, err := fixedEncoder().Encode(context.Background(), ev)
+			m, err := encoderWithID(goldenIDs[name]).Encode(context.Background(), ev)
 			check(t, err)
 			golden(t, name, m.Value)
-			if m.Topic != "warehouse.workforce-scheduling.events" || string(m.Key) != shiftID || m.EventID != fixedEventID {
+			if m.Topic != "warehouse.workforce-scheduling.events" || string(m.Key) != shiftID || m.EventID != goldenIDs[name] {
 				t.Fatalf("topic %q key %q id %q", m.Topic, m.Key, m.EventID)
 			}
 			if got := m.Headers; len(got) != 1 || got[0].Key != "content-type" || got[0].Value != "application/cloudevents+json; charset=UTF-8" {
