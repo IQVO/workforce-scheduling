@@ -23,7 +23,7 @@ func TestOutboxVariableBounds(t *testing.T) {
 	cases := map[string]map[string]bool{
 		"OUTBOX_RELAY_INTERVAL": {"": true, "1ms": true, "500ms": true, "1m": true, "1m1s": false, "0s": false, "0": false, "-1s": false, "5": false, "x": false},
 		"OUTBOX_BATCH_SIZE":     {"": true, "1": true, "100": true, "1000": true, "1001": false, "0": false, "-1": false, "1.5": false, "x": false},
-		"OUTBOX_MAX_ATTEMPTS":   {"": true, "0": true, "1": true, "20": true, "-1": false, "1.5": false, "x": false},
+		"OUTBOX_MAX_ATTEMPTS":   {"": true, "0": true, "1": true, "20": true, "1048576": true, "1048577": false, "-1": false, "1.5": false, "x": false},
 		"OUTBOX_RETENTION":      {"": true, "1s": true, "168h": true, "8760h": true, "8760h1s": false, "0s": false, "-1h": false, "7d": false, "x": false},
 	}
 	for name, values := range cases {
