@@ -1,0 +1,199 @@
+package events_test
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
+	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files")
+
+const fixedEventID = "0194f3c2-0000-4000-8000-00000000e001"
+
+func fixedEncoder() events.Encoder {
+	return events.Encoder{NewID: func() string { return fixedEventID }}
+}
+
+// golden compares got with testdata/<name>.golden.json (or rewrites it under -update).
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+	path := filepath.Join("testdata", name+".golden.json")
+	got = append(append([]byte{}, got...), '\n')
+	if *update {
+		check(t, os.WriteFile(path, got, 0o600))
+	}
+	want, err := os.ReadFile(path)
+	check(t, err)
+	if string(want) != string(got) {
+		t.Fatalf("%s differs from its golden file\n got: %s\nwant: %s", name, got, want)
+	}
+}
+
+func TestEnvelopeGoldenFiles(t *testing.T) {
+	s := nightShift(t)
+	scheduled := s.PullEvents()
+	start := scheduled[0].(calendar.ShiftScheduled).Start
+	later := raisedAt.Add(time.Hour)
+	check(t, s.Reschedule(later, calendar.Window{Start: start.Add(time.Hour), End: start.Add(9 * time.Hour)}, nil))
+	rescheduled := s.PullEvents()
+	check(t, s.Cancel(later.Add(time.Hour), reasonCode(t)))
+	cancelled := s.PullEvents()
+	for name, ev := range map[string]calendar.Event{
+		"shift_scheduled": scheduled[0], "shift_rescheduled": rescheduled[0], "shift_cancelled": cancelled[0],
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, err := fixedEncoder().Encode(context.Background(), ev)
+			check(t, err)
+			golden(t, name, m.Value)
+			if m.Topic != "warehouse.workforce-scheduling.events" || string(m.Key) != shiftID || m.EventID != fixedEventID {
+				t.Fatalf("topic %q key %q id %q", m.Topic, m.Key, m.EventID)
+			}
+			if got := m.Headers; len(got) != 1 || got[0].Key != "content-type" || got[0].Value != "application/cloudevents+json; charset=UTF-8" {
+				t.Fatalf("headers = %+v, want only the content type", got)
+			}
+		})
+	}
+}
+
+func TestEventTypesAreTheCatalogueTypes(t *testing.T) {
+	s := nightShift(t)
+	evs := s.PullEvents()
+	check(t, s.Cancel(raisedAt, reasonCode(t)))
+	evs = append(evs, s.PullEvents()...)
+	want := []string{
+		"com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled",
+		"com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled",
+	}
+	msgs, err := events.Encoder{}.EncodeAll(context.Background(), evs...)
+	check(t, err)
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.EventType)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("types = %v, want %v", got, want)
+	}
+	if msgs[0].EventID == msgs[1].EventID || len(msgs[0].EventID) != 36 || msgs[0].EventID[14] != '4' {
+		t.Fatalf("default ids %q %q: want two distinct version 4 UUIDs", msgs[0].EventID, msgs[1].EventID)
+	}
+}
+
+type alienEvent struct{}
+
+func (alienEvent) EventName() string { return "Alien" }
+
+func TestAnEventWithoutAnEncoderIsRefused(t *testing.T) {
+	_, err := events.Encoder{}.Encode(context.Background(), alienEvent{})
+	if !errors.Is(err, events.ErrNoEncoder) {
+		t.Fatalf("Encode(alien) = %v, want ErrNoEncoder", err)
+	}
+	s := nightShift(t)
+	good := s.PullEvents()[0]
+	out, err := events.Encoder{}.EncodeAll(context.Background(), good, alienEvent{}, good)
+	if !errors.Is(err, events.ErrNoEncoder) || out != nil {
+		t.Fatalf("EncodeAll = %v, %v: one event without an encoder must fail the whole call", out, err)
+	}
+}
+
+func TestAnInvalidEventFailsLoudly(t *testing.T) {
+	// A shifted subject is empty: the envelope refuses it and nothing is returned.
+	_, err := events.Encoder{}.Encode(context.Background(), calendar.ShiftScheduled{})
+	if err == nil || errors.Is(err, events.ErrNoEncoder) {
+		t.Fatalf("Encode(empty event) = %v, want an encoding error", err)
+	}
+}
+
+// domainEventNames reads internal/domain/calendar and returns the types that declare EventName.
+func domainEventNames(t *testing.T) []string {
+	t.Helper()
+	dir := filepath.Join("..", "..", "..", "domain", "calendar")
+	entries, err := os.ReadDir(dir)
+	check(t, err)
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, e.Name()), nil, 0)
+		check(t, err)
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "EventName" {
+				names = append(names, receiverName(fn.Recv.List[0].Type))
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func receiverName(e ast.Expr) string {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	return e.(*ast.Ident).Name
+}
+
+// Every event the domain declares has an encoder, and every encoder is for a declared event.
+func TestEveryDomainEventHasAnEncoder(t *testing.T) {
+	declared := domainEventNames(t)
+	if len(declared) < 2 {
+		t.Fatalf("found %v: the scan of the domain package is looking in the wrong place", declared)
+	}
+	if got := events.EncodedEventNames(); !reflect.DeepEqual(got, declared) {
+		t.Fatalf("encoders for %v, domain declares %v", got, declared)
+	}
+}
+
+func TestTraceContextIsCapturedAtEncodingTime(t *testing.T) {
+	prev := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+	tid, _ := trace.TraceIDFromHex("0af7651916cd43dd8448eb211c80319c")
+	sid, _ := trace.SpanIDFromHex("b7ad6b7169203331")
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled, TraceState: mustState(t),
+	}))
+	m, err := fixedEncoder().Encode(ctx, nightShift(t).PullEvents()[0])
+	check(t, err)
+	got := map[string]string{}
+	for _, h := range m.Headers {
+		got[h.Key] = h.Value
+	}
+	if got["traceparent"] != "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" || got["tracestate"] != "vendor=on" {
+		t.Fatalf("headers = %v", got)
+	}
+	if len(m.Headers) != 3 {
+		t.Fatalf("headers = %+v: want the content type, traceparent and tracestate", m.Headers)
+	}
+}
+
+func mustState(t *testing.T) trace.TraceState {
+	t.Helper()
+	ts, err := trace.ParseTraceState("vendor=on")
+	check(t, err)
+	return ts
+}
+
+func TestKafkaHeadersKeepKeysAndValues(t *testing.T) {
+	got := events.KafkaHeaders([]events.Header{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}})
+	if len(got) != 2 || got[0].Key != "a" || string(got[0].Value) != "1" || got[1].Key != "b" || string(got[1].Value) != "2" {
+		t.Fatalf("headers = %+v", got)
+	}
+}
