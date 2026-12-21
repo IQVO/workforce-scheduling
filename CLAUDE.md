@@ -27,9 +27,7 @@ of the fleet). Richest aggregate: `WorkSchedule` (package `schedule`). The first
    a flag, never a decision; `scheduled_shift_id` is minted only here (ADR 0002).
 6. **Events: CloudEvents 1.0 is MANDATORY** on every Kafka message produced or consumed (structured mode,
    no flat envelope, no dual-write, no dual-read, no envelope toggle; `TestNoEventEnvelopeToggleOrFlatEnvelope`).
-   Build and decode ONLY through the generated CloudEvents helper package (internal/adapters/kafka/cloudevents; the
-   scaffold's copy is held back until the first Kafka PR so the empty repo builds, regenerate it from
-   `templates/cloudevents/cloudevents.go.tmpl`); `type` is
+   Build and decode ONLY through the generated CloudEvents helper package (internal/adapters/kafka/cloudevents); `type` is
    `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`, with `source` and
    `dataschema` exactly as that helper builds them. A breaking payload change is a new `.v2` type, never a
    mutation. Consumers dispatch on the FULL `type`, dedupe on `id`, and skip/DLQ (never crash on) anything
@@ -55,7 +53,7 @@ make guide-lint   # these guides: skills load, references resolve, context budge
 make harness-test # unit-test the agent hooks
 ```
 
-`cmd/api` serves the REST API (`apis/openapi.yaml`) over Postgres, the only runtime (no in-memory mode). Environment: `DATABASE_URL` (required), `MIGRATIONS_DATABASE_URL` (a direct DSN for the boot migrations; default `DATABASE_URL`), `HTTP_ADDR` (default `:8080`), `SHUTDOWN_DRAIN_DELAY` (default `5s`: the wait between `/readyz` flipping to 503 and the HTTP drain), `IDEMPOTENCY_PURGE_INTERVAL` (default `1h`, up to `24h`: how often expired idempotency answers are purged; the loop stops before the pool closes), `LOG_LEVEL` (default `info`), `OTEL_SERVICE_NAME` (default `workforce-scheduling`), `OTEL_EXPORTER_OTLP_ENDPOINT` (default `localhost:4317`), `SERVICE_VERSION` and `ENVIRONMENT`. A missing `DATABASE_URL` is a boot error naming it, raised before the listener binds. The domain events a command raises are dropped by `internal/adapters/outbound/discard` until the outbox replaces it (ADR 0008); the relay and Kafka variables arrive with the outbox.
+`cmd/api` serves the REST API (`apis/openapi.yaml`) over Postgres, the only runtime (no in-memory mode). Environment: `DATABASE_URL` (required), `MIGRATIONS_DATABASE_URL` (a direct DSN for the boot migrations; default `DATABASE_URL`), `HTTP_ADDR` (default `:8080`), `SHUTDOWN_DRAIN_DELAY` (default `5s`: the wait between `/readyz` flipping to 503 and the HTTP drain), `IDEMPOTENCY_PURGE_INTERVAL` (default `1h`, up to `24h`: how often expired idempotency answers and old published outbox rows are purged; the loops stop before the pool closes), `KAFKA_BROKERS` (required, comma-separated: the brokers the outbox relay publishes to), `OUTBOX_RELAY_INTERVAL` (default `500ms`, up to `1m`), `OUTBOX_BATCH_SIZE` (default `100`, 1 to 1000), `OUTBOX_MAX_ATTEMPTS` (default `20`, `0` = unlimited: failed sends before a row is no longer claimed), `OUTBOX_RETENTION` (default `168h`, up to `8760h`: how long a published outbox row is kept), `LOG_LEVEL` (default `info`), `OTEL_SERVICE_NAME` (default `workforce-scheduling`), `OTEL_EXPORTER_OTLP_ENDPOINT` (default `localhost:4317`), `SERVICE_VERSION` and `ENVIRONMENT`. A missing `DATABASE_URL` or `KAFKA_BROKERS` is a boot error naming it, raised before the listener binds. The domain events a command raises are CloudEvents rows of the transactional outbox, written in the same transaction as the aggregate and published by the relay `cmd/api` runs (ADR 0009); `/readyz` looks at Postgres only.
 
 ## Where things are written down (read before editing the matching area)
 
