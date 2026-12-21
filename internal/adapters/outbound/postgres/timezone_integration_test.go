@@ -51,6 +51,7 @@ func TestTheContractHoldsInATokyoSession(t *testing.T) {
 		return repocontract.Env{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
 			Recorded: func(t *testing.T) []string { return sink.names(t) },
+			Messages: sink.messages,
 		}
 	})
 }

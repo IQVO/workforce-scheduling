@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
-	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/discard"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry"
@@ -84,9 +84,9 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 	svc := usecases.NewService(usecases.Deps{
 		Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: uow,
 		Clock: system.Clock{}, Ids: system.NewIdGenerator(),
-		// Temporary: the transactional outbox replaces the discard sink in the next change; until then
-		// the domain events a command raises are not published (nothing consumes them yet).
-		Events: discard.EventSink{},
+		// The events a command raises are encoded as CloudEvents and inserted into the outbox in the
+		// same transaction as the write; the relay publishes them afterwards.
+		Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
 	})
 	idempotency := postgres.NewIdempotencyStore(pool)
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})

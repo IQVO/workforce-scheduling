@@ -9,7 +9,8 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/repocontract"
 )
 
-// The behavioural contract the in-memory twin passes, run against a real Postgres: every case
+// The behavioural contract the in-memory twin passes, run against a real Postgres (the event sink is the
+// real outbox writer): every case
 // gets its own database cloned from the migrated template, so the concurrency cases run on real
 // transactions and row locks.
 func TestPostgresSatisfiesTheRepositoryContract(t *testing.T) {
@@ -19,6 +20,7 @@ func TestPostgresSatisfiesTheRepositoryContract(t *testing.T) {
 		return repocontract.Env{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
 			Recorded: func(t *testing.T) []string { return sink.names(t) },
+			Messages: sink.messages,
 		}
 	})
 }

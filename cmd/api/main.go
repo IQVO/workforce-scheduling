@@ -18,8 +18,8 @@
 // A missing mandatory variable is a boot error naming it, raised before the listener binds. The
 // embedded migrations run at boot. GET /readyz is 200 only while Postgres answers a ping (verdict
 // cached 3s); on SIGTERM it flips to 503 first, the process waits the drain delay, drains HTTP, stops
-// the purge loop and closes the pool last. The domain events a command raises are dropped by the discard sink until
-// the outbox replaces it (ADR 0008).
+// the purge loop and closes the pool last. The domain events a command raises are written to the transactional
+// outbox in the same transaction as the write (ADR 0009).
 package main
 
 import (

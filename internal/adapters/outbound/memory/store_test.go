@@ -58,7 +58,7 @@ func TestNestedUnitsOfWorkShareOneOutcome(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("boom")
 	err := s.Do(ctx, func(ctx context.Context) error {
-		if err := s.Do(ctx, func(ctx context.Context) error { return s.Append(ctx, calendar.ShiftCancelled{}) }); err != nil {
+		if err := s.Do(ctx, func(ctx context.Context) error { return s.Append(ctx, cancelledEvent()) }); err != nil {
 			return err
 		}
 		return boom
@@ -67,7 +67,7 @@ func TestNestedUnitsOfWorkShareOneOutcome(t *testing.T) {
 		t.Fatalf("Do = %v, appended %v", err, s.Appended())
 	}
 	must := s.Do(ctx, func(ctx context.Context) error {
-		return s.Append(ctx, calendar.ShiftCancelled{}, calendar.ShiftScheduled{})
+		return s.Append(ctx, cancelledEvent(), scheduledEvent())
 	})
 	if must != nil || !reflect.DeepEqual(s.EventNames(), []string{"ShiftCancelled", "ShiftScheduled"}) {
 		t.Fatalf("Do = %v, events %v", must, s.EventNames())
@@ -77,12 +77,22 @@ func TestNestedUnitsOfWorkShareOneOutcome(t *testing.T) {
 // The slice Appended returns is a copy: changing it changes nothing in the store.
 func TestAppendedReturnsACopy(t *testing.T) {
 	s := memory.NewStore()
-	if err := s.Append(context.Background(), calendar.ShiftCancelled{}); err != nil {
+	if err := s.Append(context.Background(), cancelledEvent()); err != nil {
 		t.Fatal(err)
 	}
 	got := s.Appended()
-	got[0] = calendar.ShiftScheduled{}
+	got[0] = scheduledEvent()
 	if names := s.EventNames(); !reflect.DeepEqual(names, []string{"ShiftCancelled"}) {
 		t.Fatalf("the store changed through the returned slice: %v", names)
 	}
+}
+
+// changed because: the store encodes every event it is handed, as the outbox does, and an event
+// without a scheduled shift id is refused; these are the smallest events the encoder accepts.
+func scheduledEvent() calendar.ShiftScheduled {
+	return calendar.ShiftScheduled{ScheduledShiftId: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"}
+}
+
+func cancelledEvent() calendar.ShiftCancelled {
+	return calendar.ShiftCancelled{ScheduledShiftId: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"}
 }

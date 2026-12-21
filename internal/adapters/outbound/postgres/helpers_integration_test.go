@@ -4,15 +4,18 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres/pgtx"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
@@ -34,68 +37,71 @@ func connect(t *testing.T, dsn string) (*pgx.Conn, context.Context) {
 	return conn, ctx
 }
 
-// recordedEvent is one row of the table the recording sink writes.
+// recordedEvent is one message of the outbox, reduced to what the tests compare.
 type recordedEvent struct {
 	Name    string
 	ShiftID string
 	Version int64
 }
 
-// recordingSink is a ports.EventSink that stores the events of a unit of work in a table of the
-// same transaction, the way the outbox adapter of a later change will: the events commit or
-// roll back with the rows. The table is created by the test, not by a migration.
-type recordingSink struct{ pool *pgxpool.Pool }
+// recordingSink is the real outbox writer plus a reader of the rows it wrote: the tests assert on
+// what a unit of work left in outbox_events, decoded from the stored CloudEvent.
+type recordingSink struct {
+	*postgres.OutboxWriter
+	pool *pgxpool.Pool
+}
 
 var _ ports.EventSink = (*recordingSink)(nil)
 
-func newRecordingSink(t *testing.T, pool *pgxpool.Pool) *recordingSink {
+func newRecordingSink(_ *testing.T, pool *pgxpool.Pool) *recordingSink {
+	return &recordingSink{OutboxWriter: postgres.NewOutboxWriter(pool, events.Encoder{}), pool: pool}
+}
+
+// messages returns every row of the outbox, in publication order.
+func (s *recordingSink) messages(t *testing.T) []events.Message {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `CREATE TABLE recorded_events (seq BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, shift_id TEXT NOT NULL, version BIGINT NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	return &recordingSink{pool: pool}
-}
-
-func (s *recordingSink) Append(ctx context.Context, events ...calendar.Event) error {
-	var q interface {
-		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	} = s.pool
-	if tx, ok := pgtx.From(ctx); ok {
-		q = tx
-	}
-	for _, e := range events {
-		id, version := identify(e)
-		if _, err := q.Exec(ctx, `INSERT INTO recorded_events (name, shift_id, version) VALUES ($1, $2, $3)`, e.EventName(), id, version); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func identify(e calendar.Event) (string, int64) {
-	switch ev := e.(type) {
-	case calendar.ShiftScheduled:
-		return ev.ScheduledShiftId.String(), int64(ev.Version)
-	case calendar.ShiftCancelled:
-		return ev.ScheduledShiftId.String(), int64(ev.Version)
-	}
-	return "", 0
-}
-
-func (s *recordingSink) events(t *testing.T) []recordedEvent {
-	t.Helper()
-	rows, err := s.pool.Query(context.Background(), `SELECT name, shift_id, version FROM recorded_events ORDER BY seq`)
+	rows, err := s.pool.Query(context.Background(), `SELECT event_id, topic, event_type, key, value, headers FROM outbox_events ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var out []recordedEvent
+	var out []events.Message
 	for rows.Next() {
-		var ev recordedEvent
-		if err := rows.Scan(&ev.Name, &ev.ShiftID, &ev.Version); err != nil {
+		var m events.Message
+		var headers []byte
+		if err := rows.Scan(&m.EventID, &m.Topic, &m.EventType, &m.Key, &m.Value, &headers); err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, ev)
+		var hs []struct{ Key, Value string }
+		if err := json.Unmarshal(headers, &hs); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hs {
+			m.Headers = append(m.Headers, events.Header{Key: h.Key, Value: h.Value})
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (s *recordingSink) events(t *testing.T) []recordedEvent {
+	t.Helper()
+	var out []recordedEvent
+	for _, m := range s.messages(t) {
+		ev, err := cloudevents.Decode(m.Value)
+		if err != nil {
+			t.Fatalf("outbox row %s: %v", m.EventID, err)
+		}
+		var data struct {
+			Version int64 `json:"version"`
+		}
+		if err := json.Unmarshal(ev.Data(), &data); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, recordedEvent{Name: m.EventType[strings.LastIndex(m.EventType, ".")+1:], ShiftID: ev.Subject(), Version: data.Version})
 	}
 	return out
 }

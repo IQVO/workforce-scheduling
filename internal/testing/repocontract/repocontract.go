@@ -8,7 +8,8 @@
 // keyset listing and its filters; order_contract.go what the listing sorts by;
 // fidelity_contract.go the snapshot round trip across zones and offset changes;
 // concurrency_contract.go racing writers; uow_contract.go the unit of work, its panics and the
-// event sink; idempotency_contract.go the store of answers kept under an Idempotency-Key.
+// event sink; idempotency_contract.go the store of answers kept under an Idempotency-Key; outbox_contract.go the
+// messages the event sink encodes and when they exist.
 package repocontract
 
 import (
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
@@ -31,6 +33,8 @@ type Env struct {
 	Idempotency ports.IdempotencyStore
 	// Recorded returns the names of the events appended and committed so far, in order.
 	Recorded func(t *testing.T) []string
+	// Messages returns the outbox messages committed so far, in order.
+	Messages func(t *testing.T) []events.Message
 }
 
 // Factory builds a fresh Env per test.
@@ -43,6 +47,7 @@ func Run(t *testing.T, f Factory) {
 	RunShiftRepoContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
+	RunOutboxContract(t, f)
 }
 
 // created is the instant every aggregate of the suite is built at.

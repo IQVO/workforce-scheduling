@@ -8,8 +8,10 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 )
@@ -20,6 +22,7 @@ type state struct {
 	patterns map[patternKey]calendar.PatternSnapshot
 	shifts   map[string]shiftRow
 	events   []calendar.Event
+	outbox   []events.Message
 	keys     map[string]repository.IdempotencyRecord
 }
 
@@ -40,18 +43,27 @@ func (s state) clone() state {
 		c.keys[k] = v
 	}
 	c.events = append([]calendar.Event(nil), s.events...)
+	c.outbox = append([]events.Message(nil), s.outbox...)
 	return c
 }
 
 // Store implements every outbound port in memory: the pattern and shift repositories (Patterns,
 // Shifts), the unit of work (Do) and the event sink (Append).
 type Store struct {
-	mu sync.Mutex
-	st state
+	mu  sync.Mutex
+	st  state
+	enc events.Encoder
 }
 
 // NewStore returns an empty store.
 func NewStore() *Store { return &Store{st: newState()} }
+
+// WithEncoder makes the store encode the events it is handed with enc (a test pins the ids), and
+// returns the store.
+func (s *Store) WithEncoder(enc events.Encoder) *Store {
+	s.enc = enc
+	return s
+}
 
 type txKey struct{}
 
@@ -87,10 +99,26 @@ func (s *Store) locked(ctx context.Context, f func()) {
 	f()
 }
 
-// Append implements ports.EventSink: it records the events in order.
-func (s *Store) Append(ctx context.Context, events ...calendar.Event) error {
-	s.locked(ctx, func() { s.st.events = append(s.st.events, events...) })
+// Append implements ports.EventSink the way the outbox does: it encodes every event as the
+// CloudEvents message the relay would publish, and records the events and their messages in
+// order. An event that cannot be encoded is an error and records nothing, as in Postgres.
+func (s *Store) Append(ctx context.Context, evs ...calendar.Event) error {
+	msgs, err := s.enc.EncodeAll(ctx, evs...)
+	if err != nil {
+		return fmt.Errorf("outbox: %w", err)
+	}
+	s.locked(ctx, func() {
+		s.st.events = append(s.st.events, evs...)
+		s.st.outbox = append(s.st.outbox, msgs...)
+	})
 	return nil
+}
+
+// Messages returns the outbox messages appended and committed so far, in order.
+func (s *Store) Messages() []events.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]events.Message(nil), s.st.outbox...)
 }
 
 // Appended returns the events appended and committed so far, in order.
