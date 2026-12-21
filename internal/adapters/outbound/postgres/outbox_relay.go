@@ -86,6 +86,18 @@ func WithMaxAttempts(n int) RelayOption { return func(r *OutboxRelay) { r.maxAtt
 // WithObserver reports each pass to o.
 func WithObserver(o RelayObserver) RelayOption { return func(r *OutboxRelay) { r.observer = o } }
 
+// BatchSize is the number of rows one pass claims at most.
+func (r *OutboxRelay) BatchSize() int { return r.batchSize }
+
+// Interval is the wait between passes that found nothing.
+func (r *OutboxRelay) Interval() time.Duration { return r.interval }
+
+// MaxAttempts is the cap of failed sends after which a row is no longer claimed; zero or less is unlimited.
+func (r *OutboxRelay) MaxAttempts() int { return r.maxAttempts }
+
+// Observer is the observer the relay reports to, nil when there is none.
+func (r *OutboxRelay) Observer() RelayObserver { return r.observer }
+
 // NewOutboxRelay returns a relay draining pool into sink.
 func NewOutboxRelay(pool *pgxpool.Pool, sink Sink, logger *slog.Logger, opts ...RelayOption) *OutboxRelay {
 	if logger == nil {
@@ -204,7 +216,10 @@ func (r *OutboxRelay) claim(ctx context.Context, tx pgx.Tx) ([]pendingRow, error
 
 // flush sends the rows in id order, marking each one published after its send. A stop between two
 // rows commits what was sent and leaves the rest unpublished. The first failed send is recorded on
-// its row, the pass is committed and the error returned.
+// its row, the pass is committed and the error returned: a broker that is away would otherwise cost
+// the send deadline once per row. A send the broker refuses for good (events.ErrUndeliverable) is
+// different: with a cap, the row is parked at once and the pass goes on with the other keys, which
+// are not affected (the batch holds at most one row of a key).
 func (r *OutboxRelay) flush(stop, work context.Context, tx pgx.Tx, batch []pendingRow) (int, error) {
 	published := 0
 	for i, p := range batch {
@@ -212,6 +227,12 @@ func (r *OutboxRelay) flush(stop, work context.Context, tx pgx.Tx, batch []pendi
 			break
 		}
 		if err := r.sink.Send(work, p.msg); err != nil {
+			if r.maxAttempts > 0 && errors.Is(err, events.ErrUndeliverable) {
+				if perr := r.park(work, tx, p, err); perr != nil {
+					return published, perr
+				}
+				continue
+			}
 			return published, r.fail(work, tx, p, err)
 		}
 		if _, err := tx.Exec(work, `UPDATE outbox_events SET published_at = now(), attempts = attempts + 1, last_error = NULL WHERE id = $1`, p.id); err != nil {
@@ -223,6 +244,25 @@ func (r *OutboxRelay) flush(stop, work context.Context, tx pgx.Tx, batch []pendi
 		return published, fmt.Errorf("outbox relay: commit: %w", err)
 	}
 	return published, nil
+}
+
+// park records a send the broker refuses for good: the row is put at the cap with the error on it, so
+// it is no longer claimed and the later rows of its key go ahead, and it is logged at ERROR. The
+// transaction stays open: the pass goes on with the rows after it.
+func (r *OutboxRelay) park(ctx context.Context, tx pgx.Tx, p pendingRow, sendErr error) error {
+	var attempts int
+	if err := tx.QueryRow(ctx, `UPDATE outbox_events SET attempts = GREATEST(attempts + 1, $3), last_error = $2 WHERE id = $1 RETURNING attempts`,
+		p.id, sendErr.Error(), r.maxAttempts).Scan(&attempts); err != nil {
+		return errors.Join(fmt.Errorf("outbox relay: send %s (row %d): %w", p.msg.EventType, p.id, sendErr), fmt.Errorf("outbox relay: park: %w", err))
+	}
+	r.logger.ErrorContext(ctx, "outbox relay: row is undeliverable, parked at the attempt cap and no longer claimed",
+		"outbox_id", p.id, "topic", p.msg.Topic, "event_type", p.msg.EventType, "key", string(p.msg.Key),
+		"attempts", attempts, "max_attempts", r.maxAttempts, "error", sendErr.Error(),
+		"rearm", "UPDATE outbox_events SET attempts = 0 WHERE id = <outbox_id>")
+	if r.observer != nil {
+		r.observer.OutboxFailed()
+	}
+	return nil
 }
 
 // fail records err on the row, commits the pass (rows already sent stay published) and returns the

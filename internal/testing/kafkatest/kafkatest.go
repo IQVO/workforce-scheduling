@@ -79,24 +79,32 @@ func Brokers(t *testing.T) []string {
 
 // CreateTopic creates a one-partition topic and waits for its leader
 // (CreateTopics returns before the broker is done).
-func CreateTopic(t *testing.T, topic string) {
+func CreateTopic(t *testing.T, topic string) { CreateTopicWithPartitions(t, topic, 1) }
+
+// CreateTopicWithPartitions creates a topic of n partitions and waits until every partition has a leader.
+func CreateTopicWithPartitions(t *testing.T, topic string, n int) {
 	t.Helper()
 	conn, err := kafkago.Dial("tcp", Brokers(t)[0])
 	if err != nil {
 		t.Fatalf("dial broker: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.CreateTopics(kafkago.TopicConfig{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}); err != nil {
+	if err := conn.CreateTopics(kafkago.TopicConfig{Topic: topic, NumPartitions: n, ReplicationFactor: 1}); err != nil {
 		t.Fatalf("create topic %s: %v", topic, err)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if parts, err := conn.ReadPartitions(topic); err == nil && len(parts) == 1 && parts[0].Leader.ID != 0 {
+		parts, err := conn.ReadPartitions(topic)
+		ready := err == nil && len(parts) == n
+		for _, p := range parts {
+			ready = ready && p.Leader.ID != 0
+		}
+		if ready {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("topic %s never got a leader", topic)
+	t.Fatalf("topic %s never got %d leaders", topic, n)
 }
 
 // Message is a consumed Kafka message in neutral terms, so test files need
@@ -345,4 +353,45 @@ func TryReadFrom(topic string, offset int64, n int, timeout time.Duration) ([]Me
 		out = append(out, Message{Key: string(m.Key), Value: m.Value, Headers: headers})
 	}
 	return out, nil
+}
+
+// Placed is a message with where the broker put it.
+type Placed struct {
+	Message
+	Partition int
+	Offset    int64
+}
+
+// ReadAll reads every message of every partition of topic, from the start to the end offset the
+// partition had when the call began.
+func ReadAll(t *testing.T, topic string, partitions int, timeout time.Duration) []Placed {
+	t.Helper()
+	var out []Placed
+	for p := 0; p < partitions; p++ {
+		conn, err := kafkago.DialLeader(context.Background(), "tcp", Brokers(t)[0], topic, p)
+		if err != nil {
+			t.Fatalf("dial the leader of %s/%d: %v", topic, p, err)
+		}
+		end, err := conn.ReadLastOffset()
+		_ = conn.Close()
+		if err != nil {
+			t.Fatalf("end offset of %s/%d: %v", topic, p, err)
+		}
+		reader := kafkago.NewReader(kafkago.ReaderConfig{Brokers: Brokers(t), Topic: topic, Partition: p, MinBytes: 1, MaxBytes: 10 << 20})
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		for off := int64(0); off < end; off++ {
+			m, err := reader.ReadMessage(ctx)
+			if err != nil {
+				t.Fatalf("read %s/%d offset %d: %v", topic, p, off, err)
+			}
+			headers := make(map[string]string, len(m.Headers))
+			for _, h := range m.Headers {
+				headers[h.Key] = string(h.Value)
+			}
+			out = append(out, Placed{Message: Message{Key: string(m.Key), Value: m.Value, Headers: headers}, Partition: p, Offset: m.Offset})
+		}
+		cancel()
+		_ = reader.Close()
+	}
+	return out
 }

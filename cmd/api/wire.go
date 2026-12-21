@@ -105,6 +105,15 @@ func (a *app) backgroundStops(ctx context.Context, cfg config) []func() {
 	)
 }
 
+// newOutboxRelay builds the relay from the configuration: every outbox variable that shapes it is
+// applied here and nowhere else (the cap inline, as the fleet sensor requires of every composition
+// root).
+func newOutboxRelay(pool *pgxpool.Pool, sink postgres.Sink, logger *slog.Logger, cfg config, obs postgres.RelayObserver) *postgres.OutboxRelay {
+	return postgres.NewOutboxRelay(pool, sink, logger,
+		postgres.WithInterval(cfg.relayInterval), postgres.WithBatchSize(cfg.relayBatch),
+		postgres.WithMaxAttempts(cfg.maxAttempts), postgres.WithObserver(obs))
+}
+
 // wire runs the migrations, opens the pool and builds the router, the relay and the purges over the
 // real adapters.
 func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
@@ -121,9 +130,9 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
 	outbox := postgres.NewOutboxStore(pool)
-	if err := metrics.WatchOutbox(func(ctx context.Context) (int64, time.Duration, error) {
-		b, err := outbox.Backlog(ctx)
-		return b.Pending, b.OldestAge, err
+	if err := metrics.WatchOutbox(func(ctx context.Context) (telemetry.Backlog, error) {
+		b, err := outbox.Backlog(ctx, cfg.maxAttempts)
+		return telemetry.Backlog{Pending: b.Pending, Parked: b.Parked, OldestAge: b.OldestAge}, err
 	}); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("metrics: %w", err)
@@ -147,11 +156,9 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
 	return &app{
 		pool: pool, readiness: readiness, server: newHTTPServer(handler),
-		purger:       housekeeping.NewIdempotencyPurger(idempotency, system.Clock{}, metrics),
-		outboxPurger: housekeeping.NewOutboxPurger(outbox, system.Clock{}, cfg.retention, metrics),
-		relay: postgres.NewOutboxRelay(pool, sink, logger,
-			postgres.WithInterval(cfg.relayInterval), postgres.WithBatchSize(cfg.relayBatch),
-			postgres.WithMaxAttempts(cfg.maxAttempts), postgres.WithObserver(metrics)),
+		purger:        housekeeping.NewIdempotencyPurger(idempotency, system.Clock{}, metrics),
+		outboxPurger:  housekeeping.NewOutboxPurger(outbox, system.Clock{}, cfg.retention, metrics),
+		relay:         newOutboxRelay(pool, sink, logger, cfg, metrics),
 		closeProducer: sink.Close,
 	}, nil
 }

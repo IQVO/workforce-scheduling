@@ -41,18 +41,26 @@ func TestTheBacklogGaugesAreReadAtEveryScrape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, oldest := int64(4), 90*time.Second
-	if err := m.WatchOutbox(func(context.Context) (int64, time.Duration, error) { return pending, oldest, nil }); err != nil {
+	b := telemetry.Backlog{Pending: 4, Parked: 1, OldestAge: 90 * time.Second}
+	if err := m.WatchOutbox(func(context.Context) (telemetry.Backlog, error) { return b, nil }); err != nil {
 		t.Fatal(err)
 	}
 	got := scrape(t, m)
-	if !strings.Contains(got, "workforce_scheduling_outbox_pending 4\n") || !strings.Contains(got, "workforce_scheduling_outbox_oldest_unpublished_age_seconds 90\n") {
-		t.Fatalf("gauges:\n%.800s", got)
+	for _, want := range []string{
+		"workforce_scheduling_outbox_pending 4\n", "workforce_scheduling_outbox_parked 1\n", "workforce_scheduling_outbox_oldest_unpublished_age_seconds 90\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("scrape lacks %q:\n%.1000s", want, got)
+		}
 	}
-	pending, oldest = 0, 0
+	b = telemetry.Backlog{}
 	got = scrape(t, m)
-	if !strings.Contains(got, "workforce_scheduling_outbox_pending 0\n") || !strings.Contains(got, "workforce_scheduling_outbox_oldest_unpublished_age_seconds 0\n") {
-		t.Fatalf("gauges after the backlog drained:\n%.800s", got)
+	for _, want := range []string{
+		"workforce_scheduling_outbox_pending 0\n", "workforce_scheduling_outbox_parked 0\n", "workforce_scheduling_outbox_oldest_unpublished_age_seconds 0\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("gauges after the backlog drained lack %q:\n%.1000s", want, got)
+		}
 	}
 }
 
@@ -62,11 +70,14 @@ func TestAFailingBacklogReadLeavesTheGaugesOutAndTheScrapeAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.WatchOutbox(func(context.Context) (int64, time.Duration, error) { return 9, time.Hour, errors.New("db down") }); err != nil {
+	if err := m.WatchOutbox(func(context.Context) (telemetry.Backlog, error) {
+		return telemetry.Backlog{Pending: 9, Parked: 9, OldestAge: time.Hour}, errors.New("db down")
+	}); err != nil {
 		t.Fatal(err)
 	}
 	got := scrape(t, m)
-	if strings.Contains(got, "workforce_scheduling_outbox_pending") || !strings.Contains(got, "workforce_scheduling_outbox_published_total") {
+	if strings.Contains(got, "workforce_scheduling_outbox_pending") || strings.Contains(got, "workforce_scheduling_outbox_parked") ||
+		!strings.Contains(got, "workforce_scheduling_outbox_published_total") {
 		t.Fatalf("scrape:\n%.800s", got)
 	}
 }

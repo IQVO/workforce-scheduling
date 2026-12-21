@@ -86,7 +86,7 @@ func TestPurgePublishedRefusesALimitBelowOne(t *testing.T) {
 func TestBacklogCountsTheUnpublishedRowsAndTheAgeOfTheOldest(t *testing.T) {
 	pool := newLeakSafePool(t)
 	store := postgres.NewOutboxStore(pool)
-	if b, err := store.Backlog(context.Background()); err != nil || b.Pending != 0 || b.OldestAge != 0 {
+	if b, err := store.Backlog(context.Background(), 0); err != nil || b.Pending != 0 || b.OldestAge != 0 {
 		t.Fatalf("an empty outbox: %+v, %v", b, err)
 	}
 	insertRow(t, pool, "a", "a")
@@ -96,8 +96,34 @@ func TestBacklogCountsTheUnpublishedRowsAndTheAgeOfTheOldest(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE outbox_events SET created_at = now() - interval '2 hours' WHERE event_id = 'a'`); err != nil {
 		t.Fatal(err)
 	}
-	b, err := store.Backlog(context.Background())
+	b, err := store.Backlog(context.Background(), 0)
 	if err != nil || b.Pending != 2 || b.OldestAge < 2*time.Hour || b.OldestAge > 2*time.Hour+time.Minute {
 		t.Fatalf("Backlog = %+v, %v, want two pending rows, the oldest two hours old", b, err)
+	}
+}
+
+// Parked rows are the unpublished rows at or past the cap: published rows never count, a row below the cap
+// does not, and with the cap off (zero) none is parked.
+func TestBacklogCountsTheParkedRows(t *testing.T) {
+	pool := newLeakSafePool(t)
+	for _, c := range []struct {
+		tag      string
+		attempts int
+	}{{"fresh", 0}, {"retrying", 4}, {"at-cap", 5}, {"past-cap", 99}} {
+		insertRow(t, pool, c.tag, c.tag)
+		if _, err := pool.Exec(context.Background(), `UPDATE outbox_events SET attempts = $2 WHERE event_id = $1`, c.tag, c.attempts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertRow(t, pool, "done", "done")
+	if _, err := pool.Exec(context.Background(), `UPDATE outbox_events SET attempts = 5, published_at = now() WHERE event_id = 'done'`); err != nil {
+		t.Fatal(err)
+	}
+	store := postgres.NewOutboxStore(pool)
+	for cap, want := range map[int]int64{5: 2, 6: 1, 100: 0, 0: 0, -1: 0} {
+		b, err := store.Backlog(context.Background(), cap)
+		if err != nil || b.Pending != 4 || b.Parked != want {
+			t.Fatalf("Backlog(cap %d) = %+v, %v, want 4 pending and %d parked", cap, b, err, want)
+		}
 	}
 }

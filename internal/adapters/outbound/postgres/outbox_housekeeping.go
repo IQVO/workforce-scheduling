@@ -39,18 +39,23 @@ func (s *OutboxStore) PurgePublished(ctx context.Context, cutoff time.Time, limi
 type Backlog struct {
 	// Pending is the number of unpublished rows, rows past the attempt cap included.
 	Pending int64
+	// Parked is the number of unpublished rows at or past the attempt cap: the relay no longer claims
+	// them and only an operator can re-arm them. Always 0 when the cap is off.
+	Parked int64
 	// OldestAge is the age of the oldest unpublished row, zero when there is none.
 	OldestAge time.Duration
 }
 
-// Backlog reads the pending count and the age of the oldest unpublished row.
-func (s *OutboxStore) Backlog(ctx context.Context) (Backlog, error) {
+// Backlog reads the pending count, the parked count (rows at or past maxAttempts; maxAttempts of zero
+// or less means no cap, so none is parked) and the age of the oldest unpublished row.
+func (s *OutboxStore) Backlog(ctx context.Context, maxAttempts int) (Backlog, error) {
 	var b Backlog
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `
-		SELECT count(*), COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))), 0)::float8
+		SELECT count(*), count(*) FILTER (WHERE $1::int > 0 AND attempts >= $1::int),
+		       COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))), 0)::float8
 		FROM outbox_events WHERE published_at IS NULL
-	`).Scan(&b.Pending, &seconds)
+	`, maxAttempts).Scan(&b.Pending, &b.Parked, &seconds)
 	if err != nil {
 		return Backlog{}, fmt.Errorf("read outbox backlog: %w", err)
 	}

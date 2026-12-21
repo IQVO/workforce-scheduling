@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,15 +80,34 @@ func NewSinkWithWriter(w Writer) *Sink { return &Sink{writer: w, timeout: SendTi
 // Send publishes the message on its own topic with its headers, under the send deadline.
 func (s *Sink) Send(ctx context.Context, m events.Message) error {
 	if m.Topic == "" {
-		return fmt.Errorf("%w: %s", ErrNoTopic, m.EventType)
+		return fmt.Errorf("%w: %w: %s", events.ErrUndeliverable, ErrNoTopic, m.EventType)
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	msg := kafkago.Message{Topic: m.Topic, Key: m.Key, Value: m.Value, Headers: events.KafkaHeaders(m.Headers)}
 	if err := s.writer.WriteMessages(ctx, msg); err != nil {
+		if permanent(err) {
+			return fmt.Errorf("%w: kafka: write %s to %s: %w", events.ErrUndeliverable, m.EventType, m.Topic, err)
+		}
 		return fmt.Errorf("kafka: write %s to %s: %w", m.EventType, m.Topic, err)
 	}
 	return nil
+}
+
+// refusals are the broker answers that concern the message itself, so a retry gets the same answer.
+// Everything else (leader moves, timeouts, a broker that is away) is transient.
+var refusals = []error{
+	kafkago.MessageSizeTooLarge, kafkago.InvalidMessage, kafkago.InvalidMessageSize, kafkago.RecordListTooLarge,
+}
+
+// permanent reports whether err says the message itself is refused. A write error of the writer is
+// one error or, for a batch, a list with one slot per message; the sink writes one message a call.
+func permanent(err error) bool {
+	var list kafkago.WriteErrors
+	if errors.As(err, &list) {
+		return slices.ContainsFunc(list, func(e error) bool { return e != nil && permanent(e) })
+	}
+	return slices.ContainsFunc(refusals, func(r error) bool { return errors.Is(err, r) })
 }
 
 // Close releases the writer.

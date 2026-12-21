@@ -3,6 +3,7 @@ package kafka_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -115,5 +116,48 @@ func TestParseBrokers(t *testing.T) {
 		if got := kafka.ParseBrokers(c.in); !reflect.DeepEqual(got, c.want) {
 			t.Fatalf("ParseBrokers(%q) = %v, want %v", c.in, got, c.want)
 		}
+	}
+}
+
+// A refusal that concerns the message itself is undeliverable (no retry cures it); everything else,
+// a leader move, a timeout, a plain failure, stays transient. The writer reports a batch as a list
+// with one slot per message, and the oversize check of the client as its own type.
+func TestOnlyTheRefusalsOfTheMessageAreUndeliverable(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"broker: message size too large", kafkago.MessageSizeTooLarge, true},
+		{"client: message too large", kafkago.MessageTooLargeError{}, true},
+		{"broker: invalid message", kafkago.InvalidMessage, true},
+		{"broker: invalid message size", kafkago.InvalidMessageSize, true},
+		{"broker: record list too large", kafkago.RecordListTooLarge, true},
+		{"refusal inside a batch list", kafkago.WriteErrors{nil, kafkago.MessageSizeTooLarge}, true},
+		{"refusal wrapped", fmt.Errorf("wrapped: %w", kafkago.InvalidMessage), true},
+		{"leader not available", kafkago.LeaderNotAvailable, false},
+		{"request timed out", kafkago.RequestTimedOut, false},
+		{"transient inside a batch list", kafkago.WriteErrors{nil, kafkago.LeaderNotAvailable}, false},
+		{"deadline", context.DeadlineExceeded, false},
+		{"plain failure", errors.New("broker down"), false},
+	}
+	for _, c := range cases {
+		err := kafka.NewSinkWithWriter(&fakeWriter{err: c.err}).Send(context.Background(), sample)
+		if got := errors.Is(err, events.ErrUndeliverable); got != c.want {
+			t.Errorf("%s: undeliverable = %v, want %v (error %v)", c.name, got, c.want, err)
+		}
+		if !errors.Is(err, c.err) && !errors.As(err, new(kafkago.WriteErrors)) && !errors.As(err, new(kafkago.MessageTooLargeError)) {
+			t.Errorf("%s: the cause is lost from %v", c.name, err)
+		}
+	}
+}
+
+// A message without a topic can never be sent: undeliverable too.
+func TestAMessageWithoutATopicIsUndeliverable(t *testing.T) {
+	m := sample
+	m.Topic = ""
+	err := kafka.NewSinkWithWriter(&fakeWriter{}).Send(context.Background(), m)
+	if !errors.Is(err, events.ErrUndeliverable) || !errors.Is(err, kafka.ErrNoTopic) {
+		t.Fatalf("Send = %v, want both ErrUndeliverable and ErrNoTopic", err)
 	}
 }

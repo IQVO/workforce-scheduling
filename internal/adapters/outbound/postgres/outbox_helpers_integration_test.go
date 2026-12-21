@@ -98,10 +98,16 @@ func newRelay(pool *pgxpool.Pool, sink postgres.Sink, opts ...postgres.RelayOpti
 	return postgres.NewOutboxRelay(pool, sink, quietLogger(), append([]postgres.RelayOption{postgres.WithMaxAttempts(0)}, opts...)...)
 }
 
-// eventually polls cond until it holds or five seconds pass, then fails with what.
+// eventually polls cond until it holds or ten seconds pass, then fails with what.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	eventuallyWithin(t, what, 10*time.Second, cond)
+}
+
+// eventuallyWithin polls cond until it holds or the time is up, then fails with what.
+func eventuallyWithin(t *testing.T, what string, within time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -112,3 +118,13 @@ func eventually(t *testing.T, what string, cond func() bool) {
 }
 
 func tagN(prefix string, i int) string { return fmt.Sprintf("%s%d", prefix, i) }
+
+// unpublished is how many outbox rows no relay has published yet.
+func unpublished(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM outbox_events WHERE published_at IS NULL`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
