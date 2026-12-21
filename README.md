@@ -56,7 +56,8 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0005](docs/adr/0005-shift-calendar-model.md) | The shift calendar model: patterns, scheduled shifts, DST rule, events |
 | [ADR 0006](docs/adr/0006-application-layer-and-ports.md) | The application layer: ports, unit of work, events inside the unit, the test-only twin, the repository contract |
 | [ADR 0007](docs/adr/0007-postgres-persistence.md) | Postgres persistence: schema, both offsets of a shift, the natural key backstop, the keyset index, the unit of work, what is not here yet |
-| [ADR 0008](docs/adr/0008-rest-surface.md) | The REST surface: resources, problem slugs and replay classes, idempotency, edge validation, the temporary discard sink, the env vars of `cmd/api` |
+| [ADR 0008](docs/adr/0008-rest-surface.md) | The REST surface: resources, problem slugs and replay classes, idempotency, edge validation, the env vars of `cmd/api` |
+| [ADR 0009](docs/adr/0009-cloudevents-events-and-outbox.md) | The shift events as CloudEvents 1.0, the transactional outbox, the Kafka relay, retention and metrics, the AsyncAPI contract |
 
 ## Architecture Decision Records
 
