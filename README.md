@@ -9,8 +9,30 @@ labour requirement (warehouse-planning), path assignment during a shift (workfor
 performance (labor-performance), task dispatch (fulfillment-execution), or payroll, timecards, hiring and HR
 records.
 
-Status: scaffolded from warehouse-harness-template on 2026-12-19. No domain code, API or chart exists yet; the
-README sections that document a runnable service are added with the code they describe.
+Status: the shift calendar (shift patterns and scheduled shifts) is built end to end: domain, application layer,
+Postgres and the REST API served by `cmd/api`. No chart exists yet, and the domain events are not published until
+the transactional outbox arrives.
+
+## Running the API
+
+`cmd/api` runs on Postgres only and applies the embedded migrations at boot. The API is `apis/openapi.yaml`
+(lint it with `make api-lint`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | none, required | Postgres DSN; a missing value is a boot error, before the listener binds |
+| `MIGRATIONS_DATABASE_URL` | `DATABASE_URL` | direct DSN the boot migrations run against (DDL needs a session connection behind a pooler) |
+| `HTTP_ADDR` | `:8080` | listen address |
+| `SHUTDOWN_DRAIN_DELAY` | `5s` | wait between `/readyz` flipping to 503 and the HTTP drain (`0s` to `5m`) |
+| `IDEMPOTENCY_PURGE_INTERVAL` | `1h` | how often answers older than the 24 hour idempotency window plus five minutes are deleted, in batches of 500 (above `0s`, up to `24h`) |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON and never carry a request body |
+| `OTEL_SERVICE_NAME` | `workforce-scheduling` | `service.name` of spans and metrics |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP/gRPC Collector, `host:port` or URL; an unreachable Collector never blocks the service |
+| `SERVICE_VERSION` | `dev` | `service.version` of spans and metrics |
+| `ENVIRONMENT` | `local` | `deployment.environment.name` of spans and metrics |
+
+`GET /healthz` is liveness, `GET /readyz` the drain gate plus a Postgres ping, `GET /metrics` the Prometheus
+metrics. Every `POST` and `PUT` needs an `Idempotency-Key`.
 
 ## Disclaimer
 
@@ -27,10 +49,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0005](docs/adr/0005-shift-calendar-model.md) | The shift calendar model: patterns, scheduled shifts, DST rule, events |
 | [ADR 0006](docs/adr/0006-application-layer-and-ports.md) | The application layer: ports, unit of work, events inside the unit, the test-only twin, the repository contract |
 | [ADR 0007](docs/adr/0007-postgres-persistence.md) | Postgres persistence: schema, both offsets of a shift, the natural key backstop, the keyset index, the unit of work, what is not here yet |
+| [ADR 0008](docs/adr/0008-rest-surface.md) | The REST surface: resources, problem slugs and replay classes, idempotency, edge validation, the temporary discard sink, the env vars of `cmd/api` |
 
 ## Architecture Decision Records
 
-Seven ADRs under `docs/adr/` (indexed above).
+Eight ADRs under `docs/adr/` (indexed above).
 
 ## License
 

@@ -79,3 +79,20 @@ type IdGenerator interface {
 type EventSink interface {
 	Append(ctx context.Context, events ...calendar.Event) error
 }
+
+// IdempotencyStore keeps the answers of requests made with an Idempotency-Key for
+// repository.IdempotencyWindow. Inside a UnitOfWork it joins the transaction carried in ctx, so an
+// answer commits or rolls back with the writes it answers.
+type IdempotencyStore interface {
+	// Lookup returns the answer stored under key that is still inside the window at now, or
+	// found=false (a missing key and an expired one read the same).
+	Lookup(ctx context.Context, key string, now time.Time) (rec repository.IdempotencyRecord, found bool, err error)
+	// Save stores rec unless the key already holds an answer inside the window at rec.CreatedAt:
+	// the first writer wins and a later Save of the same key changes nothing. An expired answer
+	// is replaced.
+	Save(ctx context.Context, rec repository.IdempotencyRecord) error
+	// Purge deletes at most limit answers created strictly before cutoff, oldest first, and returns
+	// how many it deleted. A limit below 1 is repository.ErrInvalidPurgeLimit. It is one bounded
+	// batch, never one unbounded delete: the caller loops.
+	Purge(ctx context.Context, cutoff time.Time, limit int) (int, error)
+}

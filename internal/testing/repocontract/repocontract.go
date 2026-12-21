@@ -8,7 +8,7 @@
 // keyset listing and its filters; order_contract.go what the listing sorts by;
 // fidelity_contract.go the snapshot round trip across zones and offset changes;
 // concurrency_contract.go racing writers; uow_contract.go the unit of work, its panics and the
-// event sink.
+// event sink; idempotency_contract.go the store of answers kept under an Idempotency-Key.
 package repocontract
 
 import (
@@ -27,6 +27,8 @@ type Env struct {
 	Shifts   ports.ShiftRepo
 	UoW      ports.UnitOfWork
 	Events   ports.EventSink
+	// Idempotency is the store of answers kept under an Idempotency-Key.
+	Idempotency ports.IdempotencyStore
 	// Recorded returns the names of the events appended and committed so far, in order.
 	Recorded func(t *testing.T) []string
 }
@@ -40,6 +42,7 @@ func Run(t *testing.T, f Factory) {
 	RunPatternRepoContract(t, f)
 	RunShiftRepoContract(t, f)
 	RunUnitOfWorkContract(t, f)
+	RunIdempotencyContract(t, f)
 }
 
 // created is the instant every aggregate of the suite is built at.

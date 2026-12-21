@@ -169,3 +169,16 @@ func Shutdown() {
 		_ = testcontainers.TerminateContainer(container)
 	}
 }
+
+// Drop removes the database at dsn (one of URL and EmptyURL), terminating its connections, so a
+// service holding a pool on it sees Postgres go away.
+func Drop(t *testing.T, dsn string) {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	if err := adminExec(context.Background(), `DROP DATABASE `+u.Path[1:]+` WITH (FORCE)`); err != nil {
+		t.Fatalf("drop database: %v", err)
+	}
+}

@@ -13,10 +13,12 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-var allTables = []string{"shift_patterns", "scheduled_shifts"}
+// changed because: migration 0002 adds the idempotency_keys table, so the schema now holds three tables.
+var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys"}
 
 // latestMigration is the version of the newest migration pair in migrations/.
-const latestMigration = 1
+// changed because: migration 0002 is the newest pair now.
+const latestMigration = 2
 
 func tableExists(ctx context.Context, t *testing.T, conn *pgx.Conn, table string) bool {
 	t.Helper()
@@ -110,5 +112,37 @@ func TestMigrationsCarryTheDesignedBackstops(t *testing.T) {
 		if err := conn.QueryRow(ctx, `SELECT data_type FROM information_schema.columns WHERE table_name = 'scheduled_shifts' AND column_name = $1`, c.column).Scan(&got); err != nil || got != c.dataType {
 			t.Fatalf("scheduled_shifts.%s is %q, %v; want %s", c.column, got, err, c.dataType)
 		}
+	}
+}
+
+// Migration 0002 on its own: one step down removes the idempotency table and leaves the calendar
+// tables and their rows alone, and one step up brings it back.
+func TestMigration0002StepsDownAndUpWithoutTouchingTheCalendar(t *testing.T) {
+	dsn := pgtest.EmptyURL(t)
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatal(err)
+	}
+	m, err := postgres.Migrator(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.Close() }()
+	if err := m.Steps(-1); err != nil {
+		t.Fatalf("one step down: %v", err)
+	}
+	conn, ctx := connect(t, dsn)
+	if tableExists(ctx, t, conn, "idempotency_keys") {
+		t.Fatal("idempotency_keys survived its down migration")
+	}
+	for _, table := range []string{"shift_patterns", "scheduled_shifts"} {
+		if !tableExists(ctx, t, conn, table) {
+			t.Fatalf("%s was dropped by the down migration of 0002", table)
+		}
+	}
+	if err := m.Steps(1); err != nil {
+		t.Fatalf("one step up: %v", err)
+	}
+	if !tableExists(ctx, t, conn, "idempotency_keys") {
+		t.Fatal("idempotency_keys missing after the up migration")
 	}
 }

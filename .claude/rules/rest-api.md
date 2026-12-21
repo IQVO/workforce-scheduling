@@ -5,22 +5,39 @@ paths:
   - "apis/openapi/**"
 ---
 
-<!-- TEMPLATE (warehouse-harness-template v2): fill in for THIS repo. -->
 # REST API (inbound adapter)
 
-List every route -> use case mapping, kept in sync with apis/openapi.yaml
-(the `docs-api-drift` CI job fails if generated docs disagree with this
-file's own spec, but this file itself is documentation for an agent, not
-generated -- keep it manually accurate).
+Routes, kept in sync with `apis/openapi.yaml` (`TestRoutesAndSpecAgree` fails on drift). ADR 0008 holds the reasons.
 
-- `<METHOD> <path>`    -> `<UseCaseName>`
-- ...
+- `POST /sites/{site}/shift-patterns` -> `DefinePattern`
+- `GET /sites/{site}/shift-patterns` -> `ListPatterns`
+- `GET /sites/{site}/shift-patterns/{code}` -> `GetPattern`
+- `PUT /sites/{site}/shift-patterns/{code}` -> `RedefinePattern`
+- `POST /sites/{site}/shift-patterns/{code}/retirements` -> `RetirePattern`
+- `POST /sites/{site}/shift-patterns/{code}/schedulings` -> `ScheduleRange`
+- `POST /sites/{site}/scheduled-shifts` -> `ScheduleShift` (body names `pattern_code`) or `DeclareShift`
+- `GET /sites/{site}/scheduled-shifts` -> `ListShifts` (`from`, `to`, `code`, `status`, `limit`, `cursor`)
+- `GET /scheduled-shifts/{id}` -> `GetShift`
+- `POST /scheduled-shifts/{id}/reschedules` -> `RescheduleShift`
+- `POST /scheduled-shifts/{id}/cancellations` -> `CancelShift`
+- `GET /healthz`, `GET /readyz`, `GET /metrics`
 
 ## Conventions
 
-- Error shape: <RFC 7807 problem+json? custom envelope? state it>.
-- Auth: <this fleet's fleet-wide REST+MCP auth was deliberately reverted
-  2026-09-11 and is unauthenticated pending a fresh decision -- state
-  whichever is true for this repo, and keep
-  `internal/architecture/fitness_test.go`'s TestNoAuthMiddlewareReintroduced
-  in sync if that ever changes>.
+- Error shape: RFC 7807 `application/problem+json`, `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`.
+  The catalogue (`errors.go`) maps each sentinel to a status, a slug and a replay class; a new sentinel needs a row,
+  a spec mention and a class. 400 the request, 404 missing, 409 conflict or illegal state, 422 a value the domain
+  refuses, 503 a transient database error (`Retry-After`).
+- Every `POST` and `PUT` needs `Idempotency-Key`; replay answers carry `Idempotency-Replayed: true`. FINAL answers are
+  stored, RETRYABLE ones release the key, a 5xx is never stored.
+- Lists are `{items, nextCursor}` with `limit` and `cursor`; bodies are `snake_case`; dates `YYYY-MM-DD`.
+- Bodies: `application/json` only (415), at most 64 KiB (413), both refused before the idempotency key is looked at.
+  Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- Side effects of a handler (events, counters, outbound calls) live inside its unit of work: the losers of an
+  idempotency race run their handler and are rolled back.
+- Path parameters are decoded before they are validated (`pathParam`), so every spelling of an escape is one value.
+- A transient database error (40001, 57014, class 08, 57P01-03, 53300, a network error) is `503` with `Retry-After`.
+- `site` is validated at the edge with `shared.NewSiteCode`; query dates are parsed before any use case.
+- Auth: none. The fleet reverted REST and MCP auth on 2026-09-11; `internal/architecture`'s
+  `TestNoAuthMiddlewareReintroduced` keeps it out.
+- Lint the spec with `make api-lint` (the fleet REST guideline, Spectral).

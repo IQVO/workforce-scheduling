@@ -23,7 +23,8 @@ func TestNewSiteCode(t *testing.T) {
 	if shared.SiteCode("").Valid() || shared.SiteCode(" WH1").Valid() || shared.SiteCode("WH1 ").Valid() {
 		t.Error("an empty or untrimmed SiteCode must not be valid")
 	}
-	if shared.ErrInvalidSiteCode.Error() != "site code must not be blank" {
+	// changed because: the site code rule now also bounds the length and refuses control characters and invalid UTF-8.
+	if shared.ErrInvalidSiteCode.Error() != "site code must be 1..64 bytes of valid UTF-8 without control characters" {
 		t.Errorf("message = %q", shared.ErrInvalidSiteCode)
 	}
 }
@@ -120,5 +121,31 @@ func TestVersionNext(t *testing.T) {
 	}
 	if got := shared.Version(41).Next(); got != 42 {
 		t.Errorf("Next of 41 = %d", got)
+	}
+}
+
+func TestSiteCodeRefusesWhatPostgresTextCannotHold(t *testing.T) {
+	long := strings.Repeat("a", shared.MaxSiteCodeLength)
+	for name, tc := range map[string]struct {
+		in string
+		ok bool
+	}{
+		"plain": {"WH1", true}, "unicode letters": {"Lisboa-Sé", true}, "exactly 64 bytes": {long, true},
+		"65 bytes": {long + "a", false}, "multi-byte over 64 bytes": {strings.Repeat("é", 33), false}, "multi-byte at 64 bytes": {strings.Repeat("é", 32), true},
+		"NUL": {"WH\x001", false}, "newline inside": {"WH\n1", false}, "tab inside": {"WH\t1", false}, "DEL": {"WH\x7f1", false},
+		"C1 control": {"WH\u00851", false}, "invalid UTF-8": {"WH\xff1", false}, "truncated UTF-8": {"WH\xc3", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := shared.NewSiteCode(tc.in)
+			if tc.ok && (err != nil || got.String() != tc.in) {
+				t.Fatalf("NewSiteCode(%q) = %q, %v; want it accepted", tc.in, got, err)
+			}
+			if !tc.ok && !errors.Is(err, shared.ErrInvalidSiteCode) {
+				t.Fatalf("NewSiteCode(%q) error = %v, want ErrInvalidSiteCode", tc.in, err)
+			}
+			if got := shared.SiteCode(tc.in).Valid(); got != tc.ok {
+				t.Fatalf("SiteCode(%q).Valid() = %v, want %v", tc.in, got, tc.ok)
+			}
+		})
 	}
 }
