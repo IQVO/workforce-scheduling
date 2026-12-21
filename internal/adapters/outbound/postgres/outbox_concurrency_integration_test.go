@@ -13,6 +13,17 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 )
 
+// waitFor fails the test when ch is not closed within ten seconds, instead of hanging until the test
+// binary times out.
+func waitFor(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
 // Two relays running at once claim disjoint rows (FOR UPDATE SKIP LOCKED), and the second never
 // publishes the later event of a key whose earlier event the first holds.
 func TestTwoRelaysClaimDisjointRowsAndKeepTheOrderOfAKey(t *testing.T) {
@@ -35,7 +46,7 @@ func TestTwoRelaysClaimDisjointRowsAndKeepTheOrderOfAKey(t *testing.T) {
 		_, err := newRelay(pool, first, postgres.WithBatchSize(2)).RelayOnce(context.Background())
 		firstDone <- err
 	}()
-	<-held
+	waitFor(t, held, "the first relay to start sending s1")
 
 	second := &scriptedSink{}
 	n, err := newRelay(pool, second).RelayOnce(context.Background())
@@ -76,7 +87,7 @@ func TestCancellingTheRelayFinishesTheSendInFlight(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- newRelay(pool, sink, postgres.WithInterval(time.Hour)).Run(ctx) }()
-	<-entered
+	waitFor(t, entered, "the relay to start sending g1")
 	cancel()
 	select {
 	case err := <-done:
