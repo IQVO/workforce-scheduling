@@ -66,7 +66,7 @@ event id, and no write to Kafka from a handler.
    fleet's (`outbox_events`), as is the cap and re-arm convention below.
 10. **The twin.** The in-memory store encodes the same way and keeps the messages; the repository contract
     (`internal/testing/repocontract`) gained the outbox cases (a keyed CloudEvent, ids per occurrence, an encode
-    failure fails the unit, a rollback leaves no message, order, an atomic batch) and runs on the twin and on
+    failure fails the unit, a rollback and a panic leave no message, order, an atomic batch) and runs on the twin and on
     Postgres.
 
 ### The relay
@@ -78,20 +78,52 @@ event id, and no write to Kafka from a handler.
     publish a shift's second event while the first instance still holds, or is retrying, the first. A pass publishes
     at most one row per key, which costs nothing for the calendar: a shift raises few events and a range of shifts
     uses one key each.
+
+    Two preconditions make this correct, and both are the design's, not the database's. (1) **Id order equals
+    commit order per key** only because every writer of a shift locks the aggregate row (the versioned `UPDATE` of
+    `Save`) before it appends an event, so two writers of one shift are serialised before their outbox inserts. A
+    future writer that appends an event for a shift without locking the aggregate would break the gate's
+    assumption and must not exist. (2) Decisions 12 and 14 together allow **overtaking of a parked row**: once a row
+    is parked the gate no longer waits for it, so later events of its key are published first.
 13. **A row is marked published only after its send returned.** A failed send records the error and the attempt on its
     row, commits the rows sent before it and stops the pass; the relay then waits with exponential backoff from
-    `OUTBOX_RELAY_INTERVAL` up to 30 seconds. A crash between the send and the mark republishes the row with the same
-    id: delivery is at-least-once and consumers dedupe on `id`. The fleet's claim transaction spans the sends, so a
-    dead route holds its claimed rows until the cap; every send has a 15 second deadline.
-14. **The attempt cap.** After `OUTBOX_MAX_ATTEMPTS` failed sends (default 20, `0` unlimited) a row is no longer
-    claimed, is logged once at ERROR with its id, topic, type and key, and keeps `last_error`; an operator re-arms it
-    with `UPDATE outbox_events SET attempts = 0 WHERE id = ...`. The price is the fleet's: the later events of its key
-    then overtake it.
+    `OUTBOX_RELAY_INTERVAL` up to 30 seconds. Stopping at the first failure is what keeps a broker that is away
+    from costing the 15 second send deadline once per row.
+    - **Crash bound.** A crash between a send and its mark republishes the row with the same id: delivery is
+      at-least-once and consumers dedupe on `id`. The fleet's claim transaction spans the sends, so the marks of
+      the whole claimed batch die with the process: a crash repeats **up to `OUTBOX_BATCH_SIZE` messages** (100 by
+      default), each with the id of its first copy. A test kills a relay after the third of eight sends and counts
+      the duplicates.
+    - **A refusal is not a transient failure.** The stop-at-the-first-failure rule has a cost when the row itself is
+      the problem: retried as a transient failure, one row the broker refuses for ever (a 2 MiB value) stalls every
+      key until it reaches the cap, which at the defaults (500 ms interval, 30 s backoff cap, cap 20) is
+      0.5 + 1 + 2 + 4 + 8 + 16 + 14 x 30 = **451.5 seconds**. So the sink marks the answers that concern the message
+      itself (message size too large, invalid message, invalid message size, record list too large, a message with no
+      topic) as `events.ErrUndeliverable`; with a cap, the relay records the error on the row, **puts its attempts at
+      the cap at once**, logs it once at ERROR and carries on with the other keys of the same pass, which the
+      claim gate guarantees are other keys. Without a cap (`OUTBOX_MAX_ATTEMPTS=0`) there is nothing to park at and a
+      refusal is retried like any failure.
+14. **The attempt cap.** After `OUTBOX_MAX_ATTEMPTS` failed sends (default 20, `0` unlimited), or at once for an
+    undeliverable one (decision 13), a row is **parked**: no longer claimed, logged once at ERROR with its id, topic,
+    type and key, and kept with its `last_error`. The later events of its key are published without it
+    (decision 12), so a shift's cancel is not held back for ever by one undeliverable earlier row. The price:
+    - **Overtaking is safe only for a consumer that guards by version.** Every payload carries the shift's monotonic
+      `version` and `ShiftCancelled` is terminal, so a consumer that keeps the highest version per shift (see the
+      consumer obligation below) refuses the old row when it arrives late. A consumer that applies events in receive
+      order would be corrupted by overtaking.
+    - **A re-armed row can arrive after newer ones.** The operator who re-arms a parked row publishes an old event
+      after the events that overtook it; the same version guard makes that harmless.
+    - **The operator sees it.** `workforce_scheduling_outbox_parked` counts the unpublished rows at or past the cap
+      (it is `0` when the cap is off). To list them:
+      `SELECT id, event_type, key, attempts, last_error, created_at FROM outbox_events WHERE published_at IS NULL AND attempts >= <cap> ORDER BY id;`
+      To re-arm one after fixing the cause:
+      `UPDATE outbox_events SET attempts = 0 WHERE id = <id>;` (the relay picks it up on its next pass).
 15. **The producer.** kafka-go, acknowledged by all in-sync replicas, synchronous, the hash balancer on the key, a
     10 millisecond batch timeout (the relay sends one row per call), two attempts per call. kafka-go has no idempotent
     producer; a duplicate caused by a retry is the same at-least-once case as a crash and carries the same id.
-    Auto-creation of the topic is allowed as in the fleet; the topic is provisioned with the infrastructure (see
-    `docs/before-first-release.md`).
+    Auto-creation of the topic is allowed as in the fleet, but the topic is **pre-created** with the infrastructure,
+    before the first sync (see `docs/before-first-release.md`): a group consumer that starts before its topic exists
+    is never assigned its partitions.
 16. **Shutdown order.** After the HTTP drain: the relay stops claiming and finishes the send in flight (its row is
     marked before it returns; the rows after it stay for the next pass), the Kafka writer closes, the purge loops
     finish their pass, and the pool closes last.
@@ -101,8 +133,8 @@ event id, and no write to Kafka from a handler.
     (default `168h`). No sibling reads SASL or TLS variables, so none is added.
 18. **`/readyz` stays Postgres only.** The outbox absorbs a broker outage; taking the API out of service because Kafka
     is away would turn a delay in publishing into an outage of the calendar. The signal for a stuck relay is the
-    metrics: `workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_oldest_unpublished_age_seconds`, and the
-    counters `workforce_scheduling_outbox_published_total`, `..._failed_total` and `..._purged_rows_total`.
+    metrics: `workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_parked`,
+    `workforce_scheduling_outbox_oldest_unpublished_age_seconds`, and the counters `workforce_scheduling_outbox_published_total`, `..._failed_total` and `..._purged_rows_total`.
 19. **Retention.** A bounded purge deletes published rows older than `OUTBOX_RETENTION`, in batches of 500, at most 100
     batches a pass, on the loop of the idempotency purge (`IDEMPOTENCY_PURGE_INTERVAL` paces both). An unpublished row
     is never deleted, whatever its age.
@@ -117,14 +149,32 @@ event id, and no write to Kafka from a handler.
 21. **The producer contract is tested.** Every event the domain raises, encoded from real aggregates, is validated
     (envelope and `data`) against the schemas of the spec; the examples of the spec equal the golden envelopes; the
     spec lists exactly the events the domain declares and the encoder encodes; a sensor fails when a domain event has
-    no encoder.
+    no encoder. The Kafka headers every message carries (`content-type`, `traceparent`, `tracestate`) are declared on
+    the messages, every key the encoder emits in `data` is declared in the schema and every required one is emitted
+    (the schemas stay open to additive fields: no `additionalProperties: false`), and the examples carry distinct
+    event ids.
+
+### What a consumer must do
+
+22. **The consumer obligation.** Neither consumer exists yet; the requirement lands on the change that adds each one:
+    - **Dedupe by event id.** Delivery is at-least-once (decision 13), so the same `id` can arrive more than once.
+    - **Keep the highest `version` per `scheduled_shift_id`** and never apply events by receive order or receive
+      time: overtaking (decision 14) and late re-armed rows make receive order unreliable, `version` is not.
+    - **Tombstone a cancel that arrives first.** `ShiftCancelled` carries the site, the date, the code and the
+      version, so a consumer that has never seen the shift records it as cancelled at that version, and a later
+      `ShiftScheduled` of a lower version is refused. `ShiftCancelled` is terminal: no higher-versioned
+      `ShiftScheduled` follows it (the domain refuses a reschedule of a cancelled shift).
 
 ## Consequences
 
-- Before the first release: the topic `warehouse.workforce-scheduling.events` is provisioned in the infrastructure
-  repository with a partition count decided there (ordering is per key, so any count keeps a shift in order), the
-  chart renders the new variables and its grace period covers the relay's stop, and an alert watches the oldest
-  unpublished age.
+- Before the first release: the topic `warehouse.workforce-scheduling.events` is created in the infrastructure
+  repository with **8 partitions and replication factor 1** (the platform default; with a replication factor of 1,
+  `acks=all` adds no replica durability on this cluster but is the right setting on a real one), **before the first
+  sync**, because a group consumer started before its topic exists is never assigned. A fixed partition count keeps
+  a shift in order (the hash of the key picks the partition); the count is **never changed without the fleet's
+  partition scale-up procedure**, because changing it moves keys between partitions in the middle of a shift's
+  events. The chart renders the new variables and its grace period covers the relay's stop, and an alert watches the
+  oldest unpublished age, the failed counter and the parked gauge.
 - A broker that is down grows the outbox and delays publishing; nothing is lost and nothing is published twice beyond
   the at-least-once case. A consumer that cannot tolerate a duplicate dedupes on the CloudEvents `id`.
 - Moving the sends out of the claim transaction is a fleet-level redesign; this service follows the fleet shape until
