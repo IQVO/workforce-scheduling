@@ -10,11 +10,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	mobycontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	kafkago "github.com/segmentio/kafka-go"
 	"github.com/testcontainers/testcontainers-go"
 	tckafka "github.com/testcontainers/testcontainers-go/modules/kafka"
@@ -28,6 +33,16 @@ var (
 	seq       atomic.Int64
 )
 
+// freePort returns a TCP port nothing listens on.
+func freePort() (string, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = l.Close() }()
+	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port), nil
+}
+
 // Brokers starts the shared broker on first use and returns its addresses.
 // The broker has topic auto-creation OFF so a test controls when a topic
 // appears (the cluster broker auto-creates topics on first write, the fleet
@@ -38,9 +53,19 @@ func Brokers(t *testing.T) []string {
 	t.Helper()
 	once.Do(func() {
 		ctx := context.Background()
+		// The host port is fixed, so a broker that is stopped and started again (Stop, Start) is reachable
+		// at the address it advertised the first time.
+		hostPort, err := freePort()
+		if err != nil {
+			errStart = err
+			return
+		}
 		container, errStart = tckafka.Run(ctx, "confluentinc/confluent-local:7.6.1",
 			tckafka.WithClusterID("workforce-scheduling-itest"),
-			testcontainers.WithEnv(map[string]string{"KAFKA_AUTO_CREATE_TOPICS_ENABLE": "false"}))
+			testcontainers.WithEnv(map[string]string{"KAFKA_AUTO_CREATE_TOPICS_ENABLE": "false"}),
+			testcontainers.WithHostConfigModifier(func(hc *mobycontainer.HostConfig) {
+				hc.PortBindings = network.PortMap{network.MustParsePort("9093/tcp"): {{HostIP: netip.MustParseAddr("0.0.0.0"), HostPort: hostPort}}}
+			}))
 		if errStart != nil {
 			return
 		}
@@ -224,10 +249,8 @@ func Shutdown() {
 	}
 }
 
-// Stop stops the shared broker (the container stays, so Shutdown can still
-// terminate it) to prove how a service behaves while Kafka is DOWN. Nothing
-// restarts it: call it last in a test binary, or from a test that owns the
-// binary's only broker use.
+// Stop stops the shared broker (the container stays, so Start and Shutdown still work) to prove how a
+// service behaves while Kafka is DOWN.
 func Stop(t *testing.T) {
 	t.Helper()
 	Brokers(t)
@@ -236,6 +259,29 @@ func Stop(t *testing.T) {
 	if err := container.Stop(ctx, nil); err != nil {
 		t.Fatalf("stop kafka container: %v", err)
 	}
+}
+
+// Start starts the broker Stop stopped, on the same address, and waits until it answers metadata
+// requests for a topic it kept.
+func Start(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	if err := container.Start(ctx); err != nil {
+		t.Fatalf("start kafka container: %v", err)
+	}
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if conn, err := kafkago.Dial("tcp", Brokers(t)[0]); err == nil {
+			_, rerr := conn.ReadPartitions()
+			_ = conn.Close()
+			if rerr == nil {
+				return
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatal("the kafka broker did not answer after it was started again")
 }
 
 // EnsureTopic creates the one-partition topic when it does not exist yet and waits for its leader;
@@ -269,10 +315,20 @@ func EnsureTopic(t *testing.T, topic string) {
 // stimulus, so it reads only what the stimulus caused.
 func ReadFrom(t *testing.T, topic string, offset int64, n int, timeout time.Duration) []Message {
 	t.Helper()
-	reader := kafkago.NewReader(kafkago.ReaderConfig{Brokers: Brokers(t), Topic: topic, Partition: 0, MinBytes: 1, MaxBytes: 1 << 20})
+	Brokers(t)
+	out, err := TryReadFrom(topic, offset, n, timeout)
+	if err != nil {
+		t.Fatalf("read %d messages from %s at %d: %v (got %d)", n, topic, offset, err, len(out))
+	}
+	return out
+}
+
+// TryReadFrom is ReadFrom that returns what it read and the error instead of failing the test.
+func TryReadFrom(topic string, offset int64, n int, timeout time.Duration) ([]Message, error) {
+	reader := kafkago.NewReader(kafkago.ReaderConfig{Brokers: brokers, Topic: topic, Partition: 0, MinBytes: 1, MaxBytes: 1 << 20})
 	defer func() { _ = reader.Close() }()
 	if err := reader.SetOffset(offset); err != nil {
-		t.Fatalf("set offset %d on %s: %v", offset, topic, err)
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -280,7 +336,7 @@ func ReadFrom(t *testing.T, topic string, offset int64, n int, timeout time.Dura
 	for len(out) < n {
 		m, err := reader.ReadMessage(ctx)
 		if err != nil {
-			t.Fatalf("read message %d of %d from %s at %d: %v (got %d)", len(out)+1, n, topic, offset, err, len(out))
+			return out, err
 		}
 		headers := make(map[string]string, len(m.Headers))
 		for _, h := range m.Headers {
@@ -288,5 +344,5 @@ func ReadFrom(t *testing.T, topic string, offset int64, n int, timeout time.Dura
 		}
 		out = append(out, Message{Key: string(m.Key), Value: m.Value, Headers: headers})
 	}
-	return out
+	return out, nil
 }
