@@ -10,11 +10,13 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 )
 
 var (
 	_ ports.PatternRepo = memory.NewStore().Patterns()
 	_ ports.ShiftRepo   = memory.NewStore().Shifts()
+	_ ports.ProfileRepo = memory.NewStore().Profiles()
 	_ ports.UnitOfWork  = memory.NewStore()
 	_ ports.EventSink   = memory.NewStore()
 	_ ports.Clock       = memory.NewFixedClock(time.Time{})
@@ -95,4 +97,46 @@ func scheduledEvent() calendar.ShiftScheduled {
 
 func cancelledEvent() calendar.ShiftCancelled {
 	return calendar.ShiftCancelled{ScheduledShiftId: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"}
+}
+
+// The events of a work profile are recorded in order but have no outbox message yet; the events of a
+// shift keep being encoded, and one that cannot be encoded still fails the whole append.
+func TestProfileEventsAreRecordedWithoutAMessage(t *testing.T) {
+	s := memory.NewStore()
+	granted := profile.QualificationGranted{AssociateId: "A1", Qualification: "Forklift", Version: 2}
+	revoked := profile.QualificationRevoked{AssociateId: "A1", Qualification: "Forklift", Version: 3}
+	if err := s.Append(context.Background(), scheduledEvent(), granted, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.EventNames(); !reflect.DeepEqual(got, []string{"ShiftScheduled", "QualificationGranted", "QualificationRevoked"}) {
+		t.Fatalf("events = %v", got)
+	}
+	if n := len(s.Messages()); n != 1 {
+		t.Fatalf("%d messages, want the shift's only", n)
+	}
+	if err := s.Append(context.Background(), granted, calendar.ShiftScheduled{}); err == nil || len(s.Appended()) != 3 {
+		t.Fatalf("an unencodable shift event must fail the append and record nothing: %v, %d events", err, len(s.Appended()))
+	}
+}
+
+// A profile saved in a unit of work that fails is gone, and one saved in a unit that commits stays.
+func TestProfilesRollBackWithTheUnitOfWork(t *testing.T) {
+	s := memory.NewStore()
+	p, err := profile.Register(time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), "A1", profile.Contract{HomeSite: "WH1", Employment: profile.Employee})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	err = s.Do(context.Background(), func(ctx context.Context) error {
+		if err := s.Profiles().Save(ctx, p); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Do = %v", err)
+	}
+	if _, err := s.Profiles().Get(context.Background(), "A1"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("the rolled-back profile is stored: %v", err)
+	}
 }

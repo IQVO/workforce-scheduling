@@ -7,7 +7,8 @@
 // shifts_contract.go the shift repository's keys and version guard; paging_contract.go the
 // keyset listing and its filters; order_contract.go what the listing sorts by;
 // fidelity_contract.go the snapshot round trip across zones and offset changes;
-// concurrency_contract.go racing writers; uow_contract.go the unit of work, its panics and the
+// concurrency_contract.go racing writers; profiles_contract.go, profiles_paging_contract.go and
+// profiles_concurrency_contract.go the work profile repository; uow_contract.go the unit of work, its panics and the
 // event sink; idempotency_contract.go the store of answers kept under an Idempotency-Key; outbox_contract.go the
 // messages the event sink encodes and when they exist.
 package repocontract
@@ -27,6 +28,9 @@ import (
 type Env struct {
 	Patterns ports.PatternRepo
 	Shifts   ports.ShiftRepo
+	// Profiles is the work profile repository. Run does not exercise it yet: an adapter runs
+	// RunProfileRepoContract beside Run.
+	Profiles ports.ProfileRepo
 	UoW      ports.UnitOfWork
 	Events   ports.EventSink
 	// Idempotency is the store of answers kept under an Idempotency-Key.
