@@ -21,6 +21,7 @@ import (
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/application/views"
 )
 
 // TestFeatures runs every Gherkin feature in this directory.
@@ -50,14 +51,20 @@ type world struct {
 	shiftID string
 	keys    int
 	store   *memory.Store
+	// profiles drives the work profile use cases over the same twin; err is the answer of the last
+	// profile command and profile the profile it answered.
+	profiles *usecases.ProfileService
+	err      error
+	profile  views.WorkProfileView
 }
 
 func newWorld() *world {
 	store := memory.NewStore()
 	clock := memory.NewFixedClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
 	svc := usecases.NewService(usecases.Deps{Patterns: store.Patterns(), Shifts: store.Shifts(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
+	profiles := usecases.NewProfileService(usecases.ProfileDeps{Profiles: store.Profiles(), UoW: store, Clock: clock, Events: store})
 	srv := &inboundhttp.Server{Service: svc, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
-	return &world{clock: clock, store: store, handler: inboundhttp.NewRouter(srv)}
+	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
 }
 
 func (w *world) send(method, path, key, body string) answer {
@@ -105,6 +112,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerWhen(sc, w)
 	registerThen(sc, w)
 	registerEvents(sc, w)
+	registerProfiles(sc, w)
 }
 
 func jsonBody(v any) string {

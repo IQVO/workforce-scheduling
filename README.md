@@ -11,7 +11,9 @@ records.
 
 Status: the shift calendar (shift patterns and scheduled shifts) is built end to end: domain, application layer,
 Postgres, the REST API and the events it publishes (`apis/asyncapi.yaml`) through a transactional outbox and a Kafka
-relay, all served by `cmd/api`. No chart exists yet.
+relay, all served by `cmd/api`. The associate work profile and its qualification registry (ADR 0010) are built as a
+domain and an application layer over the in-memory twin with the shared repository contract; its Postgres adapter,
+REST surface and events come next. No chart exists yet.
 
 ## Running the API
 
@@ -58,10 +60,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0007](docs/adr/0007-postgres-persistence.md) | Postgres persistence: schema, both offsets of a shift, the natural key backstop, the keyset index, the unit of work, what is not here yet |
 | [ADR 0008](docs/adr/0008-rest-surface.md) | The REST surface: resources, problem slugs and replay classes, idempotency, edge validation, the env vars of `cmd/api` |
 | [ADR 0009](docs/adr/0009-cloudevents-events-and-outbox.md) | The shift events as CloudEvents 1.0, the transactional outbox, the Kafka relay, retention and metrics, the AsyncAPI contract |
+| [ADR 0010](docs/adr/0010-work-profile-and-qualifications.md) | The work profile and the qualification registry: expiry derived from dates, case-preserved names, the version and event contract, the repository port, privacy |
 
 ## Architecture Decision Records
 
-Eight ADRs under `docs/adr/` (indexed above).
+Ten ADRs under `docs/adr/` (indexed above).
 
 ## License
 
