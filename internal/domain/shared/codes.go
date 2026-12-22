@@ -15,6 +15,10 @@ const (
 	MaxReasonCodeLength = 40
 	// MaxSiteCodeLength is the longest site code, in bytes: a site is a btree key in Postgres.
 	MaxSiteCodeLength = 64
+	// MaxAssociateIdLength is the longest associate id, in bytes: an associate is a btree key too.
+	MaxAssociateIdLength = 64
+	// MaxQualificationNameLength is the longest qualification name, in bytes.
+	MaxQualificationNameLength = 64
 	// scheduledShiftIdLength is the length of a canonical UUID string.
 	scheduledShiftIdLength = 36
 )
@@ -23,6 +27,12 @@ var (
 	// ErrInvalidSiteCode is returned when a site code is blank, longer than 64 bytes, not valid UTF-8
 	// or holds a control character.
 	ErrInvalidSiteCode = errors.New("site code must be 1..64 bytes of valid UTF-8 without control characters")
+	// ErrInvalidAssociateId is returned when an associate id is blank, longer than 64 bytes, not valid UTF-8
+	// or holds a control character.
+	ErrInvalidAssociateId = errors.New("associate id must be 1..64 bytes of valid UTF-8 without control characters")
+	// ErrInvalidQualificationName is returned when a qualification name is blank, longer than 64 bytes, not
+	// valid UTF-8 or holds a control character.
+	ErrInvalidQualificationName = errors.New("qualification name must be 1..64 bytes of valid UTF-8 without control characters")
 	// ErrInvalidShiftCode is returned when a shift code is not 1..32 characters of [A-Za-z0-9._-] starting with a letter or digit.
 	ErrInvalidShiftCode = errors.New("shift code must be 1..32 characters of A-Z a-z 0-9 . _ -, starting with a letter or digit")
 	// ErrInvalidScheduledShiftId is returned when an id is not a canonical lower-case version 7 UUID.
@@ -48,8 +58,12 @@ func NewSiteCode(v string) (SiteCode, error) {
 	return SiteCode(trimmed), nil
 }
 
-func validSiteCode(v string) bool {
-	if v == "" || len(v) > MaxSiteCodeLength || !utf8.ValidString(v) {
+func validSiteCode(v string) bool { return validToken(v, MaxSiteCodeLength) }
+
+// validToken is the rule of every opaque identifier of the fleet: 1..limit bytes of valid UTF-8 with no
+// control character. The value is not trimmed here; the constructors trim, Valid checks it was.
+func validToken(v string, limit int) bool {
+	if v == "" || len(v) > limit || !utf8.ValidString(v) {
 		return false
 	}
 	return !strings.ContainsFunc(v, unicode.IsControl)
@@ -61,6 +75,54 @@ func (s SiteCode) String() string { return string(s) }
 // Valid reports whether the code is already trimmed and satisfies the site code rule.
 func (s SiteCode) Valid() bool {
 	return string(s) == strings.TrimSpace(string(s)) && validSiteCode(string(s))
+}
+
+// AssociateId is the opaque identity of an associate. The value is accepted as given after its
+// surrounding whitespace is trimmed, provided it is 1..64 bytes of valid UTF-8 without a control
+// character; its case is preserved and two ids are the same only when they are equal byte for byte.
+// It carries no name, contact detail or pay: those never enter this context.
+type AssociateId string
+
+// NewAssociateId trims the input and refuses a blank id, one longer than 64 bytes, one that is not
+// valid UTF-8 and one with a control character.
+func NewAssociateId(v string) (AssociateId, error) {
+	trimmed := strings.TrimSpace(v)
+	if !validToken(trimmed, MaxAssociateIdLength) {
+		return "", ErrInvalidAssociateId
+	}
+	return AssociateId(trimmed), nil
+}
+
+// String returns the id.
+func (a AssociateId) String() string { return string(a) }
+
+// Valid reports whether the id is already trimmed and satisfies the associate id rule.
+func (a AssociateId) Valid() bool {
+	return string(a) == strings.TrimSpace(string(a)) && validToken(string(a), MaxAssociateIdLength)
+}
+
+// QualificationName names a qualification. It is the same string as the certification of
+// workforce-management and the path id of the path catalogue, so it is NOT normalised: the case is
+// preserved and two names are the same only when they are equal byte for byte. The input is trimmed
+// and must be 1..64 bytes of valid UTF-8 without a control character.
+type QualificationName string
+
+// NewQualificationName trims the input and refuses a blank name, one longer than 64 bytes, one that
+// is not valid UTF-8 and one with a control character.
+func NewQualificationName(v string) (QualificationName, error) {
+	trimmed := strings.TrimSpace(v)
+	if !validToken(trimmed, MaxQualificationNameLength) {
+		return "", ErrInvalidQualificationName
+	}
+	return QualificationName(trimmed), nil
+}
+
+// String returns the name.
+func (q QualificationName) String() string { return string(q) }
+
+// Valid reports whether the name is already trimmed and satisfies the qualification name rule.
+func (q QualificationName) Valid() bool {
+	return string(q) == strings.TrimSpace(string(q)) && validToken(string(q), MaxQualificationNameLength)
 }
 
 // ShiftCode is the opaque token of a shift, the fleet's legacy shift_id (for example "S1", "NIGHT").
