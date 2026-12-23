@@ -61,14 +61,15 @@ outbox) and 0011 (the profile slice it follows) and changes none of their rules.
    cap holding the longest shift, `version >= 1` and `updated_at >= defined_at`; they are a backstop for a writer that
    is not this service. A row that breaks an invariant the CHECKs do not cover (a site with surrounding blanks or a
    control character) restores as `ErrInvalidSnapshot` naming the site.
-9. **`Save(ctx, policy, expected)`** inserts when `expected` is 0 (the unique violation by constraint name is
-   `ErrPolicyExists`), otherwise updates `WHERE site = $1 AND version = $expected`, with no row affected as
-   `ErrConcurrentUpdate`. A request is a full replacement, so a first definition that loses the race to another one
-   is not refused: `SetWorkRules` runs its unit once more, which now finds the winner's row under `GetForUpdate`
-   and applies as a change. Of several first definitions racing, one is `201`; each of the others is `200` (a change
-   over the winner's values, one event each) or `409 no-change` when its values equal the ones it ran after. Only a
-   request that loses the second attempt as well answers `409 concurrent-update` (RETRYABLE), which the row lock of
-   the second unit makes close to impossible.
+9. **`Save(ctx, policy, expected)`** inserts when `expected` is 0 with `ON CONFLICT (site) DO NOTHING`, and a stored
+   site is `ErrPolicyExists` by the rows the insert affected (a unique violation would abort the transaction, which
+   the REST edge's idempotency unit owns); otherwise it updates `WHERE site = $1 AND version = $expected`, with no row
+   affected as `ErrConcurrentUpdate`. A request is a full replacement, so a first definition that loses the race to
+   another one is not refused: `SetWorkRules` runs its unit once more, in the same transaction, which now finds the
+   winner's row under `GetForUpdate` and applies as a change. Of several first definitions racing, one is `201`; each
+   of the others is `200` (a change over the winner's values, one event each) or `409 no-change` when its values
+   equal the ones it ran after. Only a request that loses the second attempt as well answers `409 concurrent-update`
+   (RETRYABLE), which the row lock of the second unit makes close to impossible.
 10. **`GetForUpdate` locks the row** and `Get` reads it with no lock. The repository contract runs against the twin and
     Postgres, in the default session and in a Tokyo session.
 
