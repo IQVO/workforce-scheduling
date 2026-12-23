@@ -63,10 +63,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0009](docs/adr/0009-cloudevents-events-and-outbox.md) | The shift events as CloudEvents 1.0, the transactional outbox, the Kafka relay, retention and metrics, the AsyncAPI contract |
 | [ADR 0010](docs/adr/0010-work-profile-and-qualifications.md) | The work profile and the qualification registry: expiry derived from dates, case-preserved names, the version and event contract, the repository port, privacy |
 | [ADR 0011](docs/adr/0011-work-profile-persistence-rest-and-events.md) | The work profile in Postgres, over REST and as events: schema and collation, the lock and the keyset, status classes and replay classes, the two qualification events and what a consumer does with them |
+| [ADR 0012](docs/adr/0012-work-rule-policy.md) | The work rule policy of a site: the five values and their ranges, how the longest shift narrows the shift calendar, the Postgres table, `PUT /sites/{site}/work-rules`, the replay classes and the `WorkRulePolicyChanged` event |
 
 ## Architecture Decision Records
 
-Eleven ADRs under `docs/adr/` (indexed above).
+Twelve ADRs under `docs/adr/` (indexed above).
 
 ## License
 
