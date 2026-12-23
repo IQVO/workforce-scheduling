@@ -88,7 +88,7 @@ func (p *WorkProfile) validateShape(snap Snapshot) error {
 	if err := p.contract.validate(); err != nil {
 		return snapshotError(err)
 	}
-	if p.version < 1 || p.registeredAt.IsZero() || p.updatedAt.IsZero() || p.updatedAt.Before(p.registeredAt) {
+	if p.version < 1 || p.registeredAt.IsZero() || p.updatedAt.Before(p.registeredAt) {
 		return ErrInvalidSnapshot
 	}
 	if len(snap.Qualifications) > MaxQualifications {

@@ -47,7 +47,7 @@ func (r profiles) save(row profileRow, expected int64) error {
 	switch {
 	case expected == 0 && exists:
 		return profile.ErrProfileExists
-	case expected != 0 && (!exists || cur.snap.Version != expected):
+	case expected != 0 && cur.snap.Version != expected: // a missing row reads as version 0
 		return profile.ErrConcurrentUpdate
 	}
 	r.s.st.profiles[row.snap.AssociateId] = row
