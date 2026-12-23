@@ -469,3 +469,15 @@ func TestANameWithSurroundingWhitespaceNamesNothing(t *testing.T) {
 		t.Fatalf("qualifications = %q, want only pick, untouched", got)
 	}
 }
+
+// The Location of a registration is a path: a space is %20 (not +), and what it names is the same associate.
+func TestTheLocationOfARegistrationEscapesTheIdAsAPath(t *testing.T) {
+	f := newFixture(t)
+	a := f.register("EMP 1+2")
+	if a.status != 201 || a.header.Get("Location") != "/work-profiles/EMP%201+2" {
+		t.Fatalf("register = %d %v", a.status, a.header)
+	}
+	if got := f.get(a.header.Get("Location")); got.status != 200 || got.json(t)["associate_id"] != "EMP 1+2" {
+		t.Fatalf("the Location names another associate: %d %s", got.status, got.body)
+	}
+}
