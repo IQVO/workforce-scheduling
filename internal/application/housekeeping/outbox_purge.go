@@ -12,9 +12,11 @@ import (
 // or re-send it by hand after an incident.
 const DefaultOutboxRetention = 7 * 24 * time.Hour
 
-// OutboxPurgeObserver is told how many rows each batch deleted (the purged-rows counter).
+// OutboxPurgeObserver is told how many rows each batch deleted (the purged-rows counter) and when a pass of
+// the loop finished.
 type OutboxPurgeObserver interface {
 	OutboxPurged(n int)
+	OutboxPurgePass()
 }
 
 // OutboxPurger deletes the PUBLISHED outbox rows published before the retention, in bounded
@@ -70,5 +72,8 @@ func (p *OutboxPurger) Run(ctx context.Context, interval time.Duration) {
 		}
 		n, err := p.Pass(ctx)
 		logPurge(ctx, logger, "outbox purge", n, err)
+		if p.Observer != nil {
+			p.Observer.OutboxPurgePass()
+		}
 	})
 }

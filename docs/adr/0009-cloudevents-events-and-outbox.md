@@ -141,7 +141,7 @@ event id, and no write to Kafka from a handler.
 18. **`/readyz` stays Postgres only.** The outbox absorbs a broker outage; taking the API out of service because Kafka
     is away would turn a delay in publishing into an outage of the calendar. The signal for a stuck relay is the
     metrics: `workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_parked`,
-    `workforce_scheduling_outbox_oldest_unpublished_age_seconds`, and the counters `workforce_scheduling_outbox_published_total`, `..._failed_total` and `..._purged_rows_total`.
+    `workforce_scheduling_outbox_oldest_unpublished_age_seconds`, and the counters `workforce_scheduling_outbox_published_total`, `..._failed_total` and `..._purged_rows_total`, and the loop counters `workforce_scheduling_outbox_relay_passes_total` and `..._purge_passes_total`, which count every finished pass (empty or failed ones too): they move while the loop is alive, and a test or an operator waits for them instead of sleeping.
 19. **Retention.** A bounded purge deletes published rows older than `OUTBOX_RETENTION`, in batches of 500, at most 100
     batches a pass, on the loop of the idempotency purge (`IDEMPOTENCY_PURGE_INTERVAL` paces both). An unpublished row
     is never deleted, whatever its age.

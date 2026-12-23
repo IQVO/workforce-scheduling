@@ -87,10 +87,11 @@ func (s *scriptedSink) tags() []string {
 var errBroker = errors.New("broker down")
 
 // countingObserver counts what the relay reports.
-type countingObserver struct{ published, failed atomic.Int64 }
+type countingObserver struct{ published, failed, passes atomic.Int64 }
 
 func (c *countingObserver) OutboxPublished(n int) { c.published.Add(int64(n)) }
 func (c *countingObserver) OutboxFailed()         { c.failed.Add(1) }
+func (c *countingObserver) OutboxRelayPass()      { c.passes.Add(1) }
 
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 

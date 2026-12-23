@@ -96,7 +96,10 @@ func TestShuttingDownWithTheBrokerDownLosesNothing(t *testing.T) {
 		}
 	})
 	ids := first.scheduleRange("range-1", "2027-03-01", "2027-03-03", nil)
-	time.Sleep(300 * time.Millisecond) // let the relay try and fail
+	pool0 := first.outboxPool()
+	eventually(t, "the relay to try and fail", 60*time.Second, func() bool {
+		return count(t, pool0, `SELECT coalesce(max(attempts), 0) FROM outbox_events`) >= 1
+	})
 	first.cancel()
 	select {
 	case err := <-first.done:
