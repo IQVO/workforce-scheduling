@@ -55,6 +55,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 		adjust(&deps, srv)
 	}
 	srv.Service = usecases.NewService(deps)
+	srv.Profiles = usecases.NewProfileService(usecases.ProfileDeps{Profiles: s.Profiles(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
@@ -64,23 +65,31 @@ var (
 	errInvalidShiftRequest   = errors.New("a shift request names a pattern_code or a code with its window, never both and never neither")
 )
 
-// problemCatalogue maps every typed error to its problem, in match order: 400 the request itself,
-// 404 a missing resource, 409 conflicts and illegal states, 422 value rules. Every entry declares
-// its replay class; an entry without one fails TestEveryCatalogueEntryDeclaresAReplayClass.
+// problemCatalogue maps every typed error to its problem, in match order: the request
+// itself first (400, 413, 415), then the work profile's entries (profileCatalogue; a missing profile is also a
+// ports.ErrNotFound), then those of the calendar: 404 a missing resource, 409 conflicts and illegal states, 422 value rules.
+// Every entry declares its replay class; an entry without one fails TestEveryCatalogueEntryDeclaresAReplayClass.
 //
 // FINAL: the answer is a function of the request and state that only moves one way (a shift keeps
 // its natural key and a cancelled shift stays cancelled, a retired pattern stays retired, the clock
 // only moves forward). RETRYABLE: the answer depends on state a later request can change. When in
 // doubt the class is RETRYABLE: a refusal that rolled everything back costs nothing to run again.
-var problemCatalogue = []catalogueEntry{
+var problemCatalogue = slices.Concat(requestCatalogue, profileCatalogue, calendarCatalogue)
+
+// requestCatalogue is the request itself. It comes first: a path parameter refused by the adapter wraps the
+// domain error that explains why, and the 400 must win over that error's own 422.
+var requestCatalogue = []catalogueEntry{
 	{errMalformedRequest, entry(400, "malformed-request-body", "Malformed request body"), replayFinal},
 	{errUnknownQueryParameter, entry(400, "unknown-query-parameter", "Query parameter is not supported"), replayFinal},
 	{errInvalidQuery, entry(400, "invalid-query-parameter", "Query parameter is invalid"), replayFinal},
 	{errInvalidPathParameter, entry(400, "invalid-path-parameter", "Path parameter is invalid"), replayFinal},
-	{usecases.ErrInvalidListQuery, entry(400, "invalid-list-query", "Limit, status or cursor is invalid"), replayFinal},
+	{usecases.ErrInvalidListQuery, entry(400, "invalid-list-query", "Limit, status, cursor or filter is invalid"), replayFinal},
 	{errUnsupportedMediaType, entry(415, "unsupported-media-type", "The request body must be application/json"), replayFinal},
 	{errBodyTooLarge, entry(413, "payload-too-large", "The request body is too large"), replayFinal},
+}
 
+// calendarCatalogue is the rest: the shift calendar, and the generic miss that follows the profile's.
+var calendarCatalogue = []catalogueEntry{
 	// The pattern is named by its caller-chosen code and defined by a later request: RETRYABLE. A
 	// shift id is minted here and never deleted, but the port reports both misses alike.
 	{ports.ErrNotFound, entry(404, "not-found", "Not found"), replayRetryable},

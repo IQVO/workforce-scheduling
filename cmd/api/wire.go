@@ -145,12 +145,15 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		// same transaction as the write; the relay publishes them afterwards.
 		Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
 	})
+	profiles := usecases.NewProfileService(usecases.ProfileDeps{
+		Profiles: postgres.NewProfileRepo(pool), UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
+	})
 	idempotency := postgres.NewIdempotencyStore(pool)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})
 	handler := inboundhttp.NewRouter(&inboundhttp.Server{
-		Service: svc, Idempotency: idempotency, UoW: uow, Readiness: readiness,
+		Service: svc, Profiles: profiles, Idempotency: idempotency, UoW: uow, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
