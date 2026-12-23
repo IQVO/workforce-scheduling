@@ -287,3 +287,23 @@ func TestEventsAccumulateUntilPulled(t *testing.T) {
 		}
 	}
 }
+
+// The violations are one typed error: every sentinel is found in it, ErrInvalidRules matches it, and its
+// text names every offending field.
+func TestViolationsNameEveryOffendingField(t *testing.T) {
+	r := rules.Rules{MaxShiftMinutes: 1, MinRestMinutes: 3000, MaxWeeklyMinutes: 60, MaxConsecutiveDays: 6, PublishNoticeDays: 99}
+	err := r.Validate()
+	var v rules.Violations
+	if !errors.As(err, &v) || len(v) != 3 || !errors.Is(err, rules.ErrInvalidRules) {
+		t.Fatalf("Validate = %#v", err)
+	}
+	if want := "max_shift_minutes must be 60..960; min_rest_minutes must be 0..2880; publish_notice_days must be 0..60"; err.Error() != want {
+		t.Fatalf("text = %q, want %q", err.Error(), want)
+	}
+	if errors.Is(rules.ErrNoChange, rules.ErrInvalidRules) || errors.Is(rules.ErrInvalidInstant, rules.ErrInvalidRules) {
+		t.Fatal("a refusal that is not about the values matches ErrInvalidRules")
+	}
+	if rules.Violations(nil).Is(rules.ErrNoChange) || !(rules.Violations{}).Is(rules.ErrInvalidRules) {
+		t.Fatal("Violations matches ErrInvalidRules and nothing else")
+	}
+}

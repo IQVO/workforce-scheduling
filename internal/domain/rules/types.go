@@ -7,6 +7,7 @@ package rules
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -28,6 +29,10 @@ const (
 )
 
 var (
+	// ErrInvalidRules is what every violation of the values of a policy matches (errors.Is): the
+	// range of a field or the one rule between two of them. Validate returns Violations, which lists
+	// them; the edge answers one problem for all of them and names the fields in its detail.
+	ErrInvalidRules = errors.New("invalid work rules")
 	// ErrInvalidMaxShiftMinutes is returned for max_shift_minutes outside 60..960.
 	ErrInvalidMaxShiftMinutes = errors.New("max_shift_minutes must be 60..960")
 	// ErrInvalidMinRestMinutes is returned for min_rest_minutes outside 0..2880.
@@ -66,9 +71,29 @@ type Rules struct {
 	PublishNoticeDays  int
 }
 
+// Violations is every rule a set of values breaks, in the order of the fields. errors.Is finds each
+// sentinel in it and ErrInvalidRules for all of them; its text names every offending field, joined by
+// "; ".
+type Violations []error
+
+// Error lists the violations, each of which starts with the name of its field.
+func (v Violations) Error() string {
+	parts := make([]string, len(v))
+	for i, e := range v {
+		parts[i] = e.Error()
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Unwrap exposes every violation to errors.Is and errors.As.
+func (v Violations) Unwrap() []error { return v }
+
+// Is makes a list of violations match ErrInvalidRules.
+func (v Violations) Is(target error) bool { return target == ErrInvalidRules }
+
 // Validate checks every value against its range and the one cross-field rule. It reports every
-// violation, joined (errors.Is finds each sentinel): the weekly cap is compared with the shift
-// only when both are in range on their own.
+// violation as Violations (nil when there is none): the weekly cap is compared with the shift only
+// when both are in range on their own.
 func (r Rules) Validate() error {
 	var errs []error
 	shiftOK := r.MaxShiftMinutes >= MaxShiftMinutesMin && r.MaxShiftMinutes <= MaxShiftMinutesMax
@@ -91,5 +116,8 @@ func (r Rules) Validate() error {
 	if shiftOK && weeklyOK && r.MaxWeeklyMinutes < r.MaxShiftMinutes {
 		errs = append(errs, ErrWeeklyBelowShift)
 	}
-	return errors.Join(errs...)
+	if len(errs) == 0 {
+		return nil
+	}
+	return Violations(errs)
 }
