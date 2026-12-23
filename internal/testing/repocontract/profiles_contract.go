@@ -14,8 +14,8 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
-// RunProfileRepoContract runs the contract of ports.ProfileRepo against fresh implementations. Every
-// adapter of the port runs it, beside Run.
+// RunProfileRepoContract runs the contract of ports.ProfileRepo against fresh implementations. Run
+// calls it, so every adapter of the port passes it.
 func RunProfileRepoContract(t *testing.T, f Factory) {
 	t.Helper()
 	for name, fn := range map[string]func(*testing.T, Env){

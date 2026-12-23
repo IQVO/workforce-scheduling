@@ -28,8 +28,8 @@ import (
 type Env struct {
 	Patterns ports.PatternRepo
 	Shifts   ports.ShiftRepo
-	// Profiles is the work profile repository. Run does not exercise it yet: an adapter runs
-	// RunProfileRepoContract beside Run.
+	// Profiles is the work profile repository; Run exercises it (RunProfileRepoContract), so an
+	// implementation that has none cannot pass.
 	Profiles ports.ProfileRepo
 	UoW      ports.UnitOfWork
 	Events   ports.EventSink
@@ -49,6 +49,7 @@ func Run(t *testing.T, f Factory) {
 	t.Helper()
 	RunPatternRepoContract(t, f)
 	RunShiftRepoContract(t, f)
+	RunProfileRepoContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
 	RunOutboxContract(t, f)

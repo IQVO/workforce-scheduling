@@ -13,12 +13,12 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-// changed because: migration 0003 adds the outbox_events table, so the schema now holds four tables.
-var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys", "outbox_events"}
+// changed because: migration 0004 adds the work profile tables, so the schema now holds six tables.
+var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys", "outbox_events", "work_profiles", "work_profile_qualifications"}
 
 // latestMigration is the version of the newest migration pair in migrations/.
-// changed because: migration 0003 is the newest pair now.
-const latestMigration = 3
+// changed because: migration 0004 is the newest pair now.
+const latestMigration = 4
 
 func tableExists(ctx context.Context, t *testing.T, conn *pgx.Conn, table string) bool {
 	t.Helper()
@@ -127,7 +127,7 @@ func TestMigration0002StepsDownAndUpWithoutTouchingTheCalendar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = m.Close() }()
-	// changed because: migration 0003 is the newest pair now, so the test first goes to version 2.
+	// changed because: migration 0003 and 0004 come after it, so the test first goes to version 2.
 	if err := m.Migrate(2); err != nil {
 		t.Fatalf("down to 2: %v", err)
 	}
@@ -164,6 +164,10 @@ func TestMigration0003StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = m.Close() }()
+	// changed because: migration 0004 is the newest pair now, so the test first goes to version 3.
+	if err := m.Migrate(3); err != nil {
+		t.Fatalf("down to 3: %v", err)
+	}
 	if err := m.Steps(-1); err != nil {
 		t.Fatalf("one step down: %v", err)
 	}

@@ -6,6 +6,7 @@ import "github.com/claudioed/workforce-scheduling/internal/application/ports"
 var (
 	_ ports.PatternRepo      = (*PatternRepo)(nil)
 	_ ports.ShiftRepo        = (*ShiftRepo)(nil)
+	_ ports.ProfileRepo      = (*ProfileRepo)(nil)
 	_ ports.UnitOfWork       = (*UnitOfWork)(nil)
 	_ ports.IdempotencyStore = (*IdempotencyStore)(nil)
 	_ ports.EventSink        = (*OutboxWriter)(nil)
