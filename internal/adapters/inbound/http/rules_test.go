@@ -349,6 +349,9 @@ func TestASiteOfTheWorkRulesIsTheSameWhateverTheSpellingOfItsEscapes(t *testing.
 	if a := f.setRules("a/b", rules600); a.status != 201 || a.header.Get("Location") != "/sites/a%2Fb/work-rules" {
 		t.Errorf("a site with a slash = %d %v", a.status, a.header)
 	}
+	if a := f.setRules("a b", rules600); a.status != 201 || a.header.Get("Location") != "/sites/a%20b/work-rules" {
+		t.Errorf("a site with a space = %d %v", a.status, a.header)
+	}
 	if a := f.get("/sites/a%2Fb/work-rules"); a.status != 200 || a.json(t)["site"] != "a/b" {
 		t.Errorf("GET of the site with a slash = %d %s", a.status, a.body)
 	}
