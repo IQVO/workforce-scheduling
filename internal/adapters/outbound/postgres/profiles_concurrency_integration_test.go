@@ -181,6 +181,9 @@ func TestGetForUpdateBlocksAWriterOfTheSameProfileUntilTheUnitEnds(t *testing.T)
 	uow := postgres.NewUnitOfWork(w.pool)
 	holding, release, secondDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	firstDone := make(chan error, 1)
+	var releaseOnce sync.Once
+	// A failed assertion must still let the first unit end: the pool cannot close while it holds a connection.
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	go func() {
 		firstDone <- uow.Do(ctx, func(ctx context.Context) error {
 			if _, err := repo.GetForUpdate(ctx, "A-1"); err != nil {
@@ -208,7 +211,7 @@ func TestGetForUpdateBlocksAWriterOfTheSameProfileUntilTheUnitEnds(t *testing.T)
 	if _, err := repo.Get(ctx, "A-1"); err != nil {
 		t.Fatalf("Get while the row is locked: %v", err)
 	}
-	close(release)
+	releaseOnce.Do(func() { close(release) })
 	for name, ch := range map[string]chan error{"first": firstDone, "second": secondDone} {
 		if err := <-ch; err != nil {
 			t.Fatalf("%s unit: %v", name, err)
