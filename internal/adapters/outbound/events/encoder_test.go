@@ -22,6 +22,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
+	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -35,6 +36,8 @@ var goldenIDs = map[string]string{
 
 	"qualification_granted": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e04", "qualification_granted_no_expiry": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e05",
 	"qualification_renewed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e06", "qualification_revoked": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e07",
+
+	"work_rules_defined": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e08", "work_rules_changed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e09",
 }
 
 const fixedEventID = "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5eff"
@@ -109,12 +112,38 @@ func TestQualificationEnvelopeGoldenFiles(t *testing.T) {
 	}
 }
 
+// The work rule events, encoded from a real policy, are the golden envelopes: the topic, the key and
+// subject (the site), the attributes and the data of each, with the content type header.
+func TestWorkRuleEnvelopeGoldenFiles(t *testing.T) {
+	evs := ruleEvents(t)
+	for i, name := range []string{"work_rules_defined", "work_rules_changed"} {
+		ev := evs[i]
+		t.Run(name, func(t *testing.T) {
+			m, err := encoderWithID(goldenIDs[name]).Encode(context.Background(), ev)
+			check(t, err)
+			golden(t, name, m.Value)
+			if m.Topic != "warehouse.workforce-scheduling.events" || string(m.Key) != ruleSite || m.EventID != goldenIDs[name] {
+				t.Fatalf("topic %q key %q id %q", m.Topic, m.Key, m.EventID)
+			}
+			if want := "com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged"; m.EventType != want {
+				t.Fatalf("type = %q, want %q", m.EventType, want)
+			}
+			if got := m.Headers; len(got) != 1 || got[0].Key != "content-type" || got[0].Value != "application/cloudevents+json; charset=UTF-8" {
+				t.Fatalf("headers = %+v, want only the content type", got)
+			}
+		})
+	}
+}
+
 func TestEventTypesAreTheCatalogueTypes(t *testing.T) {
 	s := nightShift(t)
 	evs := s.PullEvents()
 	check(t, s.Cancel(raisedAt, reasonCode(t)))
 	evs = append(evs, s.PullEvents()...)
 	for _, ev := range qualificationEvents(t) {
+		evs = append(evs, ev)
+	}
+	for _, ev := range ruleEvents(t) {
 		evs = append(evs, ev)
 	}
 	want := []string{
@@ -124,6 +153,8 @@ func TestEventTypesAreTheCatalogueTypes(t *testing.T) {
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked",
+		"com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged",
+		"com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged",
 	}
 	msgs, err := events.Encoder{}.EncodeAll(context.Background(), evs...)
 	check(t, err)
@@ -160,6 +191,7 @@ func TestAnInvalidEventFailsLoudly(t *testing.T) {
 	// A shifted subject is empty: the envelope refuses it and nothing is returned.
 	for name, ev := range map[string]calendar.Event{
 		"shift": calendar.ShiftScheduled{}, "grant": profile.QualificationGranted{}, "revoke": profile.QualificationRevoked{},
+		"rules": rules.WorkRulePolicyChanged{},
 	} {
 		if _, err := (events.Encoder{}).Encode(context.Background(), ev); err == nil || errors.Is(err, events.ErrNoEncoder) {
 			t.Fatalf("Encode(empty %s event) = %v, want an encoding error", name, err)
@@ -167,15 +199,30 @@ func TestAnInvalidEventFailsLoudly(t *testing.T) {
 	}
 }
 
-// domainPackages are the domain packages whose events leave through the outbox: the sensors below read
-// each of them, so an event declared in a new aggregate package fails them until it has an encoder.
-var domainPackages = []string{"calendar", "profile"}
+// domainPackages are the domain packages whose events leave through the outbox: every directory under
+// internal/domain, found on disk, so an event declared in a NEW aggregate package fails the sensors
+// below until it has an encoder and a message in the contract (a list written here would be forgotten).
+func domainPackages(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join("..", "..", "..", "domain"))
+	check(t, err)
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	if len(out) < 4 {
+		t.Fatalf("the domain packages read from disk are %v: the sensor lost its way", out)
+	}
+	return out
+}
 
 // domainEventNames reads the domain packages and returns the types that declare EventName.
 func domainEventNames(t *testing.T) []string {
 	t.Helper()
 	var names []string
-	for _, pkg := range domainPackages {
+	for _, pkg := range domainPackages(t) {
 		dir := filepath.Join("..", "..", "..", "domain", pkg)
 		entries, err := os.ReadDir(dir)
 		check(t, err)
@@ -206,7 +253,7 @@ func receiverName(e ast.Expr) string {
 // Every event the domain declares has an encoder, and every encoder is for a declared event.
 func TestEveryDomainEventHasAnEncoder(t *testing.T) {
 	declared := domainEventNames(t)
-	if len(declared) != 4 {
+	if len(declared) != 5 {
 		t.Fatalf("found %v: the scan of the domain packages is looking in the wrong place", declared)
 	}
 	if got := events.EncodedEventNames(); !reflect.DeepEqual(got, declared) {

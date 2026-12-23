@@ -20,7 +20,7 @@ Published (planned):
 |---|---|---|---|
 | shift | ShiftScheduled, ShiftCancelled | yes | warehouse-planning, workforce-management |
 | associate | QualificationGranted, QualificationRevoked | yes | workforce-management |
-| policy | WorkRulePolicyChanged | yes | workforce-management |
+| work-rule-policy | WorkRulePolicyChanged | yes | workforce-management |
 | schedule | SchedulePublished, AssociateScheduled, AssociateUnscheduled | yes | workforce-management |
 | coverage | CoverageGapDetected (raised only when the gap changes) | yes | operators, agents |
 | flex-offer | FlexOfferOpened, FlexOfferAccepted, FlexOfferClosed | yes | operators |

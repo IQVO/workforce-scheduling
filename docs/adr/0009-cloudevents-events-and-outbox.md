@@ -17,9 +17,9 @@ event id, and no write to Kafka from a handler.
 
 ### Events and topic
 
-1. **Four types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`) and, since ADR 0011,
-   `QualificationGranted` and `QualificationRevoked` (entity `associate`), go to
-   `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
+1. **Five types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`), since ADR 0011
+   `QualificationGranted` and `QualificationRevoked` (entity `associate`) and since ADR 0012 `WorkRulePolicyChanged`
+   (entity `work-rule-policy`), go to `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
 
    | Type | Raised when |
    |---|---|
@@ -27,10 +27,13 @@ event id, and no write to Kafka from a handler.
    | `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled` | a shift is cancelled |
    | `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` | a qualification is granted to an associate, and again when its window is renewed (ADR 0011) |
    | `com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked` | a qualification is taken away from an associate (ADR 0011) |
+   | `com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged` | the work rules of a site are defined, and again after every change (ADR 0012) |
 
    The two `associate` types belong to the work profile (ADR 0010) and travel through this same outbox, topic and
    envelope; their payload and their consumer obligations are written in ADR 0011. Everything below that says
    "shift" holds for the shift events; the key and the subject of a qualification event are the associate id.
+   `WorkRulePolicyChanged` belongs to the work rule policy of a site (ADR 0012), travels the same way and is keyed by
+   the site code.
 
 2. **No analytics twin.** ADR 0003 lists the shift events as integration events only; the analytics topic is for the
    time-off facts that nobody else needs. The calendar publishes nothing on `warehouse.workforce-scheduling.analytics`.

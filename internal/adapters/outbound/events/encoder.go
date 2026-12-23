@@ -13,13 +13,16 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
+	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 )
 
 // The entity segment of the `type` of an event: the shift events say "shift", the qualification events,
-// which belong to the work profile of one associate, say "associate".
+// which belong to the work profile of one associate, say "associate", and the work rule event of a site
+// says "work-rule-policy".
 const (
-	EntityShift     = "shift"
-	EntityAssociate = "associate"
+	EntityShift          = "shift"
+	EntityAssociate      = "associate"
+	EntityWorkRulePolicy = "work-rule-policy"
 )
 
 // SchemaVersion is the dataschema version of every payload. A breaking change to a payload is a
@@ -111,6 +114,8 @@ func describe(ev calendar.Event) (shape, error) {
 		return shape{entity: EntityAssociate, name: v.EventName(), subject: v.AssociateId.String(), at: v.OccurredAt, data: grantedData(v)}, nil
 	case profile.QualificationRevoked:
 		return shape{entity: EntityAssociate, name: v.EventName(), subject: v.AssociateId.String(), at: v.OccurredAt, data: revokedData(v)}, nil
+	case rules.WorkRulePolicyChanged:
+		return shape{entity: EntityWorkRulePolicy, name: v.EventName(), subject: v.Site.String(), at: v.OccurredAt, data: workRulePolicyChanged(v)}, nil
 	}
 	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
 }
@@ -121,6 +126,7 @@ func EncodedEventNames() []string {
 	names := []string{
 		calendar.ShiftScheduled{}.EventName(), calendar.ShiftCancelled{}.EventName(),
 		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
+		rules.WorkRulePolicyChanged{}.EventName(),
 	}
 	sort.Strings(names)
 	return names
