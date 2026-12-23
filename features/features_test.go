@@ -115,6 +115,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerEvents(sc, w)
 	registerProfiles(sc, w)
 	registerProfileEventSteps(sc, w)
+	registerWorkRules(sc, w)
 }
 
 func jsonBody(v any) string {
