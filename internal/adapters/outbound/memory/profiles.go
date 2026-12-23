@@ -34,20 +34,20 @@ func (s *Store) Profiles() ports.ProfileRepo { return profiles{s} }
 
 type profiles struct{ s *Store }
 
-// Save inserts a profile at version 1 (profile.ErrProfileExists when one is stored) and updates a
-// later version only over the stored version before it (profile.ErrConcurrentUpdate otherwise).
-func (r profiles) Save(ctx context.Context, p *profile.WorkProfile) (err error) {
+// Save inserts when expected is 0 (profile.ErrProfileExists when one is stored) and updates when
+// expected is the stored version (profile.ErrConcurrentUpdate otherwise, and for no stored profile).
+func (r profiles) Save(ctx context.Context, p *profile.WorkProfile, expected int64) (err error) {
 	row := toProfileRow(p.Snapshot())
-	r.s.locked(ctx, func() { err = r.save(row) })
+	r.s.locked(ctx, func() { err = r.save(row, expected) })
 	return err
 }
 
-func (r profiles) save(row profileRow) error {
+func (r profiles) save(row profileRow, expected int64) error {
 	cur, exists := r.s.st.profiles[row.snap.AssociateId]
 	switch {
-	case row.snap.Version == 1 && exists:
+	case expected == 0 && exists:
 		return profile.ErrProfileExists
-	case row.snap.Version != 1 && (!exists || cur.snap.Version != row.snap.Version-1):
+	case expected != 0 && (!exists || cur.snap.Version != expected):
 		return profile.ErrConcurrentUpdate
 	}
 	r.s.st.profiles[row.snap.AssociateId] = row

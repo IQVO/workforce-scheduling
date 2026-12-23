@@ -20,7 +20,10 @@ func RunProfileRepoContract(t *testing.T, f Factory) {
 	t.Helper()
 	for name, fn := range map[string]func(*testing.T, Env){
 		"profile-miss": profileMiss, "profile-round-trip": profileRoundTrip, "profile-duplicate-insert": profileDuplicateInsert,
-		"profile-version-guard": profileVersionGuard, "profile-changes-persist": profileChangesPersist,
+		"profile-version-guard": profileVersionGuard, "profile-two-commands-over-the-loaded-version": profileTwoCommandsOverTheLoadedVersion,
+		"profile-lost-update": profileLostUpdate, "profile-list-carries-every-qualification": profileListCarriesEveryQualification,
+		"profile-keys-at-the-limit": profileKeysAtTheLimit, "profile-instants-keep-microseconds": profileInstantsKeepMicroseconds,
+		"profile-unicode-spellings-are-distinct": profileUnicodeSpellingsAreDistinct, "profile-changes-persist": profileChangesPersist,
 		"profile-64-qualifications": profileMaxQualifications, "profile-ids-compare-exactly": profileIdsCompareExactly,
 		"profile-paging": profilePaging, "profile-paging-boundary": profilePagingBoundary,
 		"profile-paging-with-inserts": profilePagingWithInserts, "profile-filters": profileFilters,
@@ -61,17 +64,19 @@ func grantQualification(t *testing.T, p *profile.WorkProfile, name, from, until 
 	must(t, p.GrantQualification(created, localDate(t, "2026-12-01"), q))
 }
 
+// saveProfile inserts the profile: the expected version of an insert is 0.
 func saveProfile(t *testing.T, e Env, p *profile.WorkProfile) {
 	t.Helper()
-	must(t, e.Profiles.Save(context.Background(), p))
+	must(t, e.Profiles.Save(context.Background(), p, 0))
 }
 
-// grantAndSave grants a qualification to a profile the store holds at the version before the grant,
-// and saves it: a save follows every command, as the use cases do, so the version guard is met.
+// grantAndSave grants a qualification to a profile the store holds at its current version and saves
+// it over that version, as a use case does.
 func grantAndSave(t *testing.T, e Env, p *profile.WorkProfile, name, from, until string) {
 	t.Helper()
+	loaded := int64(p.Version())
 	grantQualification(t, p, name, from, until)
-	saveProfile(t, e, p)
+	must(t, e.Profiles.Save(context.Background(), p, loaded))
 }
 
 // profileDiff describes how two profiles differ, "" when they are the same profile. The instants are
@@ -135,53 +140,16 @@ func profileDuplicateInsert(t *testing.T, e Env) {
 	first := newProfile(t, profileAssociate(1), "WH1", "")
 	saveProfile(t, e, first)
 	other := newProfile(t, profileAssociate(1), "WH9", "2027-01-01")
-	if err := e.Profiles.Save(ctx, other); !errors.Is(err, profile.ErrProfileExists) {
+	if err := e.Profiles.Save(ctx, other, 0); !errors.Is(err, profile.ErrProfileExists) {
 		t.Fatalf("a second insert of the same associate: %v", err)
 	}
-	if err := e.Profiles.Save(ctx, first); !errors.Is(err, profile.ErrProfileExists) {
+	if err := e.Profiles.Save(ctx, first, 0); !errors.Is(err, profile.ErrProfileExists) {
 		t.Fatalf("an insert of the stored profile again: %v", err)
 	}
 	kept, err := e.Profiles.Get(ctx, profileAssociate(1))
 	must(t, err)
 	if diff := profileDiff(kept, first); diff != "" {
 		t.Fatalf("a refused insert changed the stored profile: %s", diff)
-	}
-}
-
-// An update applies only over the version just before it: a stale loser, a profile that was never
-// stored and a version that skips one are all ErrConcurrentUpdate, and none changes the stored row.
-func profileVersionGuard(t *testing.T, e Env) {
-	ctx := context.Background()
-	saveProfile(t, e, newProfile(t, profileAssociate(1), "WH1", ""))
-	first, err := e.Profiles.GetForUpdate(ctx, profileAssociate(1))
-	must(t, err)
-	second, err := e.Profiles.GetForUpdate(ctx, profileAssociate(1))
-	must(t, err)
-	grantQualification(t, first, "Forklift", "2026-12-01", "")
-	saveProfile(t, e, first)
-	grantQualification(t, second, "Reach", "2026-12-01", "")
-	if err := e.Profiles.Save(ctx, second); !errors.Is(err, profile.ErrConcurrentUpdate) {
-		t.Fatalf("a stale update: %v", err)
-	}
-	ghost := newProfile(t, profileAssociate(2), "WH1", "")
-	grantQualification(t, ghost, "Forklift", "2026-12-01", "")
-	if err := e.Profiles.Save(ctx, ghost); !errors.Is(err, profile.ErrConcurrentUpdate) {
-		t.Fatalf("an update of a profile that was never stored: %v", err)
-	}
-	if _, err := e.Profiles.Get(ctx, profileAssociate(2)); !errors.Is(err, ports.ErrNotFound) {
-		t.Fatalf("a refused update stored the profile: %v", err)
-	}
-	skipping, err := e.Profiles.GetForUpdate(ctx, profileAssociate(1))
-	must(t, err)
-	grantQualification(t, skipping, "One", "2026-12-01", "")
-	grantQualification(t, skipping, "Two", "2026-12-01", "")
-	if err := e.Profiles.Save(ctx, skipping); !errors.Is(err, profile.ErrConcurrentUpdate) {
-		t.Fatalf("an update that skips a version: %v", err)
-	}
-	stored, err := e.Profiles.Get(ctx, profileAssociate(1))
-	must(t, err)
-	if stored.Version() != 2 || len(stored.Qualifications()) != 1 || stored.Qualifications()[0].Name != "Forklift" {
-		t.Fatalf("a refused update changed the stored profile: %+v", stored.Snapshot())
 	}
 }
 
@@ -203,8 +171,9 @@ func profileChangesPersist(t *testing.T, e Env) {
 	for n, step := range steps {
 		loaded, err := e.Profiles.GetForUpdate(ctx, profileAssociate(1))
 		must(t, err)
+		before := int64(loaded.Version())
 		step(loaded)
-		must(t, e.Profiles.Save(ctx, loaded))
+		must(t, e.Profiles.Save(ctx, loaded, before))
 		got, err := e.Profiles.Get(ctx, profileAssociate(1))
 		must(t, err)
 		if diff := profileDiff(got, loaded); diff != "" {
@@ -261,7 +230,7 @@ func profileRollback(t *testing.T, e Env) {
 	ctx := context.Background()
 	boom := errors.New("boom")
 	err := e.UoW.Do(ctx, func(ctx context.Context) error {
-		must(t, e.Profiles.Save(ctx, newProfile(t, profileAssociate(1), "WH1", "")))
+		must(t, e.Profiles.Save(ctx, newProfile(t, profileAssociate(1), "WH1", ""), 0))
 		return boom
 	})
 	if !errors.Is(err, boom) {
@@ -271,7 +240,7 @@ func profileRollback(t *testing.T, e Env) {
 		t.Fatalf("the rolled-back profile is stored: %v", err)
 	}
 	must(t, e.UoW.Do(ctx, func(ctx context.Context) error {
-		return e.Profiles.Save(ctx, newProfile(t, profileAssociate(1), "WH1", ""))
+		return e.Profiles.Save(ctx, newProfile(t, profileAssociate(1), "WH1", ""), 0)
 	}))
 	if _, err := e.Profiles.Get(ctx, profileAssociate(1)); err != nil {
 		t.Fatalf("the committed profile is missing: %v", err)
@@ -280,8 +249,9 @@ func profileRollback(t *testing.T, e Env) {
 	err = e.UoW.Do(ctx, func(ctx context.Context) error {
 		p, err := e.Profiles.GetForUpdate(ctx, profileAssociate(1))
 		must(t, err)
+		loaded := int64(p.Version())
 		grantQualification(t, p, "Forklift", "2026-12-01", "")
-		must(t, e.Profiles.Save(ctx, p))
+		must(t, e.Profiles.Save(ctx, p, loaded))
 		return boom
 	})
 	if !errors.Is(err, boom) {

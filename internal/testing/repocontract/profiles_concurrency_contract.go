@@ -20,7 +20,7 @@ func profileConcurrentSameId(t *testing.T, e Env) {
 		candidates[i] = p
 	}
 	errs := race(writers, func(i int) error {
-		return e.UoW.Do(ctx, func(ctx context.Context) error { return e.Profiles.Save(ctx, candidates[i]) })
+		return e.UoW.Do(ctx, func(ctx context.Context) error { return e.Profiles.Save(ctx, candidates[i], 0) })
 	})
 	if won := countWinners(t, errs, profile.ErrProfileExists); won != 1 {
 		t.Fatalf("%d writers won, want exactly 1", won)
@@ -38,7 +38,7 @@ func profileConcurrentStale(t *testing.T, e Env) {
 		grantQualification(t, p, fmt.Sprintf("Q%02d", i), "2026-12-01", "")
 		loaded[i] = p
 	}
-	errs := race(writers, func(i int) error { return e.Profiles.Save(ctx, loaded[i]) })
+	errs := race(writers, func(i int) error { return e.Profiles.Save(ctx, loaded[i], 1) })
 	if won := countWinners(t, errs, profile.ErrConcurrentUpdate); won != 1 {
 		t.Fatalf("%d writers won, want exactly 1", won)
 	}
@@ -59,12 +59,13 @@ func profileConcurrentLocked(t *testing.T, e Env) {
 			if err != nil {
 				return err
 			}
+			loaded := int64(p.Version())
 			if err := p.GrantQualification(created, localDate(t, "2026-12-01"), profile.Qualification{
 				Name: shared.QualificationName(fmt.Sprintf("Q%02d", i)), ValidFrom: localDate(t, "2026-12-01"),
 			}); err != nil {
 				return err
 			}
-			return e.Profiles.Save(ctx, p)
+			return e.Profiles.Save(ctx, p, loaded)
 		})
 	})
 	for _, err := range errs {

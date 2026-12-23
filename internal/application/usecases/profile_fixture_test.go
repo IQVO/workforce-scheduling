@@ -96,11 +96,11 @@ type brokenProfiles struct {
 	fail map[string]bool
 }
 
-func (b brokenProfiles) Save(ctx context.Context, p *profile.WorkProfile) error {
+func (b brokenProfiles) Save(ctx context.Context, p *profile.WorkProfile, expected int64) error {
 	if b.fail["save"] {
 		return errBoom
 	}
-	return b.ProfileRepo.Save(ctx, p)
+	return b.ProfileRepo.Save(ctx, p, expected)
 }
 
 func (b brokenProfiles) Get(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error) {

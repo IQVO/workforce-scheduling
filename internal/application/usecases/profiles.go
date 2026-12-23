@@ -36,9 +36,10 @@ func (s *ProfileService) inUnit(ctx context.Context, fn func(ctx context.Context
 	return s.d.UoW.Do(ctx, func(ctx context.Context) error { return fn(ctx, now) })
 }
 
-// save saves the profile and appends the events it raised, both inside the caller's unit of work.
-func (s *ProfileService) save(ctx context.Context, p *profile.WorkProfile) error {
-	if err := s.d.Profiles.Save(ctx, p); err != nil {
+// save saves the profile over the version the caller loaded (0 for a new one) and appends the events
+// it raised, both inside the caller's unit of work.
+func (s *ProfileService) save(ctx context.Context, p *profile.WorkProfile, loaded int64) error {
+	if err := s.d.Profiles.Save(ctx, p, loaded); err != nil {
 		return err
 	}
 	evs := sinkEvents(p.PullEvents())
@@ -71,7 +72,7 @@ func (s *ProfileService) RegisterProfile(ctx context.Context, cmd RegisterProfil
 			return err
 		}
 		out = toProfileView(p)
-		return s.save(ctx, p)
+		return s.save(ctx, p, 0)
 	})
 	if err != nil {
 		return views.WorkProfileView{}, err
@@ -141,8 +142,8 @@ func (s *ProfileService) RevokeQualification(ctx context.Context, associateId, q
 	})
 }
 
-// change loads the profile under lock, applies the command and saves it with its events; a refused
-// command saves and appends nothing.
+// change loads the profile under lock, applies the command and saves it over the version it loaded
+// with its events; a refused command saves and appends nothing.
 func (s *ProfileService) change(ctx context.Context, id shared.AssociateId, apply func(now time.Time, p *profile.WorkProfile) error) (views.WorkProfileView, error) {
 	var out views.WorkProfileView
 	err := s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
@@ -150,11 +151,12 @@ func (s *ProfileService) change(ctx context.Context, id shared.AssociateId, appl
 		if err != nil {
 			return notFound(err, profileWhat(id))
 		}
+		loaded := int64(p.Version())
 		if err := apply(now, p); err != nil {
 			return err
 		}
 		out = toProfileView(p)
-		return s.save(ctx, p)
+		return s.save(ctx, p, loaded)
 	})
 	if err != nil {
 		return views.WorkProfileView{}, err

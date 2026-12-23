@@ -128,7 +128,7 @@ func TestProfilesRollBackWithTheUnitOfWork(t *testing.T) {
 	}
 	boom := errors.New("boom")
 	err = s.Do(context.Background(), func(ctx context.Context) error {
-		if err := s.Profiles().Save(ctx, p); err != nil {
+		if err := s.Profiles().Save(ctx, p, 0); err != nil {
 			return err
 		}
 		return boom

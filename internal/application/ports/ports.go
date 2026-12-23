@@ -60,11 +60,14 @@ type ShiftRepo interface {
 // ProfileRepo persists WorkProfile aggregates by associate id. Inside a UnitOfWork it joins the
 // transaction carried in ctx. Associate ids are compared exactly, case included.
 type ProfileRepo interface {
-	// Save stores the profile at the version it carries. A profile at version 1 is an insert: when
-	// one exists already the answer is profile.ErrProfileExists. A profile at a later version is an
-	// update that applies only when the stored version is the one before it; another stored version,
-	// or no stored profile, is profile.ErrConcurrentUpdate. Pending events are not saved.
-	Save(ctx context.Context, p *profile.WorkProfile) error
+	// Save inserts the profile when expectedVersion is 0 (profile.ErrProfileExists when one is stored
+	// already), else updates it only when the stored version is expectedVersion, the version the
+	// caller read when it loaded the profile; another stored version, or no stored profile, is
+	// profile.ErrConcurrentUpdate (the value the calendar returns, shared.ErrConcurrentUpdate). The
+	// aggregate's own version plays no part in the guard, so a profile that took several commands
+	// since it was loaded is still refused over a row another writer moved. Pending events are not
+	// saved, and the instants are stored as given: an adapter keeps at least microseconds.
+	Save(ctx context.Context, p *profile.WorkProfile, expectedVersion int64) error
 	// Get returns the profile, or ErrNotFound.
 	Get(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error)
 	// GetForUpdate is Get with a row lock held until the unit of work ends.
