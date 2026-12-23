@@ -107,6 +107,6 @@ func firstDifference(a, b []string) int {
 func newProfileServiceOn(t *testing.T, pool *pgxpool.Pool) *usecases.ProfileService {
 	t.Helper()
 	return usecases.NewProfileService(usecases.ProfileDeps{
-		Profiles: postgres.NewProfileRepo(pool), UoW: postgres.NewUnitOfWork(pool), Clock: memory.NewFixedClock(now), Events: discardSink{},
+		Profiles: postgres.NewProfileRepo(pool), UoW: postgres.NewUnitOfWork(pool), Clock: memory.NewFixedClock(now), Events: newRecordingSink(t, pool),
 	})
 }

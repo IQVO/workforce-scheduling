@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -16,28 +17,24 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
-	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-// discardSink takes the events and keeps none: these tests are about the rows of the profile.
-type discardSink struct{}
-
-func (discardSink) Append(context.Context, ...calendar.Event) error { return nil }
-
-// profileWired is the profile use cases over the Postgres adapters.
+// profileWired is the profile use cases over the Postgres adapters, with the real outbox writer.
 type profileWired struct {
 	pool *pgxpool.Pool
+	sink *recordingSink
 	svc  *usecases.ProfileService
 }
 
 func newProfileWired(t *testing.T) *profileWired {
 	t.Helper()
 	pool := pgtest.NewPool(t)
-	return &profileWired{pool: pool, svc: usecases.NewProfileService(usecases.ProfileDeps{
-		Profiles: postgres.NewProfileRepo(pool), UoW: watched(t, pool), Clock: memory.NewFixedClock(now), Events: discardSink{},
+	sink := newRecordingSink(t, pool)
+	return &profileWired{pool: pool, sink: sink, svc: usecases.NewProfileService(usecases.ProfileDeps{
+		Profiles: postgres.NewProfileRepo(pool), UoW: watched(t, pool), Clock: memory.NewFixedClock(now), Events: sink,
 	})}
 }
 
@@ -219,6 +216,25 @@ func TestGetForUpdateBlocksAWriterOfTheSameProfileUntilTheUnitEnds(t *testing.T)
 	}
 }
 
+// qualificationRows reads the stored qualification rows as text, one per qualification, in name order.
+func qualificationRows(ctx context.Context, t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var out string
+	r, err := pool.Query(ctx, `SELECT name || ' ' || to_char(valid_from, 'YYYY-MM-DD') || ' ' || COALESCE(to_char(valid_until, 'YYYY-MM-DD'), '-') FROM work_profile_qualifications ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for r.Next() {
+		var s string
+		if err := r.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out += s + ";"
+	}
+	return out
+}
+
 // The qualification rows are replaced with the profile: a revoke removes its row, a renewal changes the
 // window in place, and a write the version guard refuses leaves the stored qualifications as they were.
 func TestTheQualificationRowsFollowTheProfileOverEveryChange(t *testing.T) {
@@ -231,40 +247,27 @@ func TestTheQualificationRowsFollowTheProfileOverEveryChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows := func() string {
+	expectRows := func(step, want string) {
 		t.Helper()
-		var out string
-		r, err := w.pool.Query(ctx, `SELECT name || ' ' || to_char(valid_from, 'YYYY-MM-DD') || ' ' || COALESCE(to_char(valid_until, 'YYYY-MM-DD'), '-') FROM work_profile_qualifications ORDER BY name`)
-		if err != nil {
-			t.Fatal(err)
+		if got := qualificationRows(ctx, t, w.pool); got != want {
+			t.Fatalf("%s: rows = %q, want %q", step, got, want)
 		}
-		defer r.Close()
-		for r.Next() {
-			var s string
-			if err := r.Scan(&s); err != nil {
-				t.Fatal(err)
-			}
-			out += s + ";"
-		}
-		return out
 	}
 	grant("pick", "2026-12-01", "")
 	grant("Pack", "2026-12-02", "2027-01-31")
-	if got, want := rows(), "Pack 2026-12-02 2027-01-31;pick 2026-12-01 -;"; got != want {
-		t.Fatalf("rows = %q, want %q", got, want)
-	}
+	expectRows("two grants", "Pack 2026-12-02 2027-01-31;pick 2026-12-01 -;")
 	grant("pick", "2026-12-01", "2027-06-30") // a renewal
 	if _, err := w.svc.RevokeQualification(ctx, "A-1", "Pack"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rows(), "pick 2026-12-01 2027-06-30;"; got != want {
-		t.Fatalf("rows after a renewal and a revoke = %q, want %q", got, want)
-	}
-	if _, err := w.svc.ChangeProfileContract(ctx, usecases.ChangeProfileContractCmd{AssociateId: "A-1", ProfileContractSpec: usecases.ProfileContractSpec{HomeSite: "WH2", Employment: "EMPLOYEE", ContractedWeeklyMinutes: 1200}}); err != nil {
+	expectRows("a renewal and a revoke", "pick 2026-12-01 2027-06-30;")
+	spec := usecases.ProfileContractSpec{HomeSite: "WH2", Employment: "EMPLOYEE", ContractedWeeklyMinutes: 1200}
+	if _, err := w.svc.ChangeProfileContract(ctx, usecases.ChangeProfileContractCmd{AssociateId: "A-1", ProfileContractSpec: spec}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rows(), "pick 2026-12-01 2027-06-30;"; got != want {
-		t.Fatalf("a contract change must keep the qualifications: %q, want %q", got, want)
+	expectRows("a contract change", "pick 2026-12-01 2027-06-30;")
+	if got, want := w.sink.names(t), []string{"QualificationGranted", "QualificationGranted", "QualificationGranted", "QualificationRevoked"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %v, want %v: one per effective command, none for the contract change", got, want)
 	}
 	stale, err := postgres.NewProfileRepo(w.pool).Get(ctx, "A-1")
 	if err != nil {
@@ -277,7 +280,8 @@ func TestTheQualificationRowsFollowTheProfileOverEveryChange(t *testing.T) {
 	if err := postgres.NewProfileRepo(w.pool).Save(ctx, stale, loaded-1); !errors.Is(err, profile.ErrConcurrentUpdate) {
 		t.Fatalf("a save over a stale version = %v, want ErrConcurrentUpdate", err)
 	}
-	if got, want := rows(), "pick 2026-12-01 2027-06-30;"; got != want {
-		t.Fatalf("a refused save changed the qualifications: %q, want %q", got, want)
+	expectRows("a refused save", "pick 2026-12-01 2027-06-30;")
+	if n := len(w.sink.names(t)); n != 4 {
+		t.Fatalf("%d events after a refused save, want the 4 of the commands that committed", n)
 	}
 }

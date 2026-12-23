@@ -1,4 +1,4 @@
-// Package events turns the domain events of the shift calendar into the messages the outbox stores
+// Package events turns the domain events of the shift calendar and of the work profile into the messages the outbox stores
 // and the relay publishes: CloudEvents 1.0 in structured mode, one message per event, built only
 // through internal/adapters/kafka/cloudevents. It knows nothing about Postgres or the broker.
 package events
@@ -11,7 +11,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-// TopicEvents is the integration topic: the only topic the shift calendar publishes on.
+// TopicEvents is the integration topic: the only topic this context publishes on.
 const TopicEvents = "warehouse.workforce-scheduling.events"
 
 // ErrUndeliverable marks a send error that no retry can cure: the broker refuses this very message
@@ -26,8 +26,8 @@ type Header struct {
 }
 
 // Message is one wire-ready Kafka message: everything the broker write needs except the
-// connection. Key is the scheduled shift id, so the events of one shift stay in order on one
-// partition; EventID is the CloudEvents id minted once for the occurrence, stored with the row so a
+// connection. Key is the id of the aggregate (the scheduled shift id, the associate id), so the events of
+// one aggregate stay in order on one partition; EventID is the CloudEvents id minted once for the occurrence, stored with the row so a
 // redelivery carries the same id.
 type Message struct {
 	Topic     string

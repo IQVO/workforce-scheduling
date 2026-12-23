@@ -11,6 +11,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
 var (
@@ -99,23 +100,33 @@ func cancelledEvent() calendar.ShiftCancelled {
 	return calendar.ShiftCancelled{ScheduledShiftId: "0194f3c2-7b1a-7c3e-8a5d-1234567890ab"}
 }
 
-// The events of a work profile are recorded in order but have no outbox message yet; the events of a
-// shift keep being encoded, and one that cannot be encoded still fails the whole append.
-func TestProfileEventsAreRecordedWithoutAMessage(t *testing.T) {
+// The events of a work profile are recorded in order and each has its outbox message, keyed by the
+// associate, as in Postgres; one that cannot be encoded still fails the whole append.
+// changed because: the profile events have an encoder now, so the twin makes a message for each of them
+// (the test asserted that it made none).
+func TestProfileEventsAreRecordedWithTheirMessages(t *testing.T) {
 	s := memory.NewStore()
-	granted := profile.QualificationGranted{AssociateId: "A1", Qualification: "Forklift", Version: 2}
-	revoked := profile.QualificationRevoked{AssociateId: "A1", Qualification: "Forklift", Version: 3}
+	granted := profile.QualificationGranted{AssociateId: "A1", Qualification: "Forklift", ValidFrom: shared.LocalDate{Year: 2026, Month: 12, Day: 1}, Version: 2, OccurredAt: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	revoked := profile.QualificationRevoked{AssociateId: "A1", Qualification: "Forklift", Version: 3, OccurredAt: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)}
 	if err := s.Append(context.Background(), scheduledEvent(), granted, revoked); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.EventNames(); !reflect.DeepEqual(got, []string{"ShiftScheduled", "QualificationGranted", "QualificationRevoked"}) {
 		t.Fatalf("events = %v", got)
 	}
-	if n := len(s.Messages()); n != 1 {
-		t.Fatalf("%d messages, want the shift's only", n)
+	var types, keys []string
+	for _, m := range s.Messages() {
+		types, keys = append(types, m.EventType), append(keys, string(m.Key))
 	}
-	if err := s.Append(context.Background(), granted, calendar.ShiftScheduled{}); err == nil || len(s.Appended()) != 3 {
-		t.Fatalf("an unencodable shift event must fail the append and record nothing: %v, %d events", err, len(s.Appended()))
+	if want := []string{
+		"com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled",
+		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
+		"com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked",
+	}; !reflect.DeepEqual(types, want) || keys[1] != "A1" || keys[2] != "A1" {
+		t.Fatalf("types %v keys %v", types, keys)
+	}
+	if err := s.Append(context.Background(), granted, calendar.ShiftScheduled{}); err == nil || len(s.Appended()) != 3 || len(s.Messages()) != 3 {
+		t.Fatalf("an unencodable event must fail the append and record nothing: %v, %d events, %d messages", err, len(s.Appended()), len(s.Messages()))
 	}
 }
 

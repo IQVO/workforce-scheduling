@@ -14,7 +14,6 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
-	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 )
 
 type patternKey struct{ site, code string }
@@ -107,11 +106,8 @@ func (s *Store) locked(ctx context.Context, f func()) {
 // Append implements ports.EventSink the way the outbox does: it encodes every event as the
 // CloudEvents message the relay would publish, and records the events and their messages in
 // order. An event that cannot be encoded is an error and records nothing, as in Postgres.
-//
-// The events of a work profile are recorded but not encoded yet: their CloudEvents encoding comes with
-// the profile events of the outbox, and until then the encoder has none for them.
 func (s *Store) Append(ctx context.Context, evs ...calendar.Event) error {
-	msgs, err := s.enc.EncodeAll(ctx, withoutProfileEvents(evs)...)
+	msgs, err := s.enc.EncodeAll(ctx, evs...)
 	if err != nil {
 		return fmt.Errorf("outbox: %w", err)
 	}
@@ -120,19 +116,6 @@ func (s *Store) Append(ctx context.Context, evs ...calendar.Event) error {
 		s.st.outbox = append(s.st.outbox, msgs...)
 	})
 	return nil
-}
-
-// withoutProfileEvents returns the events the encoder knows: every one except those of a work profile.
-func withoutProfileEvents(evs []calendar.Event) []calendar.Event {
-	out := make([]calendar.Event, 0, len(evs))
-	for _, ev := range evs {
-		switch ev.(type) {
-		case profile.QualificationGranted, profile.QualificationRevoked:
-		default:
-			out = append(out, ev)
-		}
-	}
-	return out
 }
 
 // Messages returns the outbox messages appended and committed so far, in order.
