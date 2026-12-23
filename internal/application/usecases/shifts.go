@@ -60,6 +60,9 @@ func (s *Service) create(ctx context.Context, site shared.SiteCode, date shared.
 		if err != nil {
 			return err
 		}
+		if err := s.requireWithinSiteMaximum(ctx, site, sh.Window()); err != nil {
+			return err
+		}
 		if err := s.requireFreeKey(ctx, site, date, code); err != nil {
 			return err
 		}
@@ -123,8 +126,12 @@ func (s *Service) ScheduleRange(ctx context.Context, site, code, from, to string
 		if err != nil {
 			return err
 		}
+		maximum, err := s.siteMaximumOf(ctx, st)
+		if err != nil {
+			return err
+		}
 		for _, d := range dates {
-			if err := s.scheduleOnDate(ctx, now, p, d, &out); err != nil {
+			if err := s.scheduleOnDate(ctx, now, maximum, p, d, &out); err != nil {
 				return err
 			}
 		}
@@ -137,7 +144,7 @@ func (s *Service) ScheduleRange(ctx context.Context, site, code, from, to string
 }
 
 // scheduleOnDate adds the shift of the date to the outcome, or its date to Skipped.
-func (s *Service) scheduleOnDate(ctx context.Context, now time.Time, p *calendar.ShiftPattern, d shared.LocalDate, out *views.RangeView) error {
+func (s *Service) scheduleOnDate(ctx context.Context, now time.Time, maximum siteMaximum, p *calendar.ShiftPattern, d shared.LocalDate, out *views.RangeView) error {
 	taken, err := s.keyTaken(ctx, p.Site(), d, p.Code())
 	if err != nil {
 		return err
@@ -148,6 +155,9 @@ func (s *Service) scheduleOnDate(ctx context.Context, now time.Time, p *calendar
 	}
 	sh, err := calendar.ScheduleFromPattern(now, s.d.Ids.NewScheduledShiftId(), p, d)
 	if err != nil {
+		return fmt.Errorf("%s: %w", d, err)
+	}
+	if err := maximum.admits(sh.Window()); err != nil {
 		return fmt.Errorf("%s: %w", d, err)
 	}
 	if err := s.saveShift(ctx, sh, 0); err != nil {
@@ -185,8 +195,11 @@ func (s *Service) RescheduleShift(ctx context.Context, id string, window WindowI
 	if err != nil {
 		return views.ShiftView{}, err
 	}
-	return s.changeShift(ctx, sid, func(now time.Time, sh *calendar.ScheduledShift) error {
-		return sh.Reschedule(now, w, plannedBreaks(breaks))
+	return s.changeShift(ctx, sid, func(ctx context.Context, now time.Time, sh *calendar.ScheduledShift) error {
+		if err := sh.Reschedule(now, w, plannedBreaks(breaks)); err != nil {
+			return err
+		}
+		return s.requireWithinSiteMaximum(ctx, sh.Site(), sh.Window())
 	})
 }
 
@@ -200,14 +213,14 @@ func (s *Service) CancelShift(ctx context.Context, id, reason string) (views.Shi
 	if err != nil {
 		return views.ShiftView{}, err
 	}
-	return s.changeShift(ctx, sid, func(now time.Time, sh *calendar.ScheduledShift) error {
+	return s.changeShift(ctx, sid, func(_ context.Context, now time.Time, sh *calendar.ScheduledShift) error {
 		return sh.Cancel(now, rc)
 	})
 }
 
 // changeShift loads the shift under lock, applies the command and saves it with the version it
 // loaded and its events; a refused command saves and appends nothing.
-func (s *Service) changeShift(ctx context.Context, id shared.ScheduledShiftId, change func(now time.Time, sh *calendar.ScheduledShift) error) (views.ShiftView, error) {
+func (s *Service) changeShift(ctx context.Context, id shared.ScheduledShiftId, change func(ctx context.Context, now time.Time, sh *calendar.ScheduledShift) error) (views.ShiftView, error) {
 	var out views.ShiftView
 	err := s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
 		sh, err := s.d.Shifts.GetForUpdate(ctx, id)
@@ -215,7 +228,7 @@ func (s *Service) changeShift(ctx context.Context, id shared.ScheduledShiftId, c
 			return notFound(err, "scheduled shift "+id.String())
 		}
 		loaded := int64(sh.Version())
-		if err := change(now, sh); err != nil {
+		if err := change(ctx, now, sh); err != nil {
 			return err
 		}
 		out = toShiftView(sh)

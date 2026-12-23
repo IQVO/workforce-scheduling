@@ -49,7 +49,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 	t.Helper()
 	s := memory.NewStore()
 	clock := memory.NewFixedClock(t0)
-	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), UoW: s, Clock: clock, Ids: memory.NewSeqIds(), Events: s}
+	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), Rules: s.RulePolicies(), UoW: s, Clock: clock, Ids: memory.NewSeqIds(), Events: s}
 	srv := &inboundhttp.Server{Idempotency: s.Idempotency(), UoW: s, Now: clock.Now, Observe: recordStatus}
 	if adjust != nil {
 		adjust(&deps, srv)

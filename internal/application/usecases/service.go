@@ -23,17 +23,25 @@ var ErrPatternAlreadyDefined = errors.New("a shift pattern with that site and co
 type Deps struct {
 	Patterns ports.PatternRepo
 	Shifts   ports.ShiftRepo
-	UoW      ports.UnitOfWork
-	Clock    ports.Clock
-	Ids      ports.IdGenerator
-	Events   ports.EventSink
+	// Rules is read, never written, by the shift commands: the site's maximum shift length narrows
+	// what they accept. It is required: a Service without it would silently stop enforcing the policy.
+	Rules  ports.RulePolicyRepo
+	UoW    ports.UnitOfWork
+	Clock  ports.Clock
+	Ids    ports.IdGenerator
+	Events ports.EventSink
 }
 
 // Service holds the use cases of the shift calendar.
 type Service struct{ d Deps }
 
 // NewService returns a Service over the ports.
-func NewService(d Deps) *Service { return &Service{d: d} }
+func NewService(d Deps) *Service {
+	if d.Rules == nil {
+		panic("usecases: Deps.Rules is required: the shift commands judge a window against the site's policy")
+	}
+	return &Service{d: d}
+}
 
 // inUnit reads the clock once and runs fn inside one unit of work with that time.
 func (s *Service) inUnit(ctx context.Context, fn func(ctx context.Context, now time.Time) error) error {

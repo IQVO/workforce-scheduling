@@ -31,8 +31,11 @@ type Env struct {
 	// Profiles is the work profile repository; Run exercises it (RunProfileRepoContract), so an
 	// implementation that has none cannot pass.
 	Profiles ports.ProfileRepo
-	UoW      ports.UnitOfWork
-	Events   ports.EventSink
+	// Rules is the work rule policy repository; Run exercises it (RunRulePolicyRepoContract), so an
+	// implementation that has none cannot pass.
+	Rules  ports.RulePolicyRepo
+	UoW    ports.UnitOfWork
+	Events ports.EventSink
 	// Idempotency is the store of answers kept under an Idempotency-Key.
 	Idempotency ports.IdempotencyStore
 	// Recorded returns the names of the events appended and committed so far, in order.
@@ -50,6 +53,7 @@ func Run(t *testing.T, f Factory) {
 	RunPatternRepoContract(t, f)
 	RunShiftRepoContract(t, f)
 	RunProfileRepoContract(t, f)
+	RunRulePolicyRepoContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
 	RunOutboxContract(t, f)

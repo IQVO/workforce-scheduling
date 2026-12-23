@@ -14,6 +14,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
+	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
@@ -76,6 +77,25 @@ type ProfileRepo interface {
 	// ascending and strictly after f.After. A filter it cannot serve is
 	// repository.ErrInvalidProfileFilter.
 	List(ctx context.Context, f repository.ProfileFilter) ([]*profile.WorkProfile, error)
+}
+
+// RulePolicyRepo persists WorkRulePolicy aggregates by site. Inside a UnitOfWork it joins the
+// transaction carried in ctx. Sites are compared exactly, case included.
+type RulePolicyRepo interface {
+	// Save inserts the policy when expectedVersion is 0 (rules.ErrPolicyExists when one is stored
+	// already), else updates it only when the stored version is expectedVersion, the version the
+	// caller read when it loaded the policy; another stored version, or no stored policy, is
+	// rules.ErrConcurrentUpdate (the value the calendar returns, shared.ErrConcurrentUpdate). The
+	// aggregate's own version plays no part in the guard. Pending events are not saved, and the
+	// instants are stored as given: an adapter keeps at least microseconds.
+	Save(ctx context.Context, p *rules.WorkRulePolicy, expectedVersion int64) error
+	// Get returns the policy of the site, or ErrNotFound. It is a plain read: it takes no lock.
+	Get(ctx context.Context, site shared.SiteCode) (*rules.WorkRulePolicy, error)
+	// GetForUpdate is Get with a row lock held until the unit of work ends.
+	GetForUpdate(ctx context.Context, site shared.SiteCode) (*rules.WorkRulePolicy, error)
+	// List returns at most f.Limit policies ordered by site bytewise ascending and strictly after
+	// f.After. A filter it cannot serve is repository.ErrInvalidRulePolicyFilter.
+	List(ctx context.Context, f repository.RulePolicyFilter) ([]*rules.WorkRulePolicy, error)
 }
 
 // UnitOfWork runs fn as ONE atomic unit: every port call fn makes with the ctx it is handed

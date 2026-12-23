@@ -139,7 +139,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 	}
 	uow := postgres.NewUnitOfWork(pool)
 	svc := usecases.NewService(usecases.Deps{
-		Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: uow,
+		Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: uow,
 		Clock: system.Clock{}, Ids: system.NewIdGenerator(),
 		// The events a command raises are encoded as CloudEvents and inserted into the outbox in the
 		// same transaction as the write; the relay publishes them afterwards.
