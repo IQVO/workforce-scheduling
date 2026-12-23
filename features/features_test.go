@@ -63,7 +63,8 @@ func newWorld() *world {
 	clock := memory.NewFixedClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
 	svc := usecases.NewService(usecases.Deps{Patterns: store.Patterns(), Shifts: store.Shifts(), Rules: store.RulePolicies(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
 	profiles := usecases.NewProfileService(usecases.ProfileDeps{Profiles: store.Profiles(), UoW: store, Clock: clock, Events: store})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	ruleSvc := usecases.NewRulesService(usecases.RulesDeps{Rules: store.RulePolicies(), UoW: store, Clock: clock, Events: store})
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
 }
 

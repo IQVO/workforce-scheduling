@@ -17,10 +17,12 @@ import (
 // RETRYABLE is the class of every refusal a later request can change; the rest are FINAL. This is the
 // reviewed table: a class moved in the catalogue must move here with its reason.
 // changed because: the work profile adds three refusals a later request can change: a profile registered later, a
-// qualification granted later, a revoke that makes room.
+// qualification granted later, a revoke that makes room; the work rules add two: a policy defined later, and a limit
+// loosened later that lets a long shift in.
 var retryableSlugs = map[string]bool{
 	"not-found": true, "concurrent-update": true, "no-change": true, "pattern-does-not-run": true,
 	"profile-not-found": true, "qualification-not-held": true, "too-many-qualifications": true,
+	"work-rules-not-found": true, "shift-exceeds-site-maximum": true,
 }
 
 func TestOnlyTheRefusalsALaterRequestCanChangeAreRetryable(t *testing.T) {
