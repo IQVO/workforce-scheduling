@@ -291,6 +291,11 @@ func rulesInstantsKeepMicroseconds(t *testing.T, e Env) {
 			t.Fatalf("instants %s and %s, want %s and %s", got.DefinedAt().Format(time.RFC3339Nano), got.UpdatedAt().Format(time.RFC3339Nano),
 				defined.Format(time.RFC3339Nano), later.Format(time.RFC3339Nano))
 		}
+		// A timestamptz keeps the instant, not the zone it was written in: a store hands it back in UTC, whatever
+		// zone the process, the session or the writer is in.
+		if got.DefinedAt().Location() != time.UTC || got.UpdatedAt().Location() != time.UTC {
+			t.Fatalf("instants read back in %v and %v, want UTC", got.DefinedAt().Location(), got.UpdatedAt().Location())
+		}
 	}
 }
 

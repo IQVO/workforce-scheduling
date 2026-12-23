@@ -298,6 +298,42 @@ func TestGetForUpdateBlocksAWriterOfTheSameSiteUntilTheUnitEnds(t *testing.T) {
 	}
 }
 
+// The keyset compares and orders by bytes by itself: the query names the "C" collation again, so the page boundary is
+// a byte comparison even if the column were declared with the database's default collation (which, in a
+// locale such as en_US, sorts a1, A1, aa, b1, B2). The column is changed here to prove the query does not lean on it.
+func TestTheListOrdersByBytesWhateverTheCollationOfTheColumn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	pool := pgtest.NewPool(t)
+	if _, err := pool.Exec(ctx, `ALTER TABLE work_rule_policies ALTER COLUMN site TYPE TEXT COLLATE "default"`); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"b1", "A1", "aa", "B2", "a1"} {
+		if _, err := pool.Exec(ctx, insertRulesSQL, rulesRow(pgx.NamedArgs{"site": s})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := postgres.NewRulePolicyRepo(pool)
+	var got []string
+	var after shared.SiteCode
+	for range 6 {
+		page, err := repo.List(ctx, repository.RulePolicyFilter{After: after, Limit: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, p := range page {
+			got = append(got, p.Site().String())
+		}
+		after = page[len(page)-1].Site()
+	}
+	if want := []string{"A1", "B2", "a1", "aa", "b1"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("paged %v, want the byte order %v", got, want)
+	}
+}
+
 // A first insert of a site that exists is ErrPolicyExists and leaves the transaction usable: the use case then reads
 // the winner's row again in the same unit (the REST edge's idempotency unit owns the transaction), which a unique
 // violation would have aborted.
