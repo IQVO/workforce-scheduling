@@ -511,7 +511,7 @@ func TestTheAsyncAPISchemasRefuseABrokenQualificationPayload(t *testing.T) {
 		t.Fatalf("a grant that does not expire is refused: %v", err)
 	}
 	for _, d := range []map[string]any{asJSONValue(t, grant.Value).(map[string]any)["data"].(map[string]any), asJSONValue(t, open.Value).(map[string]any)["data"].(map[string]any)} {
-		if _, has := d["valid_until"]; has == (d["qualification"] == "pick") {
+		if _, has := d["valid_until"]; has == (d["qualification"] == "Pick-Ünï") {
 			t.Fatalf("valid_until must be present exactly for the qualification with a window: %v", d)
 		}
 	}

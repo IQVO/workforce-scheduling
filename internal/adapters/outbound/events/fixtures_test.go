@@ -75,10 +75,10 @@ func qualificationEvents(t *testing.T) []profile.Event {
 	today := day(t, "2026-12-01")
 	forklift := profile.Qualification{Name: "forklift", ValidFrom: day(t, "2026-12-01"), ValidUntil: day(t, "2027-11-30")}
 	check(t, p.GrantQualification(raisedAt.Add(time.Hour), today, forklift))
-	check(t, p.GrantQualification(raisedAt.Add(2*time.Hour), today, profile.Qualification{Name: "pick", ValidFrom: day(t, "2026-12-01")}))
+	check(t, p.GrantQualification(raisedAt.Add(2*time.Hour), today, profile.Qualification{Name: "Pick-Ünï", ValidFrom: day(t, "2026-12-01")}))
 	forklift.ValidUntil = day(t, "2028-11-30")
 	check(t, p.GrantQualification(raisedAt.Add(3*time.Hour), today, forklift))
-	check(t, p.RevokeQualification(raisedAt.Add(4*time.Hour), "pick"))
+	check(t, p.RevokeQualification(raisedAt.Add(4*time.Hour), "Pick-Ünï"))
 	return p.PullEvents()
 }
 
