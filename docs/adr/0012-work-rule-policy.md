@@ -62,9 +62,13 @@ outbox) and 0011 (the profile slice it follows) and changes none of their rules.
    is not this service. A row that breaks an invariant the CHECKs do not cover (a site with surrounding blanks or a
    control character) restores as `ErrInvalidSnapshot` naming the site.
 9. **`Save(ctx, policy, expected)`** inserts when `expected` is 0 (the unique violation by constraint name is
-   `ErrPolicyExists`, which the use case answers as `ErrConcurrentUpdate`), otherwise updates `WHERE site = $1 AND
-   version = $expected`, with no row affected as `ErrConcurrentUpdate`. Of several first definitions racing, one is
-   created and the others are a change, if they ran after it committed, or a concurrent update.
+   `ErrPolicyExists`), otherwise updates `WHERE site = $1 AND version = $expected`, with no row affected as
+   `ErrConcurrentUpdate`. A request is a full replacement, so a first definition that loses the race to another one
+   is not refused: `SetWorkRules` runs its unit once more, which now finds the winner's row under `GetForUpdate`
+   and applies as a change. Of several first definitions racing, one is `201`; each of the others is `200` (a change
+   over the winner's values, one event each) or `409 no-change` when its values equal the ones it ran after. Only a
+   request that loses the second attempt as well answers `409 concurrent-update` (RETRYABLE), which the row lock of
+   the second unit makes close to impossible.
 10. **`GetForUpdate` locks the row** and `Get` reads it with no lock. The repository contract runs against the twin and
     Postgres, in the default session and in a Tokyo session.
 
@@ -80,7 +84,7 @@ outbox) and 0011 (the profile slice it follows) and changes none of their rules.
     | --- | --- | --- |
     | 404 | `work-rules-not-found` | RETRYABLE: a later request may define it |
     | 409 | `no-change` | RETRYABLE: another request may move the policy |
-    | 409 | `concurrent-update` | RETRYABLE (existing) |
+    | 409 | `concurrent-update` | RETRYABLE (existing): a change that lost the version guard, or a first definition that lost the race twice |
     | 422 | `invalid-work-rules` | FINAL: a function of the request alone |
     | 422 | `shift-exceeds-site-maximum` | RETRYABLE: a later request may loosen the limit or shorten the window |
 
@@ -93,7 +97,9 @@ outbox) and 0011 (the profile slice it follows) and changes none of their rules.
     `dataschema` `urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1`, on the integration topic. The
     Kafka key and the `subject` are the site. The payload is `site`, the five values, `version` and `occurred_at`: the
     full state, so a consumer needs no other read.
-14. **What a consumer does.** Dedupe on `id`; keep the highest `version` per site. A site that has never been
+14. **What a consumer does.** Dedupe on `id`; keep the highest `version` per site. Order by `version`, never by
+    `occurred_at`: a clock behind the previous change is raised to it (point 2), so `occurred_at` never goes back but
+    two versions can share one, and it is equal to the CloudEvents `time`. A site that has never been
     announced has no policy: the calendar's ceiling applies, not a default value. The message is in
     `apis/asyncapi.yaml` with `x-no-consumer-reason`: the scheduler that will read the rest of the values has no handler
     yet.

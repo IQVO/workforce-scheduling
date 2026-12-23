@@ -299,9 +299,10 @@ func TestGetForUpdateBlocksAWriterOfTheSameSiteUntilTheUnitEnds(t *testing.T) {
 }
 
 // Two requests that define the same site for the first time: no row exists to lock, so the primary key
-// orders them. Exactly one creates it; every other is a concurrent update (never a database error), and
-// exactly one policy and one event exist.
-func TestConcurrentFirstDefinitionsOfOneSiteAreOnePolicy(t *testing.T) {
+// orders them. Exactly one creates it; every other runs after it as a change over the winner's row (a request is
+// a full replacement), so none is refused and none is a database error: the values differ, so every request is
+// effective, the version equals the number of writers and each version has its event.
+func TestConcurrentFirstDefinitionsOfOneSiteAreOneCreationAndTheRestChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	for round := range 5 {
@@ -322,21 +323,21 @@ func TestConcurrentFirstDefinitionsOfOneSiteAreOnePolicy(t *testing.T) {
 		wg.Wait()
 		winners := 0
 		for i, err := range errs {
-			switch {
-			case err == nil && created[i]:
+			if err != nil {
+				t.Fatalf("round %d writer %d: %v, want a creation or a change", round, i, err)
+			}
+			if created[i] {
 				winners++
-			case err == nil: // the loser read the winner's committed row and replaced it: a change, not a creation
-			case !errors.Is(err, rules.ErrConcurrentUpdate):
-				t.Fatalf("round %d writer %d: %v, want nil or ErrConcurrentUpdate", round, i, err)
 			}
 		}
-		if winners != 1 || pgtest.Count(t, w.pool, "work_rule_policies") != 1 {
-			t.Fatalf("round %d: %d creations and %d rows, want exactly one of each", round, winners, pgtest.Count(t, w.pool, "work_rule_policies"))
+		got, err := postgres.NewRulePolicyRepo(w.pool).Get(ctx, "WH1")
+		if err != nil {
+			t.Fatal(err)
 		}
 		evs := w.sink.names(t)
-		got, err := postgres.NewRulePolicyRepo(w.pool).Get(ctx, "WH1")
-		if err != nil || len(evs) != int(got.Version()) {
-			t.Fatalf("round %d: %d events for a policy at version %v (%v): one event per committed version", round, len(evs), got.Version(), err)
+		if winners != 1 || pgtest.Count(t, w.pool, "work_rule_policies") != 1 || int(got.Version()) != writers || len(evs) != writers {
+			t.Fatalf("round %d: %d creations, %d rows, version %v, %d events; want 1, 1, %d, %d", round, winners,
+				pgtest.Count(t, w.pool, "work_rule_policies"), got.Version(), len(evs), writers, writers)
 		}
 	}
 }

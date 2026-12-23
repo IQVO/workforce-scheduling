@@ -520,27 +520,27 @@ components:
           type: integer
           minimum: 60
           maximum: 960
-          description: The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar.
+          description: The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar. Enforced today by the shift calendar.
         min_rest_minutes:
           type: integer
           minimum: 0
           maximum: 2880
-          description: The shortest rest between two shifts of one associate, in minutes.
+          description: The shortest rest between two shifts of one associate, in minutes. Published for the scheduler that will enforce it; no component enforces it yet.
         max_weekly_minutes:
           type: integer
           minimum: 60
           maximum: 10080
-          description: The most minutes one associate works in a week. Never below `max_shift_minutes`.
+          description: The most minutes one associate works in a week. Never below `max_shift_minutes`. Published for the scheduler that will enforce it; no component enforces it yet.
         max_consecutive_days:
           type: integer
           minimum: 1
           maximum: 31
-          description: The most days in a row one associate works.
+          description: The most days in a row one associate works. Published for the scheduler that will enforce it; no component enforces it yet.
         publish_notice_days:
           type: integer
           minimum: 0
           maximum: 60
-          description: How many days ahead a schedule must be published.
+          description: How many days ahead a schedule must be published. Published for the scheduler that will enforce it; no component enforces it yet.
         version:
           type: integer
           minimum: 1
@@ -548,7 +548,7 @@ components:
         occurred_at:
           type: string
           format: date-time
-          description: When the command was received (UTC); equal to the CloudEvents time.
+          description: "When the command was received (UTC), never earlier than the occurred_at of the previous version of the site (a clock behind it is raised to it); equal to the CloudEvents time. Order by version, not by this instant."
     ShiftScheduledEvent:
       type: object
       description: The CloudEvents 1.0 envelope of ShiftScheduled.

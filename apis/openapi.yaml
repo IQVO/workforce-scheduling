@@ -26,7 +26,8 @@ info:
     are `422 shift-exceeds-site-maximum`. Defining or redefining a pattern is not judged (the policy can change after
     the pattern; the check bites when a shift is scheduled), and a tighter policy never touches the shifts already
     scheduled. A policy is replaced, never removed: there is no DELETE. Every definition and change raises
-    `WorkRulePolicyChanged`.
+    `WorkRulePolicyChanged`. Only the longest shift is enforced today (by the shift calendar); the other four values
+    are stored, served and published, and are enforced by no component yet.
 
     Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
@@ -56,7 +57,7 @@ tags:
   - name: Work profiles
     description: The work profile of an associate, its contract and the qualifications it holds with their dates.
   - name: Work rules
-    description: "The work rule policy of a site: the limits the scheduler enforces, of which the longest shift narrows the shift calendar."
+    description: "The work rule policy of a site. Today only max_shift_minutes is enforced (by the shift calendar); the other four values are stored, served and published and are enforced by no component yet."
   - name: Health
     description: Liveness, readiness and metrics probes.
 
@@ -594,10 +595,14 @@ paths:
         leaves out is `422 invalid-work-rules`, which names every offending field. The longest shift is 60 to 960
         minutes (never above the 16 hour calendar ceiling), the rest 0 to 2880, the weekly cap 60 to 10080 and not
         below the longest shift, the days in a row 1 to 31 and the publication notice 0 to 60 days. Values equal to
-        the stored ones are `409 no-change` (RETRYABLE) and raise nothing. Two first definitions racing: one is `201`,
-        the other `409 concurrent-update` (RETRYABLE) or a change if it ran after the first committed. Raises
-        `WorkRulePolicyChanged` (the first definition and every change are the same event). A tighter policy does not
-        touch the shifts already scheduled; it applies to the shifts created, scheduled or rescheduled after it.
+        the stored ones are `409 no-change` (RETRYABLE) and raise nothing. Two first definitions racing: one is `201`
+        and the other runs after it as a change, so it is `200` (or `409 no-change` when its values equal the
+        winner's); `409 concurrent-update` (RETRYABLE) is left for the rare request that loses that second attempt
+        too. Raises `WorkRulePolicyChanged` (the first definition and every change are the same event).
+
+        Only `max_shift_minutes` is enforced today, by the shift calendar: a tighter limit does not touch the shifts
+        already scheduled and applies to the shifts created, scheduled or rescheduled after it. The other four values
+        are stored, served and published, and are enforced by no component yet.
         Requires an `Idempotency-Key`.
       tags: [Work rules]
       parameters:
@@ -1250,7 +1255,8 @@ components:
     WorkRulesConflict:
       description: |
         A conflict. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another request wrote the
-        policy first), `no-change` (RETRYABLE: the site already has those values; nothing is raised).
+        policy between this request's read and its write, twice in a row), `no-change` (RETRYABLE: the site already has
+        those values; nothing is raised).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -1575,21 +1581,21 @@ components:
       additionalProperties: false
       required: [max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days]
       properties:
-        max_shift_minutes: { type: integer, minimum: 60, maximum: 960, description: The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar. }
-        min_rest_minutes: { type: integer, minimum: 0, maximum: 2880, description: The shortest rest between two shifts of one associate, in minutes. }
-        max_weekly_minutes: { type: integer, minimum: 60, maximum: 10080, description: The most minutes one associate works in a week. Never below `max_shift_minutes`. }
-        max_consecutive_days: { type: integer, minimum: 1, maximum: 31, description: The most days in a row one associate works. }
-        publish_notice_days: { type: integer, minimum: 0, maximum: 60, description: How many days ahead a schedule must be published. }
+        max_shift_minutes: { type: integer, minimum: 60, maximum: 960, description: "The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar. Enforced today: the shift calendar refuses a longer window." }
+        min_rest_minutes: { type: integer, minimum: 0, maximum: 2880, description: "The shortest rest between two shifts of one associate, in minutes. Stored, served and published; enforced by no component yet." }
+        max_weekly_minutes: { type: integer, minimum: 60, maximum: 10080, description: "The most minutes one associate works in a week. Never below `max_shift_minutes`. Stored, served and published; enforced by no component yet." }
+        max_consecutive_days: { type: integer, minimum: 1, maximum: 31, description: "The most days in a row one associate works. Stored, served and published; enforced by no component yet." }
+        publish_notice_days: { type: integer, minimum: 0, maximum: 60, description: "How many days ahead a schedule must be published. Stored, served and published; enforced by no component yet." }
     WorkRules:
       type: object
       required: [site, max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days, version, defined_at, updated_at]
       properties:
         site: { type: string }
-        max_shift_minutes: { type: integer }
-        min_rest_minutes: { type: integer }
-        max_weekly_minutes: { type: integer }
-        max_consecutive_days: { type: integer }
-        publish_notice_days: { type: integer }
+        max_shift_minutes: { type: integer, description: "Enforced today by the shift calendar." }
+        min_rest_minutes: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        max_weekly_minutes: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        max_consecutive_days: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        publish_notice_days: { type: integer, description: "Stored, served and published; enforced by no component yet." }
         version: { type: integer, format: int64, description: Starts at 1 and grows by one with every effective change. }
         defined_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

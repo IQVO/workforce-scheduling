@@ -188,64 +188,74 @@ func TestAPolicyEventIsWrittenIfAndOnlyIfTheCommitHappens(t *testing.T) {
 	}
 }
 
-// Parallel first definitions of one site with distinct keys: exactly one is 201, the others are a replacement
-// that ran after it (200) or a concurrent update (409, retryable); the rows are as many as the versions and
-// never a database error. Parallel requests with ONE key are one run and replays.
-func TestParallelFirstDefinitionsOfOneSiteAreOneCreation(t *testing.T) {
-	b := boot(t, pgtest.EmptyURL(t), map[string]string{"KAFKA_BROKERS": "127.0.0.1:1"})
-	pool := b.outboxPool()
-	const racers = 8
+// racePuts sends n PUTs of the work rules of site WH1 at once, request i with the key keyOf(i) and the body bodyOf(i), and
+// returns the status of each.
+func (b *booted) racePuts(n int, keyOf func(i int) string, bodyOf func(i int) string) []int {
 	var wg sync.WaitGroup
-	codes := make([]int, racers)
-	for i := range racers {
+	codes := make([]int, n)
+	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i], _, _ = b.call("PUT", "/sites/WH1/work-rules", fmt.Sprintf("race-%d", i), ruleDoc(60+i, 14))
+			codes[i], _, _ = b.call("PUT", "/sites/WH1/work-rules", keyOf(i), bodyOf(i))
 		}()
 	}
 	wg.Wait()
-	created, committed := 0, 0
-	for i, c := range codes {
-		switch c {
-		case http.StatusCreated:
-			created++
-			committed++
-		case http.StatusOK:
-			committed++
-		case http.StatusConflict: // concurrent-update: the loser of the insert
-		default:
-			t.Errorf("racer %d answered %d", i, c)
-		}
+	return codes
+}
+
+func tally(codes []int) map[int]int {
+	out := map[int]int{}
+	for _, c := range codes {
+		out[c]++
 	}
-	if created != 1 {
-		t.Fatalf("%d racers created the policy (codes %v), want exactly 1", created, codes)
+	return out
+}
+
+const racers = 8
+
+// Parallel first definitions of one site with distinct keys and values: exactly one is 201 and every other ran after it
+// as a change (200), never a concurrent update; the rows are as many as the versions and the answers.
+func TestParallelFirstDefinitionsOfOneSiteAreOneCreationAndTheRestChanges(t *testing.T) {
+	b := boot(t, pgtest.EmptyURL(t), map[string]string{"KAFKA_BROKERS": "127.0.0.1:1"})
+	codes := b.racePuts(racers, func(i int) string { return fmt.Sprintf("race-%d", i) }, func(i int) string { return ruleDoc(60+i, 14) })
+	if got := tally(codes); got[http.StatusCreated] != 1 || got[http.StatusOK] != racers-1 {
+		t.Fatalf("answers %v, want one 201 and %d 200", got, racers-1)
 	}
 	var version int
-	if err := pool.QueryRow(t.Context(), `SELECT version FROM work_rule_policies WHERE site = 'WH1'`).Scan(&version); err != nil {
+	if err := b.outboxPool().QueryRow(t.Context(), `SELECT version FROM work_rule_policies WHERE site = 'WH1'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if rows := count(t, pool, `SELECT count(*) FROM outbox_events`); rows != committed || version != committed {
-		t.Fatalf("outbox rows %d, policy version %d, committed answers %d: one row per commit", rows, version, committed)
+	if rows := count(t, b.outboxPool(), `SELECT count(*) FROM outbox_events`); rows != racers || version != racers {
+		t.Fatalf("outbox rows %d, policy version %d, successful answers %d: one row per commit", rows, version, racers)
 	}
+}
 
-	// one key, many copies: one run, the rest replays
-	b2 := boot(t, pgtest.EmptyURL(t), map[string]string{"KAFKA_BROKERS": "127.0.0.1:1"})
-	pool2 := b2.outboxPool()
-	for i := range racers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			codes[i], _, _ = b2.call("PUT", "/sites/WH1/work-rules", "one-key", ruleDoc(480, 14))
-		}()
+// With the very same values under distinct keys the others have nothing to change: one 201, the rest 409 no-change, and
+// only the creation raises an event.
+func TestParallelFirstDefinitionsWithTheSameValuesAreOneCreationAndNoChanges(t *testing.T) {
+	b := boot(t, pgtest.EmptyURL(t), map[string]string{"KAFKA_BROKERS": "127.0.0.1:1"})
+	codes := b.racePuts(racers, func(i int) string { return fmt.Sprintf("same-%d", i) }, func(int) string { return ruleDoc(480, 14) })
+	if got := tally(codes); got[http.StatusCreated] != 1 || got[http.StatusConflict] != racers-1 {
+		t.Fatalf("answers %v, want one 201 and %d 409", got, racers-1)
 	}
-	wg.Wait()
-	for i, c := range codes {
-		if c != http.StatusCreated {
-			t.Errorf("copy %d answered %d, want 201 (the run or a replay)", i, c)
-		}
+	if n := count(t, b.outboxPool(), `SELECT count(*) FROM outbox_events`); n != 1 {
+		t.Fatalf("outbox rows = %d, want one", n)
 	}
-	if n := count(t, pool2, `SELECT count(*) FROM outbox_events`); n != 1 {
+	if code, _, body := b.call("PUT", "/sites/WH1/work-rules", "same-again", ruleDoc(480, 14)); code != 409 || asMap(t, body)["type"] !=
+		"https://errors.workforce-scheduling.warehouse-systems.dev/no-change" {
+		t.Fatalf("the same values again = %d %s, want 409 no-change", code, body)
+	}
+}
+
+// One key, many copies: one run, the rest replays.
+func TestParallelCopiesOfOneWorkRulesRequestAreOneRunAndReplays(t *testing.T) {
+	b := boot(t, pgtest.EmptyURL(t), map[string]string{"KAFKA_BROKERS": "127.0.0.1:1"})
+	codes := b.racePuts(racers, func(int) string { return "one-key" }, func(int) string { return ruleDoc(480, 14) })
+	if got := tally(codes); got[http.StatusCreated] != racers {
+		t.Fatalf("answers %v, want %d 201 (the run or a replay)", got, racers)
+	}
+	if n := count(t, b.outboxPool(), `SELECT count(*) FROM outbox_events`); n != 1 {
 		t.Fatalf("outbox rows = %d, want one", n)
 	}
 }

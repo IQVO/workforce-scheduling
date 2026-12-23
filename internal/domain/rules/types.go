@@ -53,8 +53,8 @@ var (
 	// ErrInvalidSnapshot is returned when a snapshot breaks an invariant of the aggregate.
 	ErrInvalidSnapshot = errors.New("invalid snapshot")
 	// ErrPolicyExists is returned by a repository that is asked to insert a second policy for a
-	// site. The use case that defines or changes a policy never surfaces it: it reads the policy
-	// under lock first and a lost race is ErrConcurrentUpdate.
+	// site. The use case that defines or changes a policy answers it by running once more as a
+	// change over the winner's row; only a second loss is ErrConcurrentUpdate.
 	ErrPolicyExists = errors.New("a work rule policy for that site already exists")
 	// ErrConcurrentUpdate is returned by a repository when a save is based on a version that is no
 	// longer the stored one: another writer got there first. It is the very value the calendar

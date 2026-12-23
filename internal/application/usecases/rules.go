@@ -74,13 +74,32 @@ func (e rulesMissing) Unwrap() []error { return []error{ErrRulesNotFound, ports.
 
 // SetWorkRules defines the policy of a site when it has none and replaces it when it has one, in
 // one unit of work. created says which of the two happened. Rules equal to the stored ones are
-// rules.ErrNoChange. A second first definition racing this one is shared.ErrConcurrentUpdate.
-func (s *RulesService) SetWorkRules(ctx context.Context, cmd SetWorkRulesCmd) (v views.WorkRulesView, created bool, err error) {
+// rules.ErrNoChange. A first definition that loses the race to another one (the row appears between
+// its read and its insert) is applied once more as a change: a request is a full replacement, so
+// running after the winner is a valid order, and its answer is 200 or ErrNoChange. Only when that
+// second unit also loses is the answer shared.ErrConcurrentUpdate.
+func (s *RulesService) SetWorkRules(ctx context.Context, cmd SetWorkRulesCmd) (views.WorkRulesView, bool, error) {
 	site, err := shared.NewSiteCode(cmd.Site)
 	if err != nil {
 		return views.WorkRulesView{}, false, err
 	}
 	now := s.d.Clock.Now()
+	v, created, err := s.setOnce(ctx, site, cmd, now)
+	if errors.Is(err, rules.ErrPolicyExists) {
+		v, created, err = s.setOnce(ctx, site, cmd, now)
+		if errors.Is(err, rules.ErrPolicyExists) {
+			err = rules.ErrConcurrentUpdate
+		}
+	}
+	if err != nil {
+		return views.WorkRulesView{}, false, err
+	}
+	return v, created, nil
+}
+
+// setOnce is one unit of work of SetWorkRules. A lost first definition ends it in rules.ErrPolicyExists,
+// with nothing saved or appended.
+func (s *RulesService) setOnce(ctx context.Context, site shared.SiteCode, cmd SetWorkRulesCmd, now time.Time) (v views.WorkRulesView, created bool, err error) {
 	err = s.d.UoW.Do(ctx, func(ctx context.Context) error {
 		created = false // a retried unit starts over
 		p, err := s.d.Rules.GetForUpdate(ctx, site)
@@ -101,20 +120,14 @@ func (s *RulesService) SetWorkRules(ctx context.Context, cmd SetWorkRulesCmd) (v
 		v = toRulesView(p)
 		return s.save(ctx, p, loaded)
 	})
-	if err != nil {
-		return views.WorkRulesView{}, false, err
-	}
-	return v, created, nil
+	return v, created, err
 }
 
 // save saves the policy over the version the caller loaded (0 for a new one) and appends the event
-// it raised, both inside the caller's unit of work. A first definition that lost the race to
-// another one is a concurrent update, not an "exists": the caller sent a full replacement.
+// it raised, both inside the caller's unit of work. rules.ErrPolicyExists, the lost first definition,
+// is returned as it is for SetWorkRules to decide.
 func (s *RulesService) save(ctx context.Context, p *rules.WorkRulePolicy, loaded int64) error {
 	if err := s.d.Rules.Save(ctx, p, loaded); err != nil {
-		if errors.Is(err, rules.ErrPolicyExists) {
-			return rules.ErrConcurrentUpdate
-		}
 		return err
 	}
 	evs := make([]calendar.Event, 0, 1)
