@@ -212,8 +212,10 @@ func domainPackages(t *testing.T) []string {
 			out = append(out, e.Name())
 		}
 	}
-	if len(out) < 4 {
-		t.Fatalf("the domain packages read from disk are %v: the sensor lost its way", out)
+	// The directories are named, not counted: a lost directory fails, and so does a new one, whose events
+	// then need an encoder (encoder.go), an AsyncAPI message and the count in TestEveryDomainEventHasAnEncoder.
+	if want := []string{"calendar", "profile", "rules", "shared"}; !reflect.DeepEqual(out, want) {
+		t.Fatalf("the domain packages read from disk are %v, want %v: a new aggregate package needs its events encoded and named here", out, want)
 	}
 	return out
 }
@@ -254,7 +256,7 @@ func receiverName(e ast.Expr) string {
 func TestEveryDomainEventHasAnEncoder(t *testing.T) {
 	declared := domainEventNames(t)
 	if len(declared) != 5 {
-		t.Fatalf("found %v: the scan of the domain packages is looking in the wrong place", declared)
+		t.Fatalf("found %v, the test pins 5 events: a new event needs an encoder (encoder.go), an AsyncAPI message and this count", declared)
 	}
 	if got := events.EncodedEventNames(); !reflect.DeepEqual(got, declared) {
 		t.Fatalf("encoders for %v, domain declares %v", got, declared)
