@@ -30,7 +30,7 @@ func RunProfileRepoContract(t *testing.T, f Factory) {
 		"profile-qualified-window-edges": profileQualifiedWindowEdges, "profile-qualified-name-exact": profileQualifiedNameExact,
 		"profile-invalid-filters": profileInvalidFilters, "profile-unit-of-work-rollback": profileRollback,
 		"profile-concurrent-same-id": profileConcurrentSameId, "profile-concurrent-stale-updates": profileConcurrentStale,
-		"profile-concurrent-locked-updates": profileConcurrentLocked,
+		"profile-concurrent-locked-updates": profileConcurrentLocked, "profile-insert-keeps-qualifications": profileInsertKeepsQualifications,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
@@ -130,6 +130,28 @@ func profileRoundTrip(t *testing.T, e Env) {
 			if pending := got.PullEvents(); len(pending) != 0 {
 				t.Fatalf("a loaded profile carries %d pending events", len(pending))
 			}
+		}
+	}
+}
+
+// A profile that already holds qualifications and is saved as a first insert comes back with all of them: the
+// insert writes the qualification rows too, not only the profile row (an import would do this).
+func profileInsertKeepsQualifications(t *testing.T, e Env) {
+	ctx := context.Background()
+	p, err := profile.Restore(profile.Snapshot{
+		AssociateId: string(profileAssociate(7)), HomeSite: "WH1", Employment: "EMPLOYEE", ContractedWeeklyMinutes: 60, Version: 3,
+		Qualifications: []profile.QualificationSnapshot{
+			{Name: "pick", ValidFrom: "2026-12-01"}, {Name: "pack", ValidFrom: "2026-12-01", ValidUntil: "2027-01-01"},
+		},
+		RegisteredAt: created, UpdatedAt: created,
+	})
+	must(t, err)
+	saveProfile(t, e, p)
+	for name, load := range map[string]func(context.Context, shared.AssociateId) (*profile.WorkProfile, error){"Get": e.Profiles.Get, "GetForUpdate": e.Profiles.GetForUpdate} {
+		got, err := load(ctx, profileAssociate(7))
+		must(t, err)
+		if diff := profileDiff(got, p); diff != "" || len(got.Qualifications()) != 2 {
+			t.Fatalf("%s after an insert of a profile with two qualifications: %d stored, %s", name, len(got.Qualifications()), diff)
 		}
 	}
 }
