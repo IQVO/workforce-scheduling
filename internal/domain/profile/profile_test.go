@@ -2,10 +2,12 @@ package profile_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -201,5 +203,16 @@ func TestSentinelMessages(t *testing.T) {
 	}
 	if errors.Is(profile.ErrProfileExists, profile.ErrConcurrentUpdate) || errors.Is(profile.ErrConcurrentUpdate, profile.ErrProfileExists) {
 		t.Error("the two repository sentinels must be distinct")
+	}
+}
+
+// The calendar and the profile return one value, so the HTTP error table and the replay class that
+// map the calendar's cover the profile's with no row of their own.
+func TestErrConcurrentUpdateIsOneSentinel(t *testing.T) {
+	if profile.ErrConcurrentUpdate != calendar.ErrConcurrentUpdate || profile.ErrConcurrentUpdate != shared.ErrConcurrentUpdate {
+		t.Fatal("profile, calendar and shared must hold the same ErrConcurrentUpdate value")
+	}
+	if !errors.Is(profile.ErrConcurrentUpdate, calendar.ErrConcurrentUpdate) || !errors.Is(fmt.Errorf("save: %w", calendar.ErrConcurrentUpdate), profile.ErrConcurrentUpdate) {
+		t.Fatal("errors.Is must see through a wrap in both directions")
 	}
 }

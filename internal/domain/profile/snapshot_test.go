@@ -75,6 +75,7 @@ func TestRestoreRefusals(t *testing.T) {
 		{"negative version", func(s *profile.Snapshot) { s.Version = -3 }, nil},
 		{"no registration time", func(s *profile.Snapshot) { s.RegisteredAt = time.Time{} }, nil},
 		{"no update time", func(s *profile.Snapshot) { s.UpdatedAt = time.Time{} }, nil},
+		{"updated before registered", func(s *profile.Snapshot) { s.UpdatedAt = s.RegisteredAt.Add(-time.Nanosecond) }, nil},
 		{"duplicate names", func(s *profile.Snapshot) { s.Qualifications = append(s.Qualifications, s.Qualifications[0]) }, nil},
 		{"bad qualification name", func(s *profile.Snapshot) { s.Qualifications[0].Name = " Forklift" }, shared.ErrInvalidQualificationName},
 		{"bad start text", func(s *profile.Snapshot) { s.Qualifications[0].ValidFrom = "" }, shared.ErrInvalidLocalDate},
@@ -111,6 +112,11 @@ func TestRestoreAcceptsTheBoundaries(t *testing.T) {
 	snap.ContractedWeeklyMinutes = 0
 	if _, err := profile.Restore(snap); err != nil {
 		t.Errorf("0 minutes: %v", err)
+	}
+	snap = registered(t).Snapshot()
+	snap.UpdatedAt = snap.RegisteredAt
+	if _, err := profile.Restore(snap); err != nil {
+		t.Errorf("updated at the instant of registration: %v", err)
 	}
 	snap = withQualifications(t, 1).Snapshot()
 	snap.Qualifications[0].ValidUntil = snap.Qualifications[0].ValidFrom

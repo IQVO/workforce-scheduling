@@ -87,3 +87,17 @@ func TestLocalDateIsZero(t *testing.T) {
 		}
 	}
 }
+
+// No Unicode normalisation happens anywhere: the precomposed and the decomposed spelling of one
+// word are two names (and two associate ids), both valid, so a consumer that compares exactly sees
+// what was written.
+func TestOpaqueTokensAreNotNormalised(t *testing.T) {
+	const nfc, nfd = "caf\u00e9", "cafe\u0301"
+	for _, tk := range tokens() {
+		a, errA := tk.build(nfc)
+		b, errB := tk.build(nfd)
+		if errA != nil || errB != nil || a == b || a != nfc || b != nfd || !tk.valid(a) || !tk.valid(b) {
+			t.Errorf("%s: NFC %q (%v) and NFD %q (%v) must stay two distinct valid values", tk.name, a, errA, b, errB)
+		}
+	}
+}

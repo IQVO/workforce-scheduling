@@ -59,8 +59,9 @@ var (
 	// registers one, and by a repository that is asked to insert a second one.
 	ErrProfileExists = errors.New("a work profile for that associate already exists")
 	// ErrConcurrentUpdate is returned by a repository when a save is based on a version that is no
-	// longer the stored one: another writer got there first.
-	ErrConcurrentUpdate = errors.New("the record was changed by another request")
+	// longer the stored one: another writer got there first. It is the very value the calendar
+	// returns (shared.ErrConcurrentUpdate).
+	ErrConcurrentUpdate = shared.ErrConcurrentUpdate
 )
 
 // Contract is the part of a profile that describes the engagement: the home site, the employment
