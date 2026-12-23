@@ -65,13 +65,16 @@ event envelope" under docs/docs/adr/.
 ### Published types
 
 `warehouse.workforce-scheduling.events` (integration), built and golden-tested (ADR 0009). One message per event; the
-Kafka key and the CloudEvents `subject` are the `scheduled_shift_id`; `dataschema` is
+Kafka key and the CloudEvents `subject` are the id of the aggregate (the `scheduled_shift_id` of a shift, the
+`associate_id` of a work profile); `dataschema` is
 `urn:warehouse:workforce-scheduling:events:<EventName>:v1`. The analytics topic carries no calendar fact (ADR 0003).
 
 | `type` | raised when |
 | --- | --- |
 | `com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled` | a shift is scheduled, and again after every change to its window or breaks (the full state; keep the highest `version`) |
 | `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled` | a shift is cancelled |
+| `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` | a qualification is granted or renewed (its window, `valid_until` omitted when it never ends; keep the highest `version` per associate and name) |
+| `com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked` | a qualification is revoked (no window; a revoke that arrives first is a tombstone). Registering a profile and changing its contract raise nothing, so versions are not consecutive (ADR 0011) |
 
 A new domain event needs, in the same change: an encoder in `internal/adapters/outbound/events`, a golden envelope, its
 schema and message in `apis/asyncapi.yaml`, and a row here; `TestEveryDomainEventHasAnEncoder` and the AsyncAPI drift

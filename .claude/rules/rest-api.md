@@ -20,7 +20,19 @@ Routes, kept in sync with `apis/openapi.yaml` (`TestRoutesAndSpecAgree` fails on
 - `GET /scheduled-shifts/{id}` -> `GetShift`
 - `POST /scheduled-shifts/{id}/reschedules` -> `RescheduleShift`
 - `POST /scheduled-shifts/{id}/cancellations` -> `CancelShift`
+- `POST /work-profiles` -> `RegisterProfile`
+- `GET /work-profiles` -> `ListProfiles` (`site`, `employment`, `qualified_for` with `on`, `limit`, `cursor`)
+- `GET /work-profiles/{associate_id}` -> `GetProfile`
+- `PUT /work-profiles/{associate_id}/contract` -> `ChangeProfileContract`
+- `POST /work-profiles/{associate_id}/qualifications` -> `GrantQualification` (201 new, 200 renewed; the name is in the
+  body, never in a path)
+- `POST /work-profiles/{associate_id}/qualification-revocations` -> `RevokeQualification`
 - `GET /healthz`, `GET /readyz`, `GET /metrics`
+
+Profile problems (ADR 0011): 404 `profile-not-found`; 409 `profile-exists`, `qualification-not-held`,
+`too-many-qualifications` (the detail counts the expired ones), `no-change`; 422 the domain's value refusals. No
+`DELETE`: erasure is an owner decision. `404 profile-not-found`, `qualification-not-held`, `too-many-qualifications` and
+`no-change` are RETRYABLE; `profile-exists` and the 422s are FINAL.
 
 ## Conventions
 

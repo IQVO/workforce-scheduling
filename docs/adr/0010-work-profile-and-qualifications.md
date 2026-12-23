@@ -120,7 +120,7 @@ start from the port and the contract written here.
     pages, every filter, a listed row carrying every qualification, the qualified-on-a-day filter at the first and
     the last day of a window and one-day windows, qualification names compared exactly, the invalid filters, the
     rollback of a failed unit of work and racing writers (one insert wins, one stale update wins, locked updates all
-    succeed). The suite is called beside `Run` today; the Postgres task moves it into `Run` (see the consequences).
+    succeed). The suite runs inside `Run` (ADR 0011).
 
 ## Consequences
 
@@ -142,9 +142,8 @@ start from the port and the contract written here.
   `WHERE associate_id = $1 AND version = $expected` with zero rows affected as `profile.ErrConcurrentUpdate`;
   (5) instants are `timestamptz`, never truncated below microseconds; (6) the migration is part of the unshipped
   set, edited in place if develop does not carry it yet.
-- The next changes also add the REST resources with their replay classes (the refused 65th qualification should name
-  how many entries are expired, so a client knows to revoke; no DELETE route exists, see decision 11), and the two
-  events with their encoders and AsyncAPI messages.
+- The REST resources with their replay classes, the Postgres adapter that fulfils the carries above and the two
+  events with their encoders and AsyncAPI messages are ADR 0011.
 
 ## Related
 
