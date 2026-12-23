@@ -298,6 +298,43 @@ func TestGetForUpdateBlocksAWriterOfTheSameSiteUntilTheUnitEnds(t *testing.T) {
 	}
 }
 
+// A first insert of a site that exists is ErrPolicyExists and leaves the transaction usable: the use case then reads
+// the winner's row again in the same unit (the REST edge's idempotency unit owns the transaction), which a unique
+// violation would have aborted.
+func TestALostFirstInsertLeavesTheTransactionUsable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	w := newRulesWired(t)
+	if _, _, err := w.svc.SetWorkRules(ctx, ruleCmd("WH1", 600)); err != nil {
+		t.Fatal(err)
+	}
+	repo := postgres.NewRulePolicyRepo(w.pool)
+	site, err := shared.NewSiteCode("WH1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := rules.Define(site, rules.Rules{MaxShiftMinutes: 480, MinRestMinutes: 660, MaxWeeklyMinutes: 2880, MaxConsecutiveDays: 6, PublishNoticeDays: 14}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = postgres.NewUnitOfWork(w.pool).Do(ctx, func(ctx context.Context) error {
+		if err := repo.Save(ctx, other, 0); !errors.Is(err, rules.ErrPolicyExists) {
+			return fmt.Errorf("a second insert of the site: %v, want ErrPolicyExists", err)
+		}
+		got, err := repo.GetForUpdate(ctx, "WH1")
+		if err != nil {
+			return fmt.Errorf("a read in the same transaction after the lost insert: %w", err)
+		}
+		if got.MaxShiftMinutes() != 600 {
+			return fmt.Errorf("the lost insert overwrote the winner's row: %d", got.MaxShiftMinutes())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Two requests that define the same site for the first time: no row exists to lock, so the primary key
 // orders them. Exactly one creates it; every other runs after it as a change over the winner's row (a request is
 // a full replacement), so none is refused and none is a database error: the values differ, so every request is

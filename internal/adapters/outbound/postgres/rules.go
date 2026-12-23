@@ -14,9 +14,6 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
-// rulePolicyPrimaryKey is the constraint a second insert of one site violates (migration 0005).
-const rulePolicyPrimaryKey = "work_rule_policies_pkey"
-
 // RulePolicyRepo is the pgx-backed ports.RulePolicyRepo over work_rule_policies.
 type RulePolicyRepo struct {
 	pool *pgxpool.Pool
@@ -33,14 +30,26 @@ const rulePolicyColumns = `site, max_shift_minutes, min_rest_minutes, max_weekly
 // still holding that version. A stored site on insert is rules.ErrPolicyExists; a version that moved, or a
 // row that is not there, on update is rules.ErrConcurrentUpdate. The instants are stored as given:
 // timestamptz keeps microseconds.
+//
+// The insert is ON CONFLICT DO NOTHING, not a unique violation caught afterwards: a violation aborts the
+// transaction, and the use case answers a lost first definition by reading the winner's row again in the SAME
+// transaction (the REST edge's idempotency unit owns it), which an aborted one would refuse. A concurrent
+// insert of the same site waits for the other's commit and then does nothing.
 func (r *RulePolicyRepo) Save(ctx context.Context, p *rules.WorkRulePolicy, expectedVersion int64) error {
 	snap := p.Snapshot()
 	q := queryFor(ctx, r.pool)
 	if expectedVersion == 0 {
-		_, err := q.Exec(ctx, `INSERT INTO work_rule_policies (`+rulePolicyColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		tag, err := q.Exec(ctx, `INSERT INTO work_rule_policies (`+rulePolicyColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (site) DO NOTHING`,
 			snap.Site, snap.MaxShiftMinutes, snap.MinRestMinutes, snap.MaxWeeklyMinutes, snap.MaxConsecutiveDays, snap.PublishNoticeDays,
 			snap.Version, snap.DefinedAt, snap.UpdatedAt)
-		return mapRulePolicyInsert(err, snap.Site)
+		if err != nil {
+			return fmt.Errorf("insert work rule policy %s: %w", snap.Site, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return rules.ErrPolicyExists
+		}
+		return nil
 	}
 	tag, err := q.Exec(ctx, `UPDATE work_rule_policies SET max_shift_minutes = $2, min_rest_minutes = $3, max_weekly_minutes = $4,
 			max_consecutive_days = $5, publish_notice_days = $6, version = $7, updated_at = $8
@@ -54,21 +63,6 @@ func (r *RulePolicyRepo) Save(ctx context.Context, p *rules.WorkRulePolicy, expe
 		return rules.ErrConcurrentUpdate
 	}
 	return nil
-}
-
-// mapRulePolicyInsert turns the unique violation of the insert into the sentinel of the port.
-func mapRulePolicyInsert(err error, site string) error {
-	switch violatedConstraint(err) {
-	case "":
-		if err != nil {
-			return fmt.Errorf("insert work rule policy %s: %w", site, err)
-		}
-		return nil
-	case rulePolicyPrimaryKey:
-		return rules.ErrPolicyExists
-	default:
-		return fmt.Errorf("insert work rule policy %s: %w", site, err)
-	}
 }
 
 // Get implements ports.RulePolicyRepo: a plain read, no lock.
