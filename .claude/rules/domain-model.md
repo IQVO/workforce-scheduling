@@ -13,6 +13,18 @@
 - **ReasonCode**: an upper-case code that explains a decision; never free text.
 - **LocalDate / TimeOfDay**: a calendar day and a wall-clock time with no zone inside; the zone belongs to the pattern.
 - **Window**: the start and end instants of one shift, each with its zone offset.
+- **WorkProfile**: the work profile of one associate: home site, employment type, contracted weekly minutes, the end
+  of an agency engagement and the qualifications held. Identity is the `AssociateId`.
+- **AssociateId**: an opaque id, 1 to 64 bytes of valid UTF-8, trimmed, no control character, case preserved; a
+  producer sends an id that passes this as it is. No name, contact data, pay or free text enters the
+  profile.
+- **Qualification**: a name with `valid_from` and an optional `valid_until`, both days inclusive. **QualificationName**
+  is the certification string of workforce-management: case preserved, compared exactly, never case-folded or
+  Unicode-normalised (`caf\u00e9` and `cafe\u0301` are two names). The gate there wants a path family's lower-case
+  catalogue `matchPrefix` (`pick`), resolved case-insensitively from the path id and matched exactly; the catalogue
+  owner is process-path-management, the gate's owner workforce-management, and this context knows neither. A grant
+  of `Pick` never qualifies anyone for the pick path.
+- **EmploymentType**: `EMPLOYEE` or `AGENCY`.
 
 ## Aggregates
 
@@ -30,6 +42,16 @@
 - Break rules (`ValidateBreaks`): at most 4, each 5 to 240 minutes, offset at or after the start, ending inside the
   shift, strictly ordered with a gap, and shorter than the shift in total.
 
+- **WorkProfile** (`internal/domain/profile`, ADR 0010): contracted weekly minutes 0 to 4200; an `AGENCY` profile has
+  an engagement end date and an `EMPLOYEE` profile has none; at most 64 qualifications, expired ones included; a
+  qualification's window may not end before it starts. `Register` makes version 1 (no event). `ChangeContract`
+  replaces the four contract fields (no event). `GrantQualification` adds a name, or renews its window when it is held
+  with another one, and refuses a window that ended before the day of the grant (`ErrQualificationExpired`), the same
+  window (`ErrNoChange`) and a 65th name (`ErrTooManyQualifications`). `RevokeQualification` removes a name
+  (`ErrQualificationNotHeld`). `Holds(name, on)` and `QualifiedOn(on)` read the dates: expiry is derived, never an
+  event or a job. Every effective command adds one to the version; every refused command changes nothing; every
+  command takes `now` and the aggregate never reads a clock.
+
 ## Domain events
 
 - `ShiftScheduled` (`ScheduledShiftId, Site, Date, Code, Start, End, Breaks, PatternVersion, Version, OccurredAt`):
@@ -38,15 +60,26 @@
 - `ShiftCancelled` (`ScheduledShiftId, Site, Date, Code, Reason, Version, OccurredAt`): raised when a shift is
   cancelled. `OccurredAt` is the `now` the command received.
 
+- `QualificationGranted` (`AssociateId, Qualification, ValidFrom, ValidUntil, Version, OccurredAt`): raised when a
+  qualification is granted and again when its window is renewed; `ValidUntil` is the zero date when it does not
+  expire. `QualificationRevoked` (`AssociateId, Qualification, Version, OccurredAt`). Both carry the version the command
+  produced; a contract change moves the version without an event. No CloudEvents encoding exists for them yet.
+
 ## Key use cases (internal/application/usecases)
 
 - `Service` (ADR 0006): `DefinePattern`, `RedefinePattern`, `RetirePattern`, `GetPattern`, `ListPatterns`;
   `ScheduleShift` (from a pattern, one date), `ScheduleRange` (every date the pattern runs on in at most 92 days, one
   unit of work, taken dates skipped), `DeclareShift` (one-off), `RescheduleShift`, `CancelShift`, `GetShift`,
   `ListShifts` (keyset paging by date, start instant, id).
+- `ProfileService` (ADR 0010): `RegisterProfile`, `ChangeProfileContract`, `GrantQualification`, `RevokeQualification`,
+  `GetProfile`, `ListProfiles` (keyset paging by associate id; filters site, employment type, qualified for a name on a
+  day) and `ListQualified`. The day a grant is judged against is the UTC day of the clock. `ports.ProfileRepo.Save`
+  inserts when the expected version is 0 and updates only over the version the use case loaded.
 - Every command: read the clock once, one unit of work, `GetForUpdate`, aggregate command, `Save` with the loaded
   version, `EventSink.Append` of the raised events in the same unit. A refused command saves and appends nothing.
 - Persistence (ADR 0007): `internal/adapters/outbound/postgres` implements the repositories and the unit of work over
   the embedded migrations; the repository contract runs against it on a real database (`make integration`).
-- Not built yet: the CloudEvents encoding and the outbox (the REST surface, the idempotency store and its purge and the
-  wiring of `cmd/api` to the database exist: ADR 0008).
+- Not built yet for the work profile: the Postgres adapter, the REST resources and the CloudEvents encoding of its
+  two events (the in-memory twin and the repository contract exist). The shift calendar has all of them: the REST
+  surface, the idempotency store and its purge, the outbox and the wiring of `cmd/api` to the database (ADR 0008,
+  ADR 0009).

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
 const (
@@ -65,7 +67,7 @@ var (
 	ErrShiftEnded = errors.New("shift has already ended")
 	// ErrConcurrentUpdate is returned by a repository when a save is based on a version that is no
 	// longer the stored one, or inserts a key that already exists: another writer got there first.
-	ErrConcurrentUpdate = errors.New("the record was changed by another request")
+	ErrConcurrentUpdate = shared.ErrConcurrentUpdate
 	// ErrShiftAlreadyScheduled is returned when a shift with the same site, local date and shift
 	// code exists already, cancelled or not.
 	ErrShiftAlreadyScheduled = errors.New("a shift with that site, date and code is already scheduled")
