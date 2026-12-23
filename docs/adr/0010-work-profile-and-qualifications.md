@@ -11,8 +11,8 @@ qualifications with validity dates. ADR 0003 and ADR 0004 move the qualification
 workforce-management, where `CertifyAssociate` grants a certification that never expires and no other context can
 see days ahead. A schedule is made days ahead, so it needs a qualification as a fact with dates, not a flag read at
 the start of a shift. This ADR fixes the second aggregate of the context in pure Go and the application layer
-around it. The Postgres adapter, the REST surface and the CloudEvents encoding come in the changes that follow and
-start from the port and the contract written here.
+around it. The Postgres adapter, the REST surface and the CloudEvents encoding are ADR 0011 and start from the port and the
+contract written here.
 
 ## Decision
 
@@ -41,7 +41,7 @@ start from the port and the contract written here.
    the gate; this context owns only the registry, stays ignorant of the catalogue and makes no call to it. So
    `QualificationName` is trimmed, 1 to 64 bytes of valid UTF-8 without a control character, its case is preserved
    and it is compared exactly: `Forklift`, `forklift` and `FORKLIFT` are three qualifications, in `Holds`, in a
-   listing and in the store. There is no Unicode normalisation either: the precomposed `caf\u00e9` and the
+   listing and in the store. The constructors trim; the REST edge refuses what they would trim (ADR 0011, decision 11). There is no Unicode normalisation either: the precomposed `caf\u00e9` and the
    decomposed `cafe\u0301` are two names (and, as associate ids, two profiles), because the consumers compare bytes
    and a fold here would grant what they do not recognise. A qualification granted as `Pick` or `PICK` is a person
    who is never qualified for the pick path, with no error anywhere; an operator who grants a path-gating
@@ -75,9 +75,8 @@ start from the port and the contract written here.
    keeps the highest version it has seen and never expects the versions of the events it receives to be consecutive.
    The use cases append the events through the existing `EventSink`, in the unit of work of the command, exactly as
    `ShiftScheduled` is: the sink's element type is the one-method interface every domain event satisfies, so the
-   port did not change. The CloudEvents encoding of the two events, their AsyncAPI messages and the extension of the
-   sensor that matches domain events with encoders (it scans the calendar package only) come with the events change;
-   until then the twin records them without a message.
+   port did not change. The CloudEvents encoding of the two events, their AsyncAPI messages and the sensor that matches domain events with encoders
+   (it scans the calendar and profile packages) are ADR 0011; the twin keeps real outbox messages for them.
 8. **`today` is the UTC day of the clock.** The use case passes the UTC calendar day of the instant it read to the
    aggregate. A site-local day would need the site's zone, which only a shift pattern knows today; the difference is a
    few hours around midnight for the single check "has this window already ended", and `Holds` itself takes the day
@@ -132,7 +131,7 @@ start from the port and the contract written here.
   first real data.
 - The case rule couples this context to the catalogue's spelling (decision 4); the carry there binds the consumer
   that copies the qualification events.
-- **Binding for the Postgres adapter, the next change:** (1) `associate_id TEXT COLLATE "C"`, and the qualification
+- **Binding for the Postgres adapter (fulfilled in ADR 0011):** (1) `associate_id TEXT COLLATE "C"`, and the qualification
   name column `COLLATE "C"` wherever it is keyed or compared, because Go orders by bytes and a default collation
   orders `a1, A1, aa, b1, B2, é1, Z9` and breaks the keyset (`associate_id > $after`) between pages; the shift code
   does the same (ADR 0007); (2) a test on `information_schema.columns` pins `collation_name = 'C'` for those
