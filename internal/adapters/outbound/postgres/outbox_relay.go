@@ -27,10 +27,11 @@ type Sink interface {
 	Send(ctx context.Context, m events.Message) error
 }
 
-// RelayObserver is told what the relay did (the published and failed counters).
+// RelayObserver is told what the relay did (the published and failed counters, and every finished pass).
 type RelayObserver interface {
 	OutboxPublished(n int)
 	OutboxFailed()
+	OutboxRelayPass()
 }
 
 // OutboxRelay publishes the unpublished rows of outbox_events to a Sink, oldest first, and marks
@@ -128,6 +129,9 @@ func (r *OutboxRelay) Run(ctx context.Context) error {
 	failures := 0
 	for ctx.Err() == nil {
 		n, err := r.RelayOnce(ctx)
+		if r.observer != nil {
+			r.observer.OutboxRelayPass()
+		}
 		wait := r.interval
 		switch {
 		case err != nil:

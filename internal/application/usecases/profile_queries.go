@@ -20,7 +20,7 @@ func (s *ProfileService) GetProfile(ctx context.Context, associateId string) (vi
 	}
 	p, err := s.d.Profiles.Get(ctx, id)
 	if err != nil {
-		return views.WorkProfileView{}, notFound(err, profileWhat(id))
+		return views.WorkProfileView{}, profileNotFound(err, id)
 	}
 	return toProfileView(p), nil
 }

@@ -91,7 +91,9 @@ func TestEveryCatalogueEntryDeclaresAReplayClass(t *testing.T) {
 		if e.Class != "FINAL" && e.Class != "OUTCOME" && e.Class != "RETRYABLE" {
 			t.Errorf("%s has class %q", e.Slug, e.Class)
 		}
-		if seen[e.Slug] && e.Slug != "not-found" {
+		// changed because: the profile has its own sentinel for "nothing to change", answered with the same slug (and its own
+		// title) as the shift's.
+		if seen[e.Slug] && e.Slug != "not-found" && e.Slug != "no-change" {
 			t.Errorf("slug %q appears twice", e.Slug)
 		}
 		seen[e.Slug] = true

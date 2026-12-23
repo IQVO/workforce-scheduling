@@ -17,7 +17,7 @@
   of an agency engagement and the qualifications held. Identity is the `AssociateId`.
 - **AssociateId**: an opaque id, 1 to 64 bytes of valid UTF-8, trimmed, no control character, case preserved; a
   producer sends an id that passes this as it is. No name, contact data, pay or free text enters the
-  profile.
+  profile. The constructors trim; the REST edge refuses what they would trim (ADR 0011, decision 11).
 - **Qualification**: a name with `valid_from` and an optional `valid_until`, both days inclusive. **QualificationName**
   is the certification string of workforce-management: case preserved, compared exactly, never case-folded or
   Unicode-normalised (`caf\u00e9` and `cafe\u0301` are two names). The gate there wants a path family's lower-case
@@ -79,7 +79,5 @@
   version, `EventSink.Append` of the raised events in the same unit. A refused command saves and appends nothing.
 - Persistence (ADR 0007): `internal/adapters/outbound/postgres` implements the repositories and the unit of work over
   the embedded migrations; the repository contract runs against it on a real database (`make integration`).
-- Not built yet for the work profile: the Postgres adapter, the REST resources and the CloudEvents encoding of its
-  two events (the in-memory twin and the repository contract exist). The shift calendar has all of them: the REST
-  surface, the idempotency store and its purge, the outbox and the wiring of `cmd/api` to the database (ADR 0008,
-  ADR 0009).
+- The work profile has all of them too (ADR 0011): the Postgres adapter and migration 0004, the `/work-profiles`
+  resources, the two qualification events through the outbox, and the wiring of `cmd/api`.

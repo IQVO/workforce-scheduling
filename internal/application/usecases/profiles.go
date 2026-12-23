@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
@@ -50,6 +51,28 @@ func (s *ProfileService) save(ctx context.Context, p *profile.WorkProfile, loade
 }
 
 func profileWhat(id shared.AssociateId) string { return "work profile " + id.String() }
+
+// ErrProfileNotFound is the miss of a work profile. It is also ports.ErrNotFound (errors.Is is true for both),
+// so a caller that only asks "was it missing" is unchanged and one that must tell a profile from a pattern
+// or a shift, as the REST adapter does, can.
+var ErrProfileNotFound = errors.New("no such work profile")
+
+// profileMissing is the error a use case returns for a profile that is not stored.
+type profileMissing struct{ what string }
+
+func (e profileMissing) Error() string { return e.what + " was not found" }
+
+// Unwrap lets errors.Is find both sentinels.
+func (e profileMissing) Unwrap() []error { return []error{ErrProfileNotFound, ports.ErrNotFound} }
+
+// profileNotFound turns the miss of the port into the profile's, naming what was asked for; any other error
+// passes through.
+func profileNotFound(err error, id shared.AssociateId) error {
+	if errors.Is(err, ports.ErrNotFound) {
+		return profileMissing{what: profileWhat(id)}
+	}
+	return err
+}
 
 // RegisterProfile registers the work profile of an associate. A profile that exists already is
 // profile.ErrProfileExists.
@@ -113,17 +136,44 @@ func (s *ProfileService) ChangeProfileContract(ctx context.Context, cmd ChangePr
 // judged against is the UTC day of the clock: a qualification that ended before it is
 // profile.ErrQualificationExpired.
 func (s *ProfileService) GrantQualification(ctx context.Context, cmd GrantQualificationCmd) (views.WorkProfileView, error) {
+	v, _, err := s.GrantOrRenewQualification(ctx, cmd)
+	return v, err
+}
+
+// GrantOrRenewQualification is GrantQualification that also says whether the associate held the name already,
+// expired or not (renewed is true: the window was replaced) or not (false: the qualification is new). A 65th
+// distinct name is profile.ErrTooManyQualifications, and the error says how many of the held qualifications
+// have expired, so the caller knows that revoking one of them makes room.
+func (s *ProfileService) GrantOrRenewQualification(ctx context.Context, cmd GrantQualificationCmd) (v views.WorkProfileView, renewed bool, err error) {
 	id, err := shared.NewAssociateId(cmd.AssociateId)
 	if err != nil {
-		return views.WorkProfileView{}, err
+		return views.WorkProfileView{}, false, err
 	}
 	q, err := cmd.qualification()
 	if err != nil {
-		return views.WorkProfileView{}, err
+		return views.WorkProfileView{}, false, err
 	}
-	return s.change(ctx, id, func(now time.Time, p *profile.WorkProfile) error {
-		return p.GrantQualification(now, dayOf(now), q)
+	v, err = s.change(ctx, id, func(now time.Time, p *profile.WorkProfile) error {
+		today := dayOf(now)
+		renewed = slices.ContainsFunc(p.Qualifications(), func(held profile.Qualification) bool { return held.Name == q.Name })
+		err := p.GrantQualification(now, today, q)
+		if errors.Is(err, profile.ErrTooManyQualifications) {
+			return fmt.Errorf("%w: %d of the %d held have expired by %s; revoke one to make room", err, expiredBy(p, today), profile.MaxQualifications, today)
+		}
+		return err
 	})
+	return v, renewed && err == nil, err
+}
+
+// expiredBy counts the qualifications of the profile whose last day is before the day.
+func expiredBy(p *profile.WorkProfile, day shared.LocalDate) int {
+	n := 0
+	for _, q := range p.Qualifications() {
+		if !q.ValidUntil.IsZero() && q.ValidUntil.Before(day) {
+			n++
+		}
+	}
+	return n
 }
 
 // RevokeQualification takes a qualification away from an associate. A qualification that is not
@@ -149,7 +199,7 @@ func (s *ProfileService) change(ctx context.Context, id shared.AssociateId, appl
 	err := s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
 		p, err := s.d.Profiles.GetForUpdate(ctx, id)
 		if err != nil {
-			return notFound(err, profileWhat(id))
+			return profileNotFound(err, id)
 		}
 		loaded := int64(p.Version())
 		if err := apply(now, p); err != nil {

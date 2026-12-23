@@ -185,7 +185,9 @@ func TestARouterWithoutAStoreRefusesToBuild(t *testing.T) {
 }
 
 func TestEveryCommandRouteIsWrappedByTheKeyMiddleware(t *testing.T) {
-	want := []string{"definePattern", "redefinePattern", "retirePattern", "scheduleRange", "createShift", "rescheduleShift", "cancelShift"}
+	want := []string{"definePattern", "redefinePattern", "retirePattern", "scheduleRange", "createShift", "rescheduleShift", "cancelShift",
+		// changed because: the work profile commands are keyed routes too.
+		"registerProfile", "changeContract", "grantQualification", "revokeQualification"}
 	got := inboundhttp.KeyedOperations()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("keyed operations = %v, want %v", got, want)

@@ -251,11 +251,11 @@ func TestRevokeQualificationRefusals(t *testing.T) {
 func TestNotFoundNamesTheAssociate(t *testing.T) {
 	e := newProfileEnv(t)
 	_, err := e.svc.GetProfile(context.Background(), "ZZ")
-	if !errors.Is(err, ports.ErrNotFound) || err.Error() != "work profile ZZ: ports: not found" {
+	if !errors.Is(err, ports.ErrNotFound) || err.Error() != "work profile ZZ was not found" {
 		t.Fatalf("error = %v", err)
 	}
 	_, err = e.svc.RevokeQualification(context.Background(), "ZZ", "F")
-	if err == nil || err.Error() != "work profile ZZ: ports: not found" {
+	if err == nil || err.Error() != "work profile ZZ was not found" {
 		t.Fatalf("error = %v", err)
 	}
 }

@@ -17,13 +17,20 @@ event id, and no write to Kafka from a handler.
 
 ### Events and topic
 
-1. **Two types, one topic.** `ShiftScheduled` and `ShiftCancelled`, entity `shift`, go to
-   `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.shift.<EventName>`:
+1. **Four types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`) and, since ADR 0011,
+   `QualificationGranted` and `QualificationRevoked` (entity `associate`), go to
+   `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
 
    | Type | Raised when |
    |---|---|
    | `com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled` | a shift is scheduled, and again after every change to its window or breaks |
    | `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled` | a shift is cancelled |
+   | `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` | a qualification is granted to an associate, and again when its window is renewed (ADR 0011) |
+   | `com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked` | a qualification is taken away from an associate (ADR 0011) |
+
+   The two `associate` types belong to the work profile (ADR 0010) and travel through this same outbox, topic and
+   envelope; their payload and their consumer obligations are written in ADR 0011. Everything below that says
+   "shift" holds for the shift events; the key and the subject of a qualification event are the associate id.
 
 2. **No analytics twin.** ADR 0003 lists the shift events as integration events only; the analytics topic is for the
    time-off facts that nobody else needs. The calendar publishes nothing on `warehouse.workforce-scheduling.analytics`.
@@ -134,7 +141,7 @@ event id, and no write to Kafka from a handler.
 18. **`/readyz` stays Postgres only.** The outbox absorbs a broker outage; taking the API out of service because Kafka
     is away would turn a delay in publishing into an outage of the calendar. The signal for a stuck relay is the
     metrics: `workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_parked`,
-    `workforce_scheduling_outbox_oldest_unpublished_age_seconds`, and the counters `workforce_scheduling_outbox_published_total`, `..._failed_total` and `..._purged_rows_total`.
+    `workforce_scheduling_outbox_oldest_unpublished_age_seconds`, and the counters `workforce_scheduling_outbox_published_total`, `..._failed_total` and `..._purged_rows_total`, and the loop counters `workforce_scheduling_outbox_relay_passes_total` and `..._purge_passes_total`, which count every finished pass (empty or failed ones too): they move while the loop is alive, and a test or an operator waits for them instead of sleeping.
 19. **Retention.** A bounded purge deletes published rows older than `OUTBOX_RETENTION`, in batches of 500, at most 100
     batches a pass, on the loop of the idempotency purge (`IDEMPOTENCY_PURGE_INTERVAL` paces both). An unpublished row
     is never deleted, whatever its age.

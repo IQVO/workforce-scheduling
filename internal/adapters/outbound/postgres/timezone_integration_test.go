@@ -49,7 +49,7 @@ func TestTheContractHoldsInATokyoSession(t *testing.T) {
 		pool := newLeakSafePoolWith(t, withSession)
 		sink := newRecordingSink(t, pool)
 		return repocontract.Env{
-			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
+			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Profiles: postgres.NewProfileRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
 			Recorded: func(t *testing.T) []string { return sink.names(t) },
 			Messages: sink.messages,
 		}

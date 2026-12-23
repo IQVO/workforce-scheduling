@@ -11,10 +11,10 @@ records.
 
 Status: the shift calendar (shift patterns and scheduled shifts) is built end to end: domain, application layer,
 Postgres, the REST API and the events it publishes (`apis/asyncapi.yaml`) through a transactional outbox and a Kafka
-relay, all served by `cmd/api`. The associate work profile and its qualification registry (ADR 0010) are built as a
-domain and an application layer over the in-memory twin with the shared repository contract; its Postgres adapter
-(the `C` collation on the ids, pinned by a test, and the contract run on a real database: ADR 0010 and row 18 of the
-release checklist), REST surface and events come next. No chart exists yet.
+relay, all served by `cmd/api`. The associate work profile and its qualification registry (ADR 0010) are built the same
+way and served by `cmd/api` too: its Postgres adapter (the `C` collation on the ids, pinned by a test, and the
+repository contract run on a real database), its REST resources (`/work-profiles`) and the two qualification events
+(ADR 0011). No chart exists yet.
 
 ## Running the API
 
@@ -62,10 +62,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0008](docs/adr/0008-rest-surface.md) | The REST surface: resources, problem slugs and replay classes, idempotency, edge validation, the env vars of `cmd/api` |
 | [ADR 0009](docs/adr/0009-cloudevents-events-and-outbox.md) | The shift events as CloudEvents 1.0, the transactional outbox, the Kafka relay, retention and metrics, the AsyncAPI contract |
 | [ADR 0010](docs/adr/0010-work-profile-and-qualifications.md) | The work profile and the qualification registry: expiry derived from dates, case-preserved names, the version and event contract, the repository port, privacy |
+| [ADR 0011](docs/adr/0011-work-profile-persistence-rest-and-events.md) | The work profile in Postgres, over REST and as events: schema and collation, the lock and the keyset, status classes and replay classes, the two qualification events and what a consumer does with them |
 
 ## Architecture Decision Records
 
-Ten ADRs under `docs/adr/` (indexed above).
+Eleven ADRs under `docs/adr/` (indexed above).
 
 ## License
 

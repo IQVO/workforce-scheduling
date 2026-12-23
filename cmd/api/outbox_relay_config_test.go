@@ -11,6 +11,7 @@ type nopObserver struct{}
 
 func (nopObserver) OutboxPublished(int) {}
 func (nopObserver) OutboxFailed()       {}
+func (nopObserver) OutboxRelayPass()    {}
 
 // Every outbox variable that shapes the relay reaches it: a relay built from a configuration
 // loaded from the environment exactly those values, none of the defaults.

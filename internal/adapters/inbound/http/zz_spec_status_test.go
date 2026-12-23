@@ -98,7 +98,8 @@ func TestOperationsWithABodyDeclare413And415(t *testing.T) {
 			}
 		}
 	}
-	if withBody != 6 {
-		t.Errorf("%d operations take a body, want 6", withBody)
+	// changed because: the work profile adds four operations with a body (register, change the contract, grant, revoke).
+	if withBody != 10 {
+		t.Errorf("%d operations take a body, want 10", withBody)
 	}
 }

@@ -21,6 +21,9 @@ type Metrics struct {
 	outboxPublished prometheus.Counter
 	outboxFailed    prometheus.Counter
 	outboxPurged    prometheus.Counter
+
+	relayPasses       prometheus.Counter
+	outboxPurgePasses prometheus.Counter
 }
 
 // NewMetrics builds the registry and registers every collector.
@@ -46,10 +49,16 @@ func NewMetrics() (*Metrics, error) {
 		outboxPurged: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "workforce_scheduling_outbox_purged_rows_total", Help: "Published outbox rows deleted by the retention purge.",
 		}),
+		relayPasses: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_outbox_relay_passes_total", Help: "Passes the outbox relay finished, empty or failed ones included: it moves while the loop is alive.",
+		}),
+		outboxPurgePasses: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_outbox_purge_passes_total", Help: "Passes the outbox retention purge finished, empty or failed ones included.",
+		}),
 	}
 	for _, c := range []prometheus.Collector{
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), m.requests, m.durations, m.purged,
-		m.outboxPublished, m.outboxFailed, m.outboxPurged,
+		m.outboxPublished, m.outboxFailed, m.outboxPurged, m.relayPasses, m.outboxPurgePasses,
 	} {
 		if err := m.registry.Register(c); err != nil {
 			return nil, err
@@ -80,3 +89,9 @@ func (m *Metrics) OutboxFailed() { m.outboxFailed.Inc() }
 
 // OutboxPurged adds the rows one retention-purge batch deleted.
 func (m *Metrics) OutboxPurged(n int) { m.outboxPurged.Add(float64(n)) }
+
+// OutboxRelayPass counts one finished relay pass.
+func (m *Metrics) OutboxRelayPass() { m.relayPasses.Inc() }
+
+// OutboxPurgePass counts one finished retention-purge pass.
+func (m *Metrics) OutboxPurgePass() { m.outboxPurgePasses.Inc() }

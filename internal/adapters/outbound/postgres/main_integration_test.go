@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"os"
 	"testing"
+	"time"
 
 	// Every Postgres test in this package boots its own database through
 	// internal/testing/pgtest, and the relay tests that need a broker get one through
@@ -18,7 +19,14 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
+// processZone is the zone every test of this package runs in. It is set once, here, before any goroutine
+// exists: time.Local is a package-level variable that pgx's background goroutines read, so a test that
+// assigned it would race with them. pgx reads a timestamptz in time.Local, so a non-UTC zone is what makes
+// "the repository hands out UTC instants" observable (TestInstantsComeBackInUTC).
+var processZone = time.FixedZone("far", 5*3600+1800)
+
 func TestMain(m *testing.M) {
+	time.Local = processZone
 	code := m.Run()
 	kafkatest.Shutdown()
 	pgtest.Shutdown()

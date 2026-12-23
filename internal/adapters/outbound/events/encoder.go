@@ -12,10 +12,15 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 )
 
-// EntityShift is the entity segment of the `type` of every event of this package.
-const EntityShift = "shift"
+// The entity segment of the `type` of an event: the shift events say "shift", the qualification events,
+// which belong to the work profile of one associate, say "associate".
+const (
+	EntityShift     = "shift"
+	EntityAssociate = "associate"
+)
 
 // SchemaVersion is the dataschema version of every payload. A breaking change to a payload is a
 // new `.v2` type with its own encoder, never a change to a version-1 shape.
@@ -32,8 +37,9 @@ type Encoder struct {
 	NewID func() string
 }
 
-// shape is what an event contributes to the envelope: its name, subject, time and payload.
+// shape is what an event contributes to the envelope: its entity, name, subject, time and payload.
 type shape struct {
+	entity  string
 	name    string
 	subject string
 	at      time.Time
@@ -49,7 +55,7 @@ func (e Encoder) Encode(ctx context.Context, ev calendar.Event) (Message, error)
 	}
 	id := e.mint()
 	value, err := cloudevents.New(cloudevents.Spec{
-		ID: id, Entity: EntityShift, EventName: s.name, Subject: s.subject, Time: s.at,
+		ID: id, Entity: s.entity, EventName: s.name, Subject: s.subject, Time: s.at,
 		Stream: cloudevents.StreamEvents, Version: SchemaVersion, Data: s.data,
 	})
 	if err != nil {
@@ -58,7 +64,7 @@ func (e Encoder) Encode(ctx context.Context, ev calendar.Event) (Message, error)
 	ct := cloudevents.ContentTypeHeader()
 	headers := append([]Header{{Key: ct.Key, Value: string(ct.Value)}}, traceHeaders(ctx)...)
 	return Message{
-		Topic: TopicEvents, Key: []byte(s.subject), EventType: cloudevents.Type(EntityShift, s.name),
+		Topic: TopicEvents, Key: []byte(s.subject), EventType: cloudevents.Type(s.entity, s.name),
 		EventID: id, Value: value, Headers: headers,
 	}, nil
 }
@@ -98,9 +104,13 @@ func KafkaHeaders(hs []Header) []kafkago.Header {
 func describe(ev calendar.Event) (shape, error) {
 	switch v := ev.(type) {
 	case calendar.ShiftScheduled:
-		return shape{name: v.EventName(), subject: v.ScheduledShiftId.String(), at: v.OccurredAt, data: scheduledData(v)}, nil
+		return shape{entity: EntityShift, name: v.EventName(), subject: v.ScheduledShiftId.String(), at: v.OccurredAt, data: scheduledData(v)}, nil
 	case calendar.ShiftCancelled:
-		return shape{name: v.EventName(), subject: v.ScheduledShiftId.String(), at: v.OccurredAt, data: cancelledData(v)}, nil
+		return shape{entity: EntityShift, name: v.EventName(), subject: v.ScheduledShiftId.String(), at: v.OccurredAt, data: cancelledData(v)}, nil
+	case profile.QualificationGranted:
+		return shape{entity: EntityAssociate, name: v.EventName(), subject: v.AssociateId.String(), at: v.OccurredAt, data: grantedData(v)}, nil
+	case profile.QualificationRevoked:
+		return shape{entity: EntityAssociate, name: v.EventName(), subject: v.AssociateId.String(), at: v.OccurredAt, data: revokedData(v)}, nil
 	}
 	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
 }
@@ -108,7 +118,10 @@ func describe(ev calendar.Event) (shape, error) {
 // EncodedEventNames lists, sorted, the names of the domain events this package encodes. The
 // sensor compares it with the events the domain declares and with the AsyncAPI messages.
 func EncodedEventNames() []string {
-	names := []string{calendar.ShiftScheduled{}.EventName(), calendar.ShiftCancelled{}.EventName()}
+	names := []string{
+		calendar.ShiftScheduled{}.EventName(), calendar.ShiftCancelled{}.EventName(),
+		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
+	}
 	sort.Strings(names)
 	return names
 }

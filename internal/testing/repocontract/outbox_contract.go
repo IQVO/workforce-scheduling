@@ -18,14 +18,16 @@ import (
 func RunOutboxContract(t *testing.T, f Factory) {
 	t.Helper()
 	for name, fn := range map[string]func(*testing.T, Env){
-		"outbox-message-is-a-keyed-cloudevent":        outboxMessageShape,
-		"outbox-ids-are-minted-per-occurrence":        outboxIdsDiffer,
-		"outbox-encode-failure-fails-the-unit":        outboxEncodeFailure,
-		"outbox-rolled-back-unit-leaves-no-message":   outboxRollbackLeavesNothing,
-		"outbox-panicking-unit-leaves-no-message":     outboxPanicLeavesNothing,
-		"outbox-messages-follow-the-order-of-events":  outboxOrder,
-		"outbox-append-nothing-writes-no-message":     outboxAppendNothing,
-		"outbox-batch-commits-or-rolls-back-together": outboxBatchAtomic,
+		"outbox-message-is-a-keyed-cloudevent":               outboxMessageShape,
+		"outbox-ids-are-minted-per-occurrence":               outboxIdsDiffer,
+		"outbox-encode-failure-fails-the-unit":               outboxEncodeFailure,
+		"outbox-rolled-back-unit-leaves-no-message":          outboxRollbackLeavesNothing,
+		"outbox-panicking-unit-leaves-no-message":            outboxPanicLeavesNothing,
+		"outbox-messages-follow-the-order-of-events":         outboxOrder,
+		"outbox-append-nothing-writes-no-message":            outboxAppendNothing,
+		"outbox-batch-commits-or-rolls-back-together":        outboxBatchAtomic,
+		"outbox-profile-messages-are-keyed-by-the-associate": outboxProfileMessages,
+		"outbox-profile-rolled-back-unit-leaves-no-message":  outboxProfileRollbackLeavesNothing,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}

@@ -178,3 +178,25 @@ func TestRunRetriesUntilTheBrokerAnswers(t *testing.T) {
 		t.Fatalf("r1 = %+v: two failures and one success, the error cleared", r)
 	}
 }
+
+// Run reports every finished pass, the empty first one at boot and the failed ones included, so a caller can wait
+// for the loop instead of sleeping.
+func TestRunReportsEveryFinishedPass(t *testing.T) {
+	pool := newLeakSafePool(t)
+	insertRow(t, pool, "k", "r1")
+	obs := &countingObserver{}
+	sink := &scriptedSink{fail: func(string) error { return errBroker }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- newRelay(pool, sink, postgres.WithInterval(5*time.Millisecond), postgres.WithObserver(obs)).Run(ctx)
+	}()
+	eventually(t, "three finished passes", func() bool { return obs.passes.Load() >= 3 })
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v", err)
+	}
+	if obs.published.Load() != 0 || obs.failed.Load() < 1 {
+		t.Fatalf("published %d failed %d: the passes counted are the failing ones too", obs.published.Load(), obs.failed.Load())
+	}
+}

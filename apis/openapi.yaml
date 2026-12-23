@@ -12,11 +12,18 @@ info:
     never changes day: rescheduling moves its window within the same local date. A cancelled shift cannot be
     rescheduled. A range of dates is scheduled all or nothing.
 
+    The **work profiles** (ADR 0010, ADR 0011): one profile per associate, an opaque id with no name, contact detail or pay,
+    holding the home site, the employment type, the contracted weekly minutes, the end of an agency engagement and the
+    **qualifications** the associate holds, each valid between two days (both inclusive). A qualification expires by its
+    dates: nothing happens when a window ends and a listing or a read compares the day. Granting and revoking are command
+    resources (`/qualifications`, `/qualification-revocations`) so a name with any character never travels in a path. A
+    grant and a revoke raise the events of `apis/asyncapi.yaml`. No route deletes a profile.
+
     Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
-    `no-change`, `pattern-does-not-run`) is not stored, the key is released and the retry executes again. A `5xx` is
+    `profile-not-found`, `no-change`, `pattern-does-not-run`, `qualification-not-held`, `too-many-qualifications`) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
     database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
@@ -37,6 +44,8 @@ tags:
     description: The weekly shape of a shift at a site, keyed by its shift code.
   - name: Scheduled shifts
     description: Dated shifts, scheduled from a pattern or declared one by one.
+  - name: Work profiles
+    description: The work profile of an associate, its contract and the qualifications it holds with their dates.
   - name: Health
     description: Liveness, readiness and metrics probes.
 
@@ -564,6 +573,331 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /work-profiles:
+    post:
+      operationId: registerProfile
+      summary: Register a work profile
+      description: |
+        Registers the work profile of an associate at version 1: the home site, the employment type (`EMPLOYEE` or
+        `AGENCY`), the contracted weekly minutes (0 to 4200) and, for an agency worker only, the day the engagement
+        ends. `associate_id` is an opaque id (1 to 64 bytes of valid UTF-8, no control character, no surrounding
+        whitespace, no U+FFFD); no name, contact detail or pay is ever stored. An associate that has a profile is
+        `409 profile-exists`. Registering raises no event. There is no way to delete a profile. Requires an
+        `Idempotency-Key`. The answer carries the `Location` of the profile.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterProfileRequest"
+            examples:
+              employee:
+                summary: A directly employed associate
+                value: { associate_id: EMP-1042, home_site: WH1, employment: EMPLOYEE, contracted_weekly_minutes: 2400 }
+              agency:
+                summary: An agency worker, engaged until a day
+                value: { associate_id: AGY-77, home_site: WH1, employment: AGENCY, contracted_weekly_minutes: 1200, engagement_ends_on: "2027-03-31" }
+      responses:
+        "201":
+          description: The profile is registered.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+              example:
+                associate_id: EMP-1042
+                home_site: WH1
+                employment: EMPLOYEE
+                contracted_weekly_minutes: 2400
+                qualifications: []
+                version: 1
+                registered_at: "2026-12-01T12:00:00Z"
+                updated_at: "2026-12-01T12:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    get:
+      operationId: listProfiles
+      summary: List work profiles
+      description: |
+        Lists profiles ordered by associate id (byte order, so `Z9` comes before `a1`), one page at a time (`limit`,
+        `cursor`; keyset). The default page is 100 profiles and the largest 500. `site` narrows to a home site,
+        `employment` to a type. `qualified_for` and `on` go together: the profiles that hold that qualification on
+        that day, both ends of its window inclusive; the name is compared exactly, case included. One of the two
+        without the other is `400 invalid-list-query`. Every profile carries ALL of its qualifications, not only the
+        one that matched. An empty result is `200` with `{"items": []}`. Every filter must be repeated on every page
+        request.
+      tags: [Work profiles]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Narrow to one home site.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: employment
+          in: query
+          required: false
+          description: Narrow to one employment type.
+          schema: { $ref: "#/components/schemas/EmploymentType" }
+        - name: qualified_for
+          in: query
+          required: false
+          description: The qualification the profile must hold on the day `on`. Requires `on`.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: on
+          in: query
+          required: false
+          description: The day (YYYY-MM-DD) the qualification must be valid on. Requires `qualified_for`.
+          schema: { type: string, format: date }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of profiles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfilePage"
+              example:
+                items:
+                  - associate_id: EMP-1042
+                    home_site: WH1
+                    employment: EMPLOYEE
+                    contracted_weekly_minutes: 2400
+                    qualifications:
+                      - { name: forklift, valid_from: "2026-12-01", valid_until: "2027-11-30" }
+                    version: 2
+                    registered_at: "2026-12-01T12:00:00Z"
+                    updated_at: "2026-12-01T13:00:00Z"
+                nextCursor: eyJhIjoiRU1QLTEwNDIifQ
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}:
+    get:
+      operationId: getProfile
+      summary: Get a work profile
+      description: Returns the profile of one associate with all of its qualifications, expired ones included.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}/contract:
+    put:
+      operationId: changeContract
+      summary: Change the contract of a work profile
+      description: |
+        Replaces the home site, the employment type, the contracted weekly minutes and the engagement end date
+        together, so a switch between `EMPLOYEE` and `AGENCY` cannot leave the pair inconsistent. A contract equal to
+        the current one is `409 no-change` (RETRYABLE). A change raises the `version` and no event. Requires an
+        `Idempotency-Key`.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeContractRequest"
+            example: { home_site: WH2, employment: EMPLOYEE, contracted_weekly_minutes: 1800 }
+      responses:
+        "200":
+          description: The contract is changed.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}/qualifications:
+    post:
+      operationId: grantQualification
+      summary: Grant or renew a qualification
+      description: |
+        Grants a qualification to the associate: `201` when the associate did not hold the name (the `Location` is
+        the profile that now holds it), `200` when it held it, expired or not, and the window is replaced (a
+        renewal). The name travels in the body, never in a path, so a name with any character is safe. It is the
+        certification string of workforce-management, compared exactly: `Forklift`, `forklift` and `FORKLIFT` are
+        three qualifications, and a qualification that gates a process path must be written as the lower-case
+        `matchPrefix` of that path (`pick`, `pack`, `rebin`, `slam`). The window is `valid_from` to `valid_until`,
+        both days inclusive; no `valid_until` means it never expires. Granting the window already held is
+        `409 no-change`; a window that ended before today (the UTC day of the server) is `422 qualification-expired`;
+        a 65th distinct name is `409 too-many-qualifications` and its detail says how many of the held qualifications
+        have expired (revoke one to make room). Raises `QualificationGranted`. Requires an `Idempotency-Key`.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantQualificationRequest"
+            example: { name: forklift, valid_from: "2026-12-01", valid_until: "2027-11-30" }
+      responses:
+        "201":
+          description: The qualification is new for the associate.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "200":
+          description: The associate held the qualification and its window is replaced.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}/qualification-revocations:
+    post:
+      operationId: revokeQualification
+      summary: Revoke a qualification
+      description: |
+        Takes a qualification away, expired or not. A name the associate does not hold is
+        `409 qualification-not-held`. Raises `QualificationRevoked`. Requires an `Idempotency-Key`.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeQualificationRequest"
+            example: { name: forklift }
+      responses:
+        "200":
+          description: The qualification is revoked.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /healthz:
     get:
       operationId: getHealth
@@ -629,7 +963,7 @@ components:
       name: site
       in: path
       required: true
-      description: The site code. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace.
+      description: The site code. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD (a lone surrogate in a JSON string reads as U+FFFD and is refused).
       schema: { type: string, minLength: 1, maxLength: 64 }
     Code:
       name: code
@@ -643,6 +977,12 @@ components:
       required: true
       description: The `scheduled_shift_id`, a canonical lower-case UUID version 7.
       schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+    AssociateId:
+      name: associate_id
+      in: path
+      required: true
+      description: The opaque id of the associate. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD; percent-decoded before it is checked.
+      schema: { type: string, minLength: 1, maxLength: 64 }
   headers:
     IdempotencyReplayed:
       description: "`true` on a response replayed from the stored answer of an earlier request with the same `Idempotency-Key`."
@@ -657,7 +997,8 @@ components:
     BadRequest:
       description: |
         The request itself is malformed. Problem types: `malformed-request-body`, `unknown-query-parameter`,
-        `invalid-query-parameter`, `invalid-path-parameter`, `invalid-list-query` (limit, status or cursor),
+        `invalid-query-parameter`, `invalid-path-parameter`, `invalid-list-query` (limit, status, employment, a cursor, or
+        `qualified_for` without `on` or the other way round),
         `idempotency-key-required`, `idempotency-key-invalid`.
       content:
         application/problem+json:
@@ -703,6 +1044,49 @@ components:
             status: 422
             detail: pattern DAY does not run on 2026-12-26
             instance: /sites/WH1/scheduled-shifts
+    ProfileNotFound:
+      description: |
+        The associate has no work profile (`profile-not-found`). RETRYABLE: a later request may register it.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/profile-not-found
+            title: Work profile not found
+            status: 404
+            detail: "work profile EMP-1042 was not found"
+            instance: /work-profiles/EMP-1042
+    ProfileConflict:
+      description: |
+        A conflict or a state the request does not fit. Problem types: `idempotency-key-reused`, `profile-exists`
+        (FINAL: no route deletes a profile), `concurrent-update` (RETRYABLE), `no-change` (RETRYABLE),
+        `qualification-not-held` (RETRYABLE: a later request may grant it), `too-many-qualifications` (RETRYABLE: a
+        revoke makes room; the detail says how many of the held qualifications have expired).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/too-many-qualifications
+            title: The profile already holds the most qualifications it can
+            status: 409
+            detail: "a profile holds at most 64 qualifications: 12 of the 64 held have expired by 2026-12-20; revoke one to make room"
+            instance: /work-profiles/EMP-1042/qualifications
+    ProfileUnprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-associate-id`, `invalid-site-code`,
+        `invalid-employment-type`, `invalid-contracted-minutes` (also a body that leaves the number out),
+        `engagement-end-required` (an agency profile needs an end date), `engagement-end-forbidden` (an employee has
+        none), `invalid-local-date`, `invalid-qualification-name`, `invalid-qualification-window` (`valid_until`
+        before `valid_from`), `qualification-expired` (the window ended before today, UTC). All FINAL.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/engagement-end-required
+            title: An agency profile needs an engagement end date
+            status: 422
+            detail: an agency profile needs an engagement end date
+            instance: /work-profiles
     PayloadTooLarge:
       description: |
         The request body is over 64 KiB (`payload-too-large`), by its declared length or by what was read. Nothing is stored
@@ -931,3 +1315,71 @@ components:
           type: array
           description: The dates skipped because a shift with that natural key existed already.
           items: { type: string, format: date }
+    EmploymentType:
+      type: string
+      description: Who employs the associate. An `AGENCY` profile always has an engagement end date, an `EMPLOYEE` profile never.
+      enum: [EMPLOYEE, AGENCY]
+    RegisterProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [associate_id, home_site, employment, contracted_weekly_minutes]
+      properties:
+        associate_id: { type: string, minLength: 1, maxLength: 64, description: The opaque id of the associate, as the caller keeps it. }
+        home_site: { type: string, minLength: 1, maxLength: 64 }
+        employment: { $ref: "#/components/schemas/EmploymentType" }
+        contracted_weekly_minutes: { type: integer, minimum: 0, maximum: 4200, description: Up to 70 hours; 0 for a part-timer or an agency worker with no fixed hours. }
+        engagement_ends_on: { type: string, format: date, description: The last day of the engagement. Required for `AGENCY`, refused for `EMPLOYEE`. }
+    ChangeContractRequest:
+      type: object
+      additionalProperties: false
+      required: [home_site, employment, contracted_weekly_minutes]
+      properties:
+        home_site: { type: string, minLength: 1, maxLength: 64 }
+        employment: { $ref: "#/components/schemas/EmploymentType" }
+        contracted_weekly_minutes: { type: integer, minimum: 0, maximum: 4200 }
+        engagement_ends_on: { type: string, format: date, description: The last day of the engagement. Required for `AGENCY`, refused for `EMPLOYEE`. }
+    GrantQualificationRequest:
+      type: object
+      additionalProperties: false
+      required: [name, valid_from]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64, description: The qualification name, compared exactly (case included); no surrounding whitespace, no control character, no U+FFFD (a lone surrogate in a JSON string reads as U+FFFD and is refused, never stored as it). }
+        valid_from: { type: string, format: date, description: The first day it is valid, inclusive. }
+        valid_until: { type: string, format: date, description: The last day it is valid, inclusive. Absent means it never expires; never before `valid_from`. }
+    RevokeQualificationRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+    Qualification:
+      type: object
+      required: [name, valid_from]
+      properties:
+        name: { type: string }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date, description: Absent when the qualification does not expire. }
+    WorkProfile:
+      type: object
+      required: [associate_id, home_site, employment, contracted_weekly_minutes, qualifications, version, registered_at, updated_at]
+      properties:
+        associate_id: { type: string }
+        home_site: { type: string }
+        employment: { $ref: "#/components/schemas/EmploymentType" }
+        contracted_weekly_minutes: { type: integer }
+        engagement_ends_on: { type: string, format: date, description: Present only for an `AGENCY` profile. }
+        qualifications:
+          type: array
+          description: Every qualification, expired ones included, sorted by name in byte order. Expiry is derived from the dates; nothing is raised when a window ends.
+          items: { $ref: "#/components/schemas/Qualification" }
+        version: { type: integer, format: int64, description: Starts at 1 and grows by one with every effective change, a contract change included. }
+        registered_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WorkProfilePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkProfile" }
+        nextCursor: { type: string, description: Absent on the last page. }

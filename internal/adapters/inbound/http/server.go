@@ -23,8 +23,11 @@ const DefaultServiceName = "workforce-scheduling"
 
 // Server holds the use cases and the ports the handlers and middleware call.
 type Server struct {
-	// Service runs every command and query.
+	// Service runs every command and query of the shift calendar.
 	Service *usecases.Service
+	// Profiles runs every command and query of the work profile. It must be set: a router without it
+	// refuses to build (NewRouter panics), because its routes would fail on the first request.
+	Profiles *usecases.ProfileService
 
 	// Idempotency and UoW back the Idempotency-Key middleware of every POST and PUT. Both must be
 	// set: a router without them refuses to build (NewRouter panics), because an unwrapped command
@@ -72,10 +75,20 @@ var routes = []route{
 	{"getShift", http.MethodGet, "/scheduled-shifts/{id}", func(s *Server) http.HandlerFunc { return s.handleGetShift }, false},
 	{"rescheduleShift", http.MethodPost, "/scheduled-shifts/{id}/reschedules", func(s *Server) http.HandlerFunc { return s.handleRescheduleShift }, true},
 	{"cancelShift", http.MethodPost, "/scheduled-shifts/{id}/cancellations", func(s *Server) http.HandlerFunc { return s.handleCancelShift }, true},
+	{"registerProfile", http.MethodPost, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleRegisterProfile }, true},
+	{"listProfiles", http.MethodGet, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleListProfiles }, false},
+	{"getProfile", http.MethodGet, "/work-profiles/{associate_id}", func(s *Server) http.HandlerFunc { return s.handleGetProfile }, false},
+	{"changeContract", http.MethodPut, "/work-profiles/{associate_id}/contract", func(s *Server) http.HandlerFunc { return s.handleChangeContract }, true},
+	{"grantQualification", http.MethodPost, "/work-profiles/{associate_id}/qualifications", func(s *Server) http.HandlerFunc { return s.handleGrantQualification }, true},
+	{"revokeQualification", http.MethodPost, "/work-profiles/{associate_id}/qualification-revocations", func(s *Server) http.HandlerFunc { return s.handleRevokeQualification }, true},
 }
 
 // NewRouter builds the chi router for every route of apis/openapi.yaml.
 func NewRouter(s *Server) http.Handler {
+	keyed := s.keyed() // first: a router without a store refuses to build
+	if s.Profiles == nil {
+		panic("http: the router needs the work profile service")
+	}
 	r := chi.NewRouter()
 	name := s.ServiceName
 	if name == "" {
@@ -98,7 +111,6 @@ func NewRouter(s *Server) http.Handler {
 	if s.Metrics != nil {
 		r.Method(http.MethodGet, "/metrics", s.Metrics)
 	}
-	keyed := s.keyed()
 	for _, rt := range routes {
 		h := rt.handler(s)
 		if rt.keyed {

@@ -32,9 +32,13 @@ func (f *fakeOutbox) PurgePublished(_ context.Context, cutoff time.Time, limit i
 	return n, f.err
 }
 
-type countObserver struct{ batches []int }
+type countObserver struct {
+	batches []int
+	passes  atomic.Int32
+}
 
 func (c *countObserver) OutboxPurged(n int) { c.batches = append(c.batches, n) }
+func (c *countObserver) OutboxPurgePass()   { c.passes.Add(1) }
 
 var outboxNow = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 
@@ -112,6 +116,26 @@ func TestOutboxPurgeRunPassesAtOnceAndEveryInterval(t *testing.T) {
 	<-done
 	if store.calls.Load() < 3 {
 		t.Fatalf("Run passed %d times", store.calls.Load())
+	}
+}
+
+// Every finished pass of the loop is reported, the first one at once: the observer hears of one pass per call of
+// the store, failed passes included.
+func TestOutboxPurgeRunReportsEveryFinishedPass(t *testing.T) {
+	obs := &countObserver{}
+	store := &fakeOutbox{err: errors.New("db down")}
+	p := housekeeping.NewOutboxPurger(store, memory.NewFixedClock(outboxNow), time.Hour, obs)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { p.Run(ctx, 5*time.Millisecond); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for obs.passes.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if got, calls := obs.passes.Load(), store.calls.Load(); got < 3 || got > calls {
+		t.Fatalf("%d passes reported for %d store calls, want at least 3 and no more than the calls", got, calls)
 	}
 }
 

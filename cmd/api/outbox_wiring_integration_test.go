@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,8 +40,8 @@ func TestTheOutboxRetentionVariableReachesThePurge(t *testing.T) {
 func TestTheOutboxPurgeRunsOnThePurgeInterval(t *testing.T) {
 	dsn := pgtest.URL(t)
 	pool := pgtest.Open(t, dsn)
-	_ = boot(t, dsn, map[string]string{"OUTBOX_RETENTION": "1h", "IDEMPOTENCY_PURGE_INTERVAL": "50ms"})
-	time.Sleep(300 * time.Millisecond) // the first pass at boot found nothing
+	b := boot(t, dsn, map[string]string{"OUTBOX_RETENTION": "1h", "IDEMPOTENCY_PURGE_INTERVAL": "50ms"})
+	b.waitForPasses(purgePasses, 1) // the first pass at boot found nothing: the row is written after it
 	if _, err := pool.Exec(context.Background(), putPublished, "late", "2 hours"); err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +58,13 @@ func TestTheAttemptCapVariableReachesTheRelay(t *testing.T) {
 	pool := b.outboxPool()
 	b.definePattern()
 	b.scheduleRange("r", "2027-03-01", "2027-03-01", nil)
-	time.Sleep(4 * time.Second)
+	eventually(t, "the row to reach two attempts", 60*time.Second, func() bool {
+		return count(t, pool, `SELECT coalesce(max(attempts), 0) FROM outbox_events`) >= 2
+	})
+	// The relay keeps passing (every 20ms) and the capped row is no longer claimed: three more passes, no third attempt.
+	b.waitForPasses(relayPasses, int(b.metric(relayPasses))+3)
 	if n := count(t, pool, `SELECT max(attempts) FROM outbox_events`); n != 2 {
-		t.Fatalf("attempts after four seconds = %d, want the cap of 2", n)
+		t.Fatalf("attempts after three more passes = %d, want the cap of 2", n)
 	}
 }
 
@@ -68,9 +74,13 @@ func TestTheRelayIntervalVariableReachesTheRelay(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
 	b := boot(t, dsn, map[string]string{"OUTBOX_RELAY_INTERVAL": "1m"})
 	pool := b.outboxPool()
+	b.waitForPasses(relayPasses, 1) // the first pass at boot found nothing: the row is written after it
 	b.definePattern()
 	b.scheduleRange("r", "2027-03-01", "2027-03-01", nil)
-	time.Sleep(3 * time.Second)
+	time.Sleep(3 * time.Second) // what is observed is an absence: no second pass within the configured minute
+	if n := b.metric(relayPasses); n != 1 {
+		t.Fatalf("relay passes after three seconds = %v, want only the one at boot: the relay waits the configured minute", n)
+	}
 	if n := unpublished(t, pool); n != 1 {
 		t.Fatalf("unpublished rows after three seconds = %d, want 1: the relay waits the configured minute", n)
 	}
@@ -90,3 +100,33 @@ func TestAParkedRowShowsOnTheParkedGauge(t *testing.T) {
 			strings.Contains(string(body), "workforce_scheduling_outbox_pending 1\n")
 	})
 }
+
+// metric reads one unlabelled sample of /metrics.
+func (b *booted) metric(name string) float64 {
+	b.t.Helper()
+	_, _, body := b.call("GET", "/metrics", "", "")
+	for _, line := range strings.Split(string(body), "\n") {
+		if v, ok := strings.CutPrefix(line, name+" "); ok {
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				b.t.Fatalf("metric %s = %q: %v", name, v, err)
+			}
+			return f
+		}
+	}
+	b.t.Fatalf("metric %s is not exposed", name)
+	return 0
+}
+
+// waitForPasses waits until a background loop has finished at least n passes, read from its counter on /metrics.
+// A test that writes a row and relies on "the first pass at boot found nothing" must not sleep for that: on a
+// slow runner the first pass runs after the write and takes the row.
+func (b *booted) waitForPasses(counter string, n int) {
+	b.t.Helper()
+	eventually(b.t, fmt.Sprintf("%s to reach %d", counter, n), 60*time.Second, func() bool { return b.metric(counter) >= float64(n) })
+}
+
+const (
+	relayPasses = "workforce_scheduling_outbox_relay_passes_total"
+	purgePasses = "workforce_scheduling_outbox_purge_passes_total"
+)
