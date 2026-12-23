@@ -299,13 +299,13 @@ func TestGetForUpdateBlocksAWriterOfTheSameSiteUntilTheUnitEnds(t *testing.T) {
 }
 
 // The keyset compares and orders by bytes by itself: the query names the "C" collation again, so the page boundary is
-// a byte comparison even if the column were declared with the database's default collation (which, in a
-// locale such as en_US, sorts a1, A1, aa, b1, B2). The column is changed here to prove the query does not lean on it.
+// a byte comparison even if the column were declared with a collation of its own (ICU root, which
+// sorts a1, A1, aa, b1, B2). The column is changed here to prove the query does not lean on it.
 func TestTheListOrdersByBytesWhateverTheCollationOfTheColumn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	pool := pgtest.NewPool(t)
-	if _, err := pool.Exec(ctx, `ALTER TABLE work_rule_policies ALTER COLUMN site TYPE TEXT COLLATE "default"`); err != nil {
+	if _, err := pool.Exec(ctx, `ALTER TABLE work_rule_policies ALTER COLUMN site TYPE TEXT COLLATE "und-x-icu"`); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"b1", "A1", "aa", "B2", "a1"} {
