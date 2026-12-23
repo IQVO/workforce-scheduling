@@ -33,12 +33,12 @@ func TestAnInsertKeepsTheQualificationsOfTheAggregate(t *testing.T) {
 	}
 }
 
-// The instants come back in UTC whatever the zone of the process is, so a caller that formats them never
-// leaks an offset: pgx reads a timestamptz in time.Local.
+// The instants come back in UTC whatever the zone of the process is (TestMain makes it +05:30), so a caller
+// that formats them never leaks an offset: pgx reads a timestamptz in time.Local.
 func TestInstantsComeBackInUTC(t *testing.T) {
-	old := time.Local
-	time.Local = time.FixedZone("far", 5*3600+1800)
-	defer func() { time.Local = old }()
+	if time.Local != processZone {
+		t.Fatalf("time.Local = %v: TestMain sets the zone of the package, and this test proves nothing in UTC", time.Local)
+	}
 	ctx := context.Background()
 	repo := postgres.NewProfileRepo(pgtest.Open(t, withSession(t, pgtest.URL(t))))
 	p, err := profile.Register(now, "U-1", profile.Contract{HomeSite: "WH1", Employment: profile.Employee, WeeklyMinutes: 60})
