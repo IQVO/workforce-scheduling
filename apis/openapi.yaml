@@ -581,7 +581,7 @@ paths:
         Registers the work profile of an associate at version 1: the home site, the employment type (`EMPLOYEE` or
         `AGENCY`), the contracted weekly minutes (0 to 4200) and, for an agency worker only, the day the engagement
         ends. `associate_id` is an opaque id (1 to 64 bytes of valid UTF-8, no control character, no surrounding
-        whitespace); no name, contact detail or pay is ever stored. An associate that has a profile is
+        whitespace, no U+FFFD); no name, contact detail or pay is ever stored. An associate that has a profile is
         `409 profile-exists`. Registering raises no event. There is no way to delete a profile. Requires an
         `Idempotency-Key`. The answer carries the `Location` of the profile.
       tags: [Work profiles]
@@ -963,7 +963,7 @@ components:
       name: site
       in: path
       required: true
-      description: The site code. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace.
+      description: The site code. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD (a lone surrogate in a JSON string reads as U+FFFD and is refused).
       schema: { type: string, minLength: 1, maxLength: 64 }
     Code:
       name: code
@@ -981,7 +981,7 @@ components:
       name: associate_id
       in: path
       required: true
-      description: The opaque id of the associate. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace; percent-decoded before it is checked.
+      description: The opaque id of the associate. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD; percent-decoded before it is checked.
       schema: { type: string, minLength: 1, maxLength: 64 }
   headers:
     IdempotencyReplayed:
@@ -1054,7 +1054,7 @@ components:
             type: https://errors.workforce-scheduling.warehouse-systems.dev/profile-not-found
             title: Work profile not found
             status: 404
-            detail: "work profile EMP-1042: ports: not found"
+            detail: "work profile EMP-1042 was not found"
             instance: /work-profiles/EMP-1042
     ProfileConflict:
       description: |
@@ -1343,7 +1343,7 @@ components:
       additionalProperties: false
       required: [name, valid_from]
       properties:
-        name: { type: string, minLength: 1, maxLength: 64, description: The qualification name, compared exactly (case included); no surrounding whitespace. }
+        name: { type: string, minLength: 1, maxLength: 64, description: The qualification name, compared exactly (case included); no surrounding whitespace, no control character, no U+FFFD (a lone surrogate in a JSON string reads as U+FFFD and is refused, never stored as it). }
         valid_from: { type: string, format: date, description: The first day it is valid, inclusive. }
         valid_until: { type: string, format: date, description: The last day it is valid, inclusive. Absent means it never expires; never before `valid_from`. }
     RevokeQualificationRequest:

@@ -27,7 +27,7 @@ ADR 0009 (events and the outbox) and changes none of their rules.
    `updated_at >= registered_at`, `valid_until >= valid_from`. They are a backstop for a writer that is not this
    service, not a second validation: a row that breaks an invariant the CHECKs do not cover (an id with surrounding
    blanks, a name with a control character, 65 qualifications) restores as `ErrInvalidSnapshot` naming the associate.
-3. **The collation is pinned by a test on `information_schema.columns`** for the three columns, because the test image
+3. **The collation is pinned by a test on `information_schema.columns`** for the key, site and name columns, because the test image
    is alpine, whose libc sorts bytes: the contract would go green there and red on a Debian database.
 4. **`Save(ctx, p, expected)`**: an insert when `expected` is 0 (the unique violation of the primary key, by constraint
    name, is `ErrProfileExists`); otherwise an `UPDATE ... WHERE associate_id = $1 AND version = $expected`, with no row
@@ -62,7 +62,8 @@ ADR 0009 (events and the outbox) and changes none of their rules.
    (`profile-exists`, `qualification-not-held`, `too-many-qualifications`, `no-change`, `concurrent-update`); 422 a value
    the domain refuses (`invalid-associate-id`, `invalid-qualification-name`, `invalid-employment-type`,
    `invalid-contracted-minutes`, `engagement-end-required`, `engagement-end-forbidden`, `invalid-qualification-window`,
-   `qualification-expired`). Revoking a name not held is 409, not 404: the profile, which is what the path names, exists;
+   `qualification-expired`). The detail of `profile-not-found` is `work profile <id> was not found`, with no internal
+   package name. Revoking a name not held is 409, not 404: the profile, which is what the path names, exists;
    it is the state that does not fit, as cancelling a shift that is already cancelled is 409 in ADR 0008. The 65th
    qualification is 409 for the same reason (a revoke makes room) and its detail says how many of the held
    qualifications have expired, so a client knows to revoke.
@@ -74,7 +75,10 @@ ADR 0009 (events and the outbox) and changes none of their rules.
 11. **Edge rules are the calendar's.** Path parameters decode through `pathParam` (every spelling of an escape is one
     value, a control character is `400 invalid-path-parameter`), the body must be `application/json` and at most 64 KiB,
     unknown fields and trailing data are refused. Identifiers are taken as written: an id, site or name with surrounding
-    whitespace is refused, not trimmed into another associate. A missing `contracted_weekly_minutes` is refused, not read
+    whitespace is refused, not trimmed into another associate; so is a value that holds U+FFFD (Go's JSON decoder turns
+    a lone surrogate such as `"\ud800"` into U+FFFD, a valid character, so the stored value would differ from the one
+    the caller sent with no error; no id, site or certification holds the character), with the slug of the field's other
+    refusals. A missing `contracted_weekly_minutes` is refused, not read
     as 0, since 0 is a legal contract. A query that names `on` without `qualified_for`, or the reverse, is
     `400 invalid-list-query`. The request catalogue is read first, so `400 invalid-path-parameter` wins over the 422 of
     the domain, and the profile catalogue before the calendar's, because a missing profile is also `ports.ErrNotFound`.

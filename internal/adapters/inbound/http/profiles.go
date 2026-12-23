@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
@@ -18,11 +20,18 @@ func profileLocation(id string) string { return "/work-profiles/" + url.PathEsca
 
 // The identifiers of a request are taken exactly as written: a value with surrounding whitespace would be
 // trimmed by the domain and name another associate or qualification than the caller typed, so the edge
-// refuses it. The domain's own rule (1 to 64 bytes of valid UTF-8, no control character) follows.
+// refuses it. The domain's own rule (1 to 64 bytes of valid UTF-8, no control character) follows, and so does
+// one more: U+FFFD. Go's JSON decoder turns a lone surrogate (`"\ud800"`) into U+FFFD, a valid character, so the
+// stored value would differ from the one the caller sent with no error; no identifier or certification holds
+// the character, so it is refused instead.
+
+// hasReplacementCharacter reports whether s holds U+FFFD, written as an escape, as the character or as a
+// lone surrogate.
+func hasReplacementCharacter(s string) bool { return strings.ContainsRune(s, utf8.RuneError) }
 
 func exactAssociate(raw string) error {
 	id, err := shared.NewAssociateId(raw)
-	if err == nil && id.String() != raw {
+	if err == nil && (id.String() != raw || hasReplacementCharacter(raw)) {
 		err = shared.ErrInvalidAssociateId
 	}
 	return err
@@ -30,7 +39,7 @@ func exactAssociate(raw string) error {
 
 func exactQualification(raw string) error {
 	name, err := shared.NewQualificationName(raw)
-	if err == nil && name.String() != raw {
+	if err == nil && (name.String() != raw || hasReplacementCharacter(raw)) {
 		err = shared.ErrInvalidQualificationName
 	}
 	return err
@@ -38,7 +47,7 @@ func exactQualification(raw string) error {
 
 func exactSite(raw string) error {
 	site, err := shared.NewSiteCode(raw)
-	if err == nil && site.String() != raw {
+	if err == nil && (site.String() != raw || hasReplacementCharacter(raw)) {
 		err = shared.ErrInvalidSiteCode
 	}
 	return err

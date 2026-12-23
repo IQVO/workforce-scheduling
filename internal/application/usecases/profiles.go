@@ -60,7 +60,7 @@ var ErrProfileNotFound = errors.New("no such work profile")
 // profileMissing is the error a use case returns for a profile that is not stored.
 type profileMissing struct{ what string }
 
-func (e profileMissing) Error() string { return e.what + ": " + ports.ErrNotFound.Error() }
+func (e profileMissing) Error() string { return e.what + " was not found" }
 
 // Unwrap lets errors.Is find both sentinels.
 func (e profileMissing) Unwrap() []error { return []error{ErrProfileNotFound, ports.ErrNotFound} }

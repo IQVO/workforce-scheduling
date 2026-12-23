@@ -481,3 +481,61 @@ func TestTheLocationOfARegistrationEscapesTheIdAsAPath(t *testing.T) {
 		t.Fatalf("the Location names another associate: %d %s", got.status, got.body)
 	}
 }
+
+// A lone surrogate in a JSON string is decoded by Go to U+FFFD, a valid character, so the caller's string and
+// the stored one would differ with no error. No identifier or certification contains U+FFFD, so the edge
+// refuses it, written as an escape or as the character itself, with the slug of the field's other refusals.
+func TestAReplacementCharacterIsRefusedInEveryIdentifier(t *testing.T) {
+	f := newFixture(t)
+	f.mustRegister("EMP-1042")
+	keys := 0
+	for _, bad := range []string{`a\ud800b`, `a\udfffb`, "a\ufffdb", `a\ufffdb`, `\ud800`, `\ufffd`} {
+		for _, tc := range []struct {
+			what, method, target, body, slug string
+		}{
+			{"associate id", "POST", "/work-profiles", `{"associate_id":"` + bad + `","home_site":"WH1","employment":"EMPLOYEE","contracted_weekly_minutes":1}`, "invalid-associate-id"},
+			{"site", "POST", "/work-profiles", `{"associate_id":"Z-1","home_site":"` + bad + `","employment":"EMPLOYEE","contracted_weekly_minutes":1}`, "invalid-site-code"},
+			{"contract site", "PUT", "/work-profiles/EMP-1042/contract", `{"home_site":"` + bad + `","employment":"EMPLOYEE","contracted_weekly_minutes":1}`, "invalid-site-code"},
+			{"granted name", "POST", "/work-profiles/EMP-1042/qualifications", `{"name":"` + bad + `","valid_from":"2026-12-01"}`, "invalid-qualification-name"},
+			{"revoked name", "POST", "/work-profiles/EMP-1042/qualification-revocations", `{"name":"` + bad + `"}`, "invalid-qualification-name"},
+		} {
+			keys++
+			a := f.do(tc.method, tc.target, tc.body, "Idempotency-Key", fmt.Sprintf("fffd-%d", keys), "Content-Type", "application/json")
+			if a.status != 422 || a.slug(t) != tc.slug {
+				t.Errorf("%s %q = %d %s, want 422 %s", tc.what, bad, a.status, a.body, tc.slug)
+			}
+		}
+	}
+	if got := f.get("/work-profiles?limit=500").json(t)["items"].([]any); len(got) != 1 {
+		t.Fatalf("%d profiles after the refusals, want only EMP-1042", len(got))
+	}
+	for _, p := range []string{"/work-profiles/a%EF%BF%BDb", "/work-profiles/a%EF%BF%BDb/qualifications"} {
+		a := f.get(p)
+		if p != "/work-profiles/a%EF%BF%BDb" {
+			a = f.post(p, `{"name":"x","valid_from":"2026-12-01"}`)
+		}
+		if a.status != 400 || a.slug(t) != "invalid-path-parameter" {
+			t.Errorf("%s = %d %s, want 400 invalid-path-parameter", p, a.status, a.body)
+		}
+	}
+	for _, q := range []string{"site=a%EF%BF%BDb", "qualified_for=a%EF%BF%BDb&on=2026-12-20"} {
+		if a := f.get("/work-profiles?" + q); a.status != 400 || a.slug(t) != "invalid-query-parameter" {
+			t.Errorf("?%s = %d %s, want 400 invalid-query-parameter", q, a.status, a.body)
+		}
+	}
+}
+
+// The 404 detail names the profile and never an internal package.
+func TestTheDetailOfAMissingProfileNamesNoInternals(t *testing.T) {
+	f := newFixture(t)
+	for _, a := range []answer{
+		f.get("/work-profiles/NOPE"),
+		f.post("/work-profiles/NOPE/qualifications", `{"name":"x","valid_from":"2026-12-01"}`),
+		f.post("/work-profiles/NOPE/qualification-revocations", `{"name":"x"}`),
+		f.put("/work-profiles/NOPE/contract", `{"home_site":"WH1","employment":"EMPLOYEE","contracted_weekly_minutes":1}`),
+	} {
+		if a.status != 404 || a.slug(t) != "profile-not-found" || a.json(t)["detail"] != "work profile NOPE was not found" {
+			t.Errorf("answer = %d %s, want 404 profile-not-found with the detail \"work profile NOPE was not found\"", a.status, a.body)
+		}
+	}
+}
