@@ -451,3 +451,21 @@ func TestTodayForAGrantIsTheUTCDayOfTheClock(t *testing.T) {
 		t.Fatalf("a window that ends today (UTC) = %d %s", a.status, a.body)
 	}
 }
+
+// A name is taken as written: a revoke of " pick " must not remove "pick", and a grant of it must not hold "pick".
+func TestANameWithSurroundingWhitespaceNamesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.mustRegister("EMP-1042")
+	f.grant("EMP-1042", "pick", "2026-12-01", "")
+	for _, name := range []string{" pick", "pick ", " pick ", "\u00a0pick", "pick\u2003"} {
+		if r := f.revoke("EMP-1042", name); r.status != 422 || r.slug(t) != "invalid-qualification-name" {
+			t.Errorf("revoke %q = %d %s, want 422 invalid-qualification-name", name, r.status, r.body)
+		}
+		if g := f.grant("EMP-1042", name, "2026-12-01", ""); g.status != 422 || g.slug(t) != "invalid-qualification-name" {
+			t.Errorf("grant %q = %d %s, want 422 invalid-qualification-name", name, g.status, g.body)
+		}
+	}
+	if got := qualificationNames(t, f.get("/work-profiles/EMP-1042")); !reflect.DeepEqual(got, []string{"pick"}) {
+		t.Fatalf("qualifications = %q, want only pick, untouched", got)
+	}
+}
