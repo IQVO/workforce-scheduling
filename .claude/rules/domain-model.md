@@ -15,10 +15,15 @@
 - **Window**: the start and end instants of one shift, each with its zone offset.
 - **WorkProfile**: the work profile of one associate: home site, employment type, contracted weekly minutes, the end
   of an agency engagement and the qualifications held. Identity is the `AssociateId`.
-- **AssociateId**: an opaque id, 1 to 64 bytes, case preserved. No name, contact data, pay or free text enters the
+- **AssociateId**: an opaque id, 1 to 64 bytes of valid UTF-8, trimmed, no control character, case preserved; a
+  producer sends an id that passes this as it is. No name, contact data, pay or free text enters the
   profile.
 - **Qualification**: a name with `valid_from` and an optional `valid_until`, both days inclusive. **QualificationName**
-  is the certification string of workforce-management: case preserved and compared exactly, never normalised.
+  is the certification string of workforce-management: case preserved, compared exactly, never case-folded or
+  Unicode-normalised (`caf\u00e9` and `cafe\u0301` are two names). The gate there wants a path family's lower-case
+  catalogue `matchPrefix` (`pick`), resolved case-insensitively from the path id and matched exactly; the catalogue
+  owner is process-path-management, the gate's owner workforce-management, and this context knows neither. A grant
+  of `Pick` never qualifies anyone for the pick path.
 - **EmploymentType**: `EMPLOYEE` or `AGENCY`.
 
 ## Aggregates
@@ -69,7 +74,7 @@
 - `ProfileService` (ADR 0010): `RegisterProfile`, `ChangeProfileContract`, `GrantQualification`, `RevokeQualification`,
   `GetProfile`, `ListProfiles` (keyset paging by associate id; filters site, employment type, qualified for a name on a
   day) and `ListQualified`. The day a grant is judged against is the UTC day of the clock. `ports.ProfileRepo.Save`
-  inserts at version 1 and updates only over the stored version just before the aggregate's own.
+  inserts when the expected version is 0 and updates only over the version the use case loaded.
 - Every command: read the clock once, one unit of work, `GetForUpdate`, aggregate command, `Save` with the loaded
   version, `EventSink.Append` of the raised events in the same unit. A refused command saves and appends nothing.
 - Persistence (ADR 0007): `internal/adapters/outbound/postgres` implements the repositories and the unit of work over

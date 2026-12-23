@@ -12,8 +12,9 @@ records.
 Status: the shift calendar (shift patterns and scheduled shifts) is built end to end: domain, application layer,
 Postgres, the REST API and the events it publishes (`apis/asyncapi.yaml`) through a transactional outbox and a Kafka
 relay, all served by `cmd/api`. The associate work profile and its qualification registry (ADR 0010) are built as a
-domain and an application layer over the in-memory twin with the shared repository contract; its Postgres adapter,
-REST surface and events come next. No chart exists yet.
+domain and an application layer over the in-memory twin with the shared repository contract; its Postgres adapter
+(the `C` collation on the ids, pinned by a test, and the contract run on a real database: ADR 0010 and row 18 of the
+release checklist), REST surface and events come next. No chart exists yet.
 
 ## Running the API
 
