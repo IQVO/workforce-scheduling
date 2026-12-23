@@ -13,6 +13,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
@@ -54,6 +55,27 @@ type ShiftRepo interface {
 	// List returns at most f.Limit shifts matching the filter, ordered by (date, start instant,
 	// id) ascending and strictly after f.After. A non-positive limit is an error.
 	List(ctx context.Context, f repository.ShiftFilter) ([]*calendar.ScheduledShift, error)
+}
+
+// ProfileRepo persists WorkProfile aggregates by associate id. Inside a UnitOfWork it joins the
+// transaction carried in ctx. Associate ids are compared exactly, case included.
+type ProfileRepo interface {
+	// Save inserts the profile when expectedVersion is 0 (profile.ErrProfileExists when one is stored
+	// already), else updates it only when the stored version is expectedVersion, the version the
+	// caller read when it loaded the profile; another stored version, or no stored profile, is
+	// profile.ErrConcurrentUpdate (the value the calendar returns, shared.ErrConcurrentUpdate). The
+	// aggregate's own version plays no part in the guard, so a profile that took several commands
+	// since it was loaded is still refused over a row another writer moved. Pending events are not
+	// saved, and the instants are stored as given: an adapter keeps at least microseconds.
+	Save(ctx context.Context, p *profile.WorkProfile, expectedVersion int64) error
+	// Get returns the profile, or ErrNotFound.
+	Get(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error)
+	// GetForUpdate is Get with a row lock held until the unit of work ends.
+	GetForUpdate(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error)
+	// List returns at most f.Limit profiles matching the filter, ordered by associate id bytewise
+	// ascending and strictly after f.After. A filter it cannot serve is
+	// repository.ErrInvalidProfileFilter.
+	List(ctx context.Context, f repository.ProfileFilter) ([]*profile.WorkProfile, error)
 }
 
 // UnitOfWork runs fn as ONE atomic unit: every port call fn makes with the ctx it is handed

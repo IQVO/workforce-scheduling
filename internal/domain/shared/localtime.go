@@ -69,6 +69,9 @@ func (d LocalDate) utc() time.Time {
 	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC)
 }
 
+// IsZero reports whether the date is the zero value, which this context uses for "no date".
+func (d LocalDate) IsZero() bool { return d == LocalDate{} }
+
 func (d LocalDate) key() int { return d.Year*10000 + int(d.Month)*100 + d.Day }
 
 // String returns YYYY-MM-DD.

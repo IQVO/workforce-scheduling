@@ -9,12 +9,19 @@ import (
 )
 
 func TestMemoryStoreSatisfiesTheRepositoryContract(t *testing.T) {
-	repocontract.Run(t, func(t *testing.T) repocontract.Env {
-		s := memory.NewStore()
-		return repocontract.Env{
-			Patterns: s.Patterns(), Shifts: s.Shifts(), UoW: s, Events: s, Idempotency: s.Idempotency(),
-			Recorded: func(*testing.T) []string { return s.EventNames() },
-			Messages: func(*testing.T) []events.Message { return s.Messages() },
-		}
-	})
+	repocontract.Run(t, newEnv)
+}
+
+func TestMemoryStoreSatisfiesTheProfileRepositoryContract(t *testing.T) {
+	repocontract.RunProfileRepoContract(t, newEnv)
+}
+
+func newEnv(t *testing.T) repocontract.Env {
+	t.Helper()
+	s := memory.NewStore()
+	return repocontract.Env{
+		Patterns: s.Patterns(), Shifts: s.Shifts(), Profiles: s.Profiles(), UoW: s, Events: s, Idempotency: s.Idempotency(),
+		Recorded: func(*testing.T) []string { return s.EventNames() },
+		Messages: func(*testing.T) []events.Message { return s.Messages() },
+	}
 }
