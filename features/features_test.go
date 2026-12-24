@@ -69,7 +69,7 @@ func newWorld() *world {
 	ruleSvc := usecases.NewRulesService(usecases.RulesDeps{Rules: store.RulePolicies(), UoW: store, Clock: clock, Events: store})
 	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(), Availability: availability.NoTimeOff{},
-		UoW: store, Clock: clock, Events: store,
+		UoW: store, Clock: clock, Events: store, Coverage: store.Coverage(),
 	})
 	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}

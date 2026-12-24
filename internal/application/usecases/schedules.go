@@ -8,6 +8,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/views"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -24,6 +25,9 @@ type ScheduleDeps struct {
 	UoW          ports.UnitOfWork
 	Clock        ports.Clock
 	Events       ports.EventSink
+	// Coverage recomputes the coverage rows a change of the roster makes stale, in the same unit of work as the
+	// change. It is required: a Service without it would silently stop projecting the coverage.
+	Coverage ports.CoverageProjector
 }
 
 // ScheduleService holds the use cases of the roster: open a schedule, assign an associate to a shift, remove
@@ -37,6 +41,9 @@ type ScheduleService struct{ d ScheduleDeps }
 func NewScheduleService(d ScheduleDeps) *ScheduleService {
 	if d.Roster == nil || d.Profiles == nil || d.Rules == nil || d.Availability == nil {
 		panic("usecases: ScheduleDeps needs the roster, profile, rule policy and availability readers: the rules of a roster are judged by them")
+	}
+	if d.Coverage == nil {
+		panic("usecases: ScheduleDeps needs the coverage projector: a change of the roster moves the coverage")
 	}
 	return &ScheduleService{d: d}
 }
@@ -103,6 +110,19 @@ func (s *ScheduleService) save(ctx context.Context, sc *schedule.WorkSchedule, l
 		return nil
 	}
 	return s.d.Events.Append(ctx, evs...)
+}
+
+// project recomputes the coverage rows the entries of a roster feed (the entries that name an intended path) and puts
+// the events of the gaps that are news on the outbox, inside the caller's unit of work and after the events of the
+// roster itself.
+func (s *ScheduleService) project(ctx context.Context, site shared.SiteCode, at time.Time, entries ...schedule.Entry) error {
+	var targets []coverage.Target
+	for _, e := range entries {
+		if e.IntendedPath != "" {
+			targets = append(targets, coverage.Target{Key: coverage.Key{Shift: e.Shift, Path: e.IntendedPath}, Site: site})
+		}
+	}
+	return refreshAndAppend(ctx, s.d.Coverage, s.d.Events, targets, at)
 }
 
 // OpenSchedule opens a draft schedule for a site and a period of 1 to 42 days. A schedule with that very key is

@@ -44,6 +44,12 @@ type Env struct {
 	Events    ports.EventSink
 	// Idempotency is the store of answers kept under an Idempotency-Key.
 	Idempotency ports.IdempotencyStore
+	// Coverage is the projector of the coverage rows, Requirements the local copy of the labour plans, Consumed the
+	// claims on consumed event ids and CoverageRead the reader of the read model; RunCoverageContract exercises them.
+	Coverage     ports.CoverageProjector
+	Requirements ports.RequirementCopy
+	Consumed     ports.ConsumedEvents
+	CoverageRead ports.CoverageReader
 	// Recorded returns the names of the events appended and committed so far, in order.
 	Recorded func(t *testing.T) []string
 	// Messages returns the outbox messages committed so far, in order.

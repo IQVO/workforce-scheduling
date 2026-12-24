@@ -52,7 +52,7 @@ func newSchedEnvWith(t *testing.T, adjust func(*usecases.ScheduleDeps)) *senv {
 	e.rules = usecases.NewRulesService(usecases.RulesDeps{Rules: s.RulePolicies(), UoW: s, Clock: e.clock, Events: s})
 	deps := usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: e.avail,
-		UoW: s, Clock: e.clock, Events: s,
+		UoW: s, Clock: e.clock, Events: s, Coverage: s.Coverage(),
 	}
 	adjust(&deps)
 	e.svc = usecases.NewScheduleService(deps)
