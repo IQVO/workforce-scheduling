@@ -74,7 +74,7 @@ var (
 // its natural key and a cancelled shift stays cancelled, a retired pattern stays retired, the clock
 // only moves forward). RETRYABLE: the answer depends on state a later request can change. When in
 // doubt the class is RETRYABLE: a refusal that rolled everything back costs nothing to run again.
-var problemCatalogue = slices.Concat(requestCatalogue, profileCatalogue, rulesCatalogue, calendarCatalogue)
+var problemCatalogue = slices.Concat(requestCatalogue, profileCatalogue, rulesCatalogue, scheduleCatalogue, calendarCatalogue)
 
 // requestCatalogue is the request itself. It comes first: a path parameter refused by the adapter wraps the
 // domain error that explains why, and the 400 must win over that error's own 422.

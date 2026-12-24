@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
@@ -151,12 +152,17 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 	ruleSvc := usecases.NewRulesService(usecases.RulesDeps{
 		Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
 	})
+	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
+		// Time off is not a concept of this service yet: nobody is ever blocked. A later adapter replaces this one.
+		Availability: availability.NoTimeOff{}, UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
+	})
 	idempotency := postgres.NewIdempotencyStore(pool)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})
 	handler := inboundhttp.NewRouter(&inboundhttp.Server{
-		Service: svc, Profiles: profiles, Rules: ruleSvc, Idempotency: idempotency, UoW: uow, Readiness: readiness,
+		Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Idempotency: idempotency, UoW: uow, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
