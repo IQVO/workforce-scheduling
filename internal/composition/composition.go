@@ -56,9 +56,8 @@ type UseCases struct {
 
 // NewUseCases wires the use cases over pool. The events a command raises are encoded as CloudEvents and inserted into the
 // transactional outbox in the same transaction as the write; a relay publishes them afterwards (ADR 0009).
-func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config) UseCases {
+func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.Clock) UseCases {
 	uow := postgres.NewUnitOfWork(pool)
-	clock := system.Clock{}
 	sink := func() ports.EventSink { return postgres.NewOutboxWriter(pool, events.Encoder{}) }
 	projector := usecases.NewAdherenceProjector(postgres.NewAdherenceStore(pool), sink(), adherenceCfg)
 	return UseCases{

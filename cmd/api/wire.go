@@ -226,7 +226,7 @@ func newOutboxRelay(pool *pgxpool.Pool, sink postgres.Sink, logger *slog.Logger,
 
 // wire runs the migrations, opens the pool and builds the router, the relay and the purges over the
 // real adapters. The use cases are the ones cmd/mcp wires too (internal/composition).
-func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
+func wire(ctx context.Context, cfg config, logger *slog.Logger, clock ports.Clock) (*app, error) {
 	pool, err := composition.OpenPool(ctx, cfg.databaseURL, cfg.migrationsURL)
 	if err != nil {
 		return nil, err
@@ -244,7 +244,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		pool.Close()
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
-	uc := composition.NewUseCases(pool, cfg.adherence)
+	uc := composition.NewUseCases(pool, cfg.adherence, clock)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/testing/kafkatest"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
@@ -42,7 +44,13 @@ func (b *booted) call2(t *testing.T, method, path, key, doc string, want int) []
 
 func newRoster(t *testing.T, extra map[string]string) *roster {
 	t.Helper()
-	b := boot(t, pgtest.EmptyURL(t), extra)
+	return newRosterWithClock(t, extra, system.Clock{})
+}
+
+// newRosterWithClock is newRoster on the clock given.
+func newRosterWithClock(t *testing.T, extra map[string]string, clock ports.Clock) *roster {
+	t.Helper()
+	b := bootWithClock(t, pgtest.EmptyURL(t), extra, clock)
 	r := &roster{booted: b}
 	// the notice is the longest the policy allows, so every amendment of the flow is inside it: late
 	b.call2(t, "PUT", "/sites/WH1/work-rules", "r-1", `{"max_shift_minutes":600,"min_rest_minutes":660,"max_weekly_minutes":2400,"max_consecutive_days":5,"publish_notice_days":60}`, 201)

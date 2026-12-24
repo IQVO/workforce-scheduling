@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/testing/kafkatest"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
@@ -28,6 +30,12 @@ type booted struct {
 
 func boot(t *testing.T, dsn string, extra map[string]string) *booted {
 	t.Helper()
+	return bootWithClock(t, dsn, extra, system.Clock{})
+}
+
+// bootWithClock boots the api on the clock given: a test that needs a shift to start moves it.
+func bootWithClock(t *testing.T, dsn string, extra map[string]string, clock ports.Clock) *booted {
+	t.Helper()
 	kafkatest.EnsureTopic(t, events.TopicEvents)
 	env := map[string]string{
 		"DATABASE_URL": dsn, "HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_DRAIN_DELAY": "0s", "LOG_LEVEL": "error",
@@ -39,7 +47,9 @@ func boot(t *testing.T, dsn string, extra map[string]string) *booted {
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &booted{t: t, dsn: dsn, cancel: cancel, done: make(chan error, 1)}
 	addr := make(chan string, 1)
-	go func() { b.done <- runWith(ctx, func(k string) string { return env[k] }, func(a string) { addr <- a }) }()
+	go func() {
+		b.done <- runWithClock(ctx, func(k string) string { return env[k] }, func(a string) { addr <- a }, clock)
+	}()
 	select {
 	case a := <-addr:
 		b.base = "http://" + a

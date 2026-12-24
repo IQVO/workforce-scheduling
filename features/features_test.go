@@ -63,6 +63,8 @@ type world struct {
 	roster *roster
 	// plans is the state of the coverage scenarios, made on first use.
 	plans *plans
+	// attendance is the state of the adherence scenarios, made on first use.
+	attendance *attendance
 }
 
 func newWorld() *world {
@@ -130,6 +132,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerWorkRules(sc, w)
 	registerRoster(sc, w)
 	registerCoverage(sc, w)
+	registerAdherence(sc, w)
 }
 
 func jsonBody(v any) string {
@@ -137,3 +140,5 @@ func jsonBody(v any) string {
 	_ = json.NewEncoder(b).Encode(v)
 	return b.String()
 }
+
+func adherenceDefaults() adherence.Config { return adherence.DefaultConfig() }
