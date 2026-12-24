@@ -1,15 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	inboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -117,23 +126,118 @@ func (f *fakeConsumer) Run(ctx context.Context) error {
 	close(f.started)
 	<-ctx.Done()
 	*f.order = append(*f.order, "run ended")
-	return nil
+	return ctx.Err() // what a reader says when its context is cancelled: a shutdown, never a failure
 }
 
 func (f *fakeConsumer) Close() error { *f.order = append(*f.order, "closed"); return nil }
 
+// supervision is a recorded supervision: what was logged, and the order of the count and the exit.
+type supervision struct {
+	logs   *bytes.Buffer
+	events []string
+	exited chan struct{}
+	codes  []int
+}
+
+func newSupervision() (*supervision, consumerSupervision) {
+	s := &supervision{logs: &bytes.Buffer{}, exited: make(chan struct{}, 4)}
+	return s, consumerSupervision{
+		logger:  slog.New(slog.NewJSONHandler(s.logs, nil)),
+		stopped: func() { s.events = append(s.events, "counted") },
+		exit: func(code int) {
+			s.events = append(s.events, "exit")
+			s.codes = append(s.codes, code)
+			s.exited <- struct{}{}
+		},
+	}
+}
+
 // Stopping the consumer ends the loop first and only then closes it, so the reader never closes under the message in
-// flight.
+// flight, and a context error from the reader is a shutdown: nothing is counted and nothing exits.
 func TestStoppingTheConsumerEndsTheLoopThenClosesIt(t *testing.T) {
 	var order []string
 	c := &fakeConsumer{started: make(chan struct{}), order: &order}
-	stop := startConsumer(context.Background(), c)
+	rec, sup := newSupervision()
+	stop := startConsumer(context.Background(), c, sup)
 	<-c.started
 	stop()
 	if got := strings.Join(order, ","); got != "run ended,closed" {
 		t.Fatalf("order = %v", got)
 	}
+	if len(rec.events) != 0 || rec.logs.Len() != 0 {
+		t.Fatalf("a requested stop counted or exited: %v, log %s", rec.events, rec.logs)
+	}
 }
+
+// failingConsumer returns its error at once and says when it did.
+type failingConsumer struct {
+	err    error
+	ran    chan struct{}
+	closed *bool
+}
+
+func (f *failingConsumer) Run(context.Context) error { defer close(f.ran); return f.err }
+func (f *failingConsumer) Close() error              { *f.closed = true; return nil }
+
+// A consumer that ends on its own (a commit or a dead-letter write failed) is not left dead: the stop is logged through
+// the injected logger with a bounded text, counted, and only then the process exits with code 1 so the pod restarts.
+func TestAConsumerThatDiesEndsTheProcessAfterCountingIt(t *testing.T) {
+	var closed bool
+	huge := errors.New("commit: " + strings.Repeat("x", 100_000) + "\r\nlevel=ERROR forged")
+	rec, sup := newSupervision()
+	stop := startConsumer(context.Background(), &failingConsumer{err: huge, ran: make(chan struct{}), closed: &closed}, sup)
+	select {
+	case <-rec.exited:
+	case <-time.After(5 * time.Second): // nothing waits on a lock or a broker here: a consumer that did not exit never will
+		stop()
+		t.Fatalf("the consumer died and the process did not exit: events %v", rec.events)
+	}
+	stop()
+	if got := strings.Join(rec.events, ","); got != "counted,exit" || len(rec.codes) != 1 || rec.codes[0] != 1 {
+		t.Fatalf("events %v, exit codes %v: want the stop counted, then one exit with code 1", rec.events, rec.codes)
+	}
+	var line map[string]any
+	if err := json.Unmarshal(rec.logs.Bytes(), &line); err != nil {
+		t.Fatalf("the injected logger got no single line: %v: %.200s", err, rec.logs)
+	}
+	text, _ := line["error"].(string)
+	if line["level"] != "ERROR" || len(text) == 0 || len(text) > inboundkafka.MaxCauseBytes+len(inboundkafka.CauseMarker) || strings.ContainsAny(text, "\r\n") {
+		t.Fatalf("logged %v: want an ERROR line with the error cut at %d bytes and without line breaks", line["level"], inboundkafka.MaxCauseBytes)
+	}
+	if !closed {
+		t.Fatal("stop did not close the consumer")
+	}
+}
+
+// A consumer that returns nil, or an error after the process asked it to stop, is a shutdown: no count and no exit.
+func TestAConsumerThatEndsCleanlyOrDuringShutdownDoesNotExit(t *testing.T) {
+	var closed bool
+	rec, sup := newSupervision()
+	c := &failingConsumer{ran: make(chan struct{}), closed: &closed}
+	stop := startConsumer(context.Background(), c, sup)
+	<-c.ran
+	stop()
+	if len(rec.events) != 0 {
+		t.Fatalf("a nil return counted or exited: %v", rec.events)
+	}
+	rec, sup = newSupervision()
+	ctx, cancel := context.WithCancel(context.Background())
+	ending := &cancellingConsumer{cancel: cancel}
+	stop = startConsumer(ctx, ending, sup)
+	stop()
+	if len(rec.events) != 0 || rec.logs.Len() != 0 {
+		t.Fatalf("an error during shutdown counted or exited: %v %s", rec.events, rec.logs)
+	}
+}
+
+// cancellingConsumer fails only once its context is cancelled: the noise of a reader that is closed under a stop.
+type cancellingConsumer struct{ cancel context.CancelFunc }
+
+func (c *cancellingConsumer) Run(ctx context.Context) error {
+	<-ctx.Done()
+	return errors.New("reader closed")
+}
+func (c *cancellingConsumer) Close() error { return nil }
 
 // The consumer is off unless a group is configured, and joins the configured group on the topic of warehouse-planning.
 func TestTheLabourPlanConsumerIsOffUnlessAGroupIsSet(t *testing.T) {
@@ -143,5 +247,28 @@ func TestTheLabourPlanConsumerIsOffUnlessAGroupIsSet(t *testing.T) {
 	c := newLabourPlanConsumer(config{kafkaBrokers: []string{"k:9092"}, labourPlanGroup: "g"}, &usecases.RecordLabourRequirement{}, nil, nil)
 	if c == nil || c.Group() != "g" {
 		t.Fatalf("consumer = %v, want one in group g", c)
+	}
+}
+
+// The supervision of the real process counts on the registry that /metrics serves, logs through the process logger and
+// leaves through os.Exit.
+func TestTheProcessSupervisionCountsLogsAndExitsForReal(t *testing.T) {
+	metrics, err := telemetry.NewMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil))
+	sup := superviseConsumer(logger, metrics)
+	sup.stopped()
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), "workforce_scheduling_labour_plan_consumer_stopped_total 1\n") {
+		t.Fatalf("the stop did not reach the served metrics:\n%.300s", rec.Body)
+	}
+	if sup.logger != logger {
+		t.Fatal("the supervision does not log through the process logger")
+	}
+	if reflect.ValueOf(sup.exit).Pointer() != reflect.ValueOf(os.Exit).Pointer() {
+		t.Fatal("the supervision does not leave through os.Exit")
 	}
 }

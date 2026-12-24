@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -80,15 +82,36 @@ type runnable interface {
 	Close() error
 }
 
-// startConsumer runs the labour plan consumer in the background. Stopping it cancels the
-// loop, waits for the message in flight and closes the reader and the dead-letter writer: a message cut short is left
-// uncommitted and read again on the next start. The consumer ends with an error only when a commit or a dead-letter
-// write fails; the offset was not committed then either, so the log line is all that is needed.
-func startConsumer(ctx context.Context, c runnable) (stop func()) {
+// consumerSupervision is what a consumer that ends on its own needs: the logger of the process, the counter of that
+// end and the way out. The exit is a field so a test can watch it; the composition root passes os.Exit.
+type consumerSupervision struct {
+	logger  *slog.Logger
+	stopped func()
+	exit    func(int)
+}
+
+// superviseConsumer is the supervision of the real process: the process logger, the metric and os.Exit.
+func superviseConsumer(logger *slog.Logger, metrics *telemetry.Metrics) consumerSupervision {
+	return consumerSupervision{logger: logger, stopped: metrics.ConsumerStopped, exit: os.Exit}
+}
+
+// startConsumer runs the labour plan consumer in the background. Stopping it cancels the loop, waits for the message
+// in flight and closes the reader and the dead-letter writer: a message cut short is left uncommitted and read again on
+// the next start. Run returns an error only when a commit or a dead-letter write fails (the offset was not committed
+// either). Left alone that would end the goroutine, keep the pod Running and Ready and stop the copy for good, so an
+// end on the consumer's own account is logged through the injected logger (the text bounded, line breaks stripped here),
+// counted, and followed by exit(1): the pod restarts and the consumer resumes from its committed offset. An end that
+// follows the stop of the process, and a nil return, are not failures.
+func startConsumer(ctx context.Context, c runnable, sup consumerSupervision) (stop func()) {
 	stopLoop := startLoop(ctx, func(ctx context.Context) {
-		if err := c.Run(ctx); err != nil {
-			slog.Default().Error("labour plan consumer stopped", "error", err)
+		err := c.Run(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
 		}
+		reason := strings.ReplaceAll(strings.ReplaceAll(inboundkafka.BoundCause(err), "\r", ""), "\n", "")
+		sup.logger.Error("labour plan consumer stopped; exiting so the pod restarts", "error", reason)
+		sup.stopped()
+		sup.exit(1)
 	})
 	return func() {
 		stopLoop()
@@ -121,7 +144,8 @@ type app struct {
 	relay         *postgres.OutboxRelay
 	closeProducer func() error
 	// labourPlan is nil unless LABOUR_PLAN_CONSUMER_GROUP is set.
-	labourPlan *inboundkafka.LabourPlanConsumer
+	labourPlan  *inboundkafka.LabourPlanConsumer
+	supervision consumerSupervision
 }
 
 // shutdownOrder is the order the background parts stop in: the consumer first (it writes to the outbox, so
@@ -135,7 +159,7 @@ func shutdownOrder(stopConsumer, stopRelay, closeProducer, stopPurger, stopOutbo
 func (a *app) backgroundStops(ctx context.Context, cfg config) []func() {
 	stopConsumer := func() {} // the consumer is off unless LABOUR_PLAN_CONSUMER_GROUP is set
 	if a.labourPlan != nil {
-		stopConsumer = startConsumer(ctx, a.labourPlan)
+		stopConsumer = startConsumer(ctx, a.labourPlan, a.supervision)
 	}
 	return shutdownOrder(
 		stopConsumer,
@@ -212,8 +236,9 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
 	}
 	return &app{
-		labourPlan: newLabourPlanConsumer(cfg, record, metrics, logger),
-		pool:       pool, readiness: readiness, server: newHTTPServer(handler),
+		labourPlan:  newLabourPlanConsumer(cfg, record, metrics, logger),
+		supervision: superviseConsumer(logger, metrics),
+		pool:        pool, readiness: readiness, server: newHTTPServer(handler),
 		purger:        housekeeping.NewIdempotencyPurger(idempotency, system.Clock{}, metrics),
 		outboxPurger:  housekeeping.NewOutboxPurger(outbox, system.Clock{}, cfg.retention, metrics),
 		relay:         newOutboxRelay(pool, sink, logger, cfg, metrics),

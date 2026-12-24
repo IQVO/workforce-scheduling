@@ -226,7 +226,7 @@ func (c *LabourPlanConsumer) applyWithRetry(ctx context.Context, m decodedPlan) 
 			return "", err
 		}
 		c.observe(ctx, usecases.OutcomeRetried)
-		reason := strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", ""), "\n", "")
+		reason := strings.ReplaceAll(strings.ReplaceAll(BoundCause(err), "\r", ""), "\n", "")
 		c.logger.WarnContext(ctx, "labour plan: applying the message failed, retrying; the offset stays uncommitted",
 			"attempt", attempt, "retry_in", wait, "error", reason)
 		select {
@@ -248,12 +248,12 @@ func isPermanentApply(err error) bool {
 // as poison and commits past it. The reason that reaches the log is event-derived text, so its line breaks are
 // stripped here, in this function, before the logger sees it.
 func (c *LabourPlanConsumer) deadLetterLabourPlan(ctx context.Context, span trace.Span, msg segmentio.Message, cause error) error {
-	span.RecordError(cause)
-	span.SetStatus(codes.Error, cause.Error())
-	reason := strings.ReplaceAll(strings.ReplaceAll(cause.Error(), "\r", ""), "\n", "")
+	reason := strings.ReplaceAll(strings.ReplaceAll(BoundCause(cause), "\r", ""), "\n", "")
+	span.RecordError(errors.New(reason))
+	span.SetStatus(codes.Error, reason)
 	c.logger.ErrorContext(ctx, "labour plan: sending message to the dead-letter topic",
 		"dlq_topic", c.topic+LabourPlanDLQTopicSuffix, "offset", msg.Offset, "partition", msg.Partition, "reason", reason)
-	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, cause, c.now())}); err != nil {
+	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, reason, c.now())}); err != nil {
 		return fmt.Errorf("labour plan: publish to dead-letter topic: %w", err)
 	}
 	c.observe(ctx, usecases.OutcomePoison)
