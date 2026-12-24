@@ -30,12 +30,14 @@ type Metrics struct {
 	labourPlanMessages    *prometheus.CounterVec
 	labourPlanLastApplied prometheus.Gauge
 	consumerStopped       prometheus.Counter
+
+	attendance *attendanceMetrics
 }
 
 // NewMetrics builds the registry and registers every collector.
 func NewMetrics() (*Metrics, error) {
 	m := &Metrics{
-		registry: prometheus.NewRegistry(),
+		registry: prometheus.NewRegistry(), attendance: newAttendanceMetrics(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "workforce_scheduling_http_requests_total", Help: "HTTP requests by method, route pattern and status.",
 		}, []string{"method", "route", "status"}),
@@ -71,16 +73,18 @@ func NewMetrics() (*Metrics, error) {
 			Name: "workforce_scheduling_labour_plan_last_applied_timestamp_seconds", Help: "When the local copy of the labour plans last changed (0 before the first).",
 		}),
 	}
-	for _, c := range []prometheus.Collector{
+	all := append([]prometheus.Collector{
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), m.requests, m.durations, m.purged,
 		m.outboxPublished, m.outboxFailed, m.outboxPurged, m.relayPasses, m.outboxPurgePasses, m.labourPlanMessages, m.labourPlanLastApplied, m.consumerStopped,
-	} {
+	}, m.attendance.collectors()...)
+	for _, c := range all {
 		if err := m.registry.Register(c); err != nil {
 			return nil, err
 		}
 	}
 	for _, outcome := range labourPlanOutcomes {
 		m.labourPlanMessages.WithLabelValues(outcome)
+		m.attendance.messages.WithLabelValues(outcome)
 	}
 	return m, nil
 }
