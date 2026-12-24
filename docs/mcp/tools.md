@@ -7,8 +7,8 @@
 is pinned by `internal/adapters/inbound/mcp/testdata/tool_registry.golden.json`.
 
 A failed call is a result with `isError` true, the text `<slug>: <detail>` and the structured refusal
-`{slug, detail, retryable, violations, violation_count}`; the slug is the one of the REST problem. A list answers
-`{items, nextCursor}` (the cursor is the REST one). `limit` is 1 to 500 and defaults to 100.
+`{slug, detail, retryable, violations, violation_count}`; the slug is the one of the REST problem for every error the use case raises. Two differences from REST are by design: REST validates a path segment before the use case, so a malformed id in `get_scheduled_shift` answers `invalid-scheduled-shift-id` here where REST answers `invalid-path-parameter`, and the three idempotency slugs and `invalid-initiator` exist only here. A list answers
+`{items, nextCursor}` (the cursor is the REST one). `limit` is 1 to 500 and defaults to 100 when omitted; a limit of 0, a negative one or one over 500 is `invalid-list-query`, as in REST.
 
 ## Tools
 
@@ -39,7 +39,7 @@ Publishes the roster of a site and period, all or nothing: every assignment is j
 and a roster that breaks a rule is refused whole. Call it only for a roster a human approved.
 
 - **Success:** the schedule (`status` PUBLISHED, `version`, `published_at`, `assignment_count`). It raises `SchedulePublished`
-  (with `initiated_by {agent, via: "mcp"}` when the caller named itself) and one `AssociateScheduled` per assignment.
+  (with `initiated_by {agent, via: "mcp"}` when the caller named itself; the agent is 1 to 128 printable characters) and one `AssociateScheduled` per assignment. **A success means committed and queued in the outbox**: the relay of `cmd/api` delivers the events to Kafka shortly after, so it is not a delivery.
 - **Replay:** the same `idempotency_key` with the same `site`, `from` and `to` returns the first answer, marked `_meta`
   `com.warehouse/idempotency-replayed`; the attribution is not part of the comparison.
 - **Refusals** (slug, class): `schedule-not-publishable` (retryable: nothing changed and nothing was stored; the structured
@@ -52,8 +52,8 @@ and a roster that breaks a rule is refused whole. Call it only for a roster a hu
 
 | Name | What | Maps to |
 |---|---|---|
-| `coverage://{scheduled_shift_id}/{path_id}` | the coverage of one shift and path as JSON | `get_coverage` |
-| prompt `review_roster_before_publishing` | the procedure: read the roster, the rules and the open gaps, ask a human, publish with a unique key and `initiated_by`, report the violations of a refusal and stop | none (reads no data) |
+| `coverage://{scheduled_shift_id}/{path_id}` | the coverage of one shift and path as JSON | `get_coverage`: the same use case and answer, a second door to the same row (a duplication kept for now, row 31) |
+| prompt `review_roster_before_publishing` | the procedure: read the roster, the rules and the open gaps, ask a human, publish with a unique key and `initiated_by`, report the violations of a refusal and stop | none: the one exception to the one-to-one rule (reads no data) |
 
 ## Not here
 
