@@ -6,7 +6,7 @@ associates are scheduled on which dated shift, within the site's work rules and 
 availability, and does that schedule cover the labour the plan requires. It does NOT own the labour requirement
 (warehouse-planning), path assignment during a shift (workforce-management), standards and performance
 (labor-performance), task dispatch (fulfillment-execution), or payroll, timecards, hiring and HR records (out
-of the fleet). Richest aggregate: `WorkSchedule` (package `schedule`). The domain packages built so far are `shared` (value types), `calendar` (`ShiftPattern`, `ScheduledShift`; ADR 0005), `profile` (`WorkProfile` and its qualification registry; ADR 0010) and `rules` (`WorkRulePolicy`, the work rules of a site; ADR 0012). Binaries under cmd/: the api binary first.
+of the fleet). Richest aggregate: `WorkSchedule` (package `schedule`). The domain packages built so far are `shared` (value types), `calendar` (`ShiftPattern`, `ScheduledShift`; ADR 0005), `profile` (`WorkProfile` and its qualification registry; ADR 0010), `rules` (`WorkRulePolicy`, the work rules of a site; ADR 0012) and `schedule` (`WorkSchedule`, the roster of a site: assignments, publication, late changes; ADR 0013). Binaries under cmd/: the api binary first.
 
 ## Hard rules (each one cost an incident or is fitness-tested)
 
@@ -66,7 +66,7 @@ make harness-test # unit-test the agent hooks
   byte-identical in every repo; add a row in warehouse-harness-template first).
   `.claude/memory/MEMORY.md`: this repo's own durable heuristics.
 - `docs/before-first-release.md`: packaging checklist to finish before the first develop -> main release.
-  ADRs live in docs/adr (indexed in README.md); read the one that governs the area before editing it (ADR 0010: the work profile and qualifications; ADR 0012: the work rules of a site and how they narrow the calendar).
+  ADRs live in docs/adr (indexed in README.md); read the one that governs the area before editing it (ADR 0010: the work profile and qualifications; ADR 0012: the work rules of a site and how they narrow the calendar; ADR 0013: the work schedule, its facts, events, exclusion constraints and locks).
 
 harness-template: v4
 
