@@ -39,6 +39,16 @@ Work rules (ADR 0012): `PUT /sites/{site}/work-rules` (201 defined, 200 replaced
 RETRYABLE; 422 `invalid-work-rules` (names every offending field) is FINAL; 422 `shift-exceeds-site-maximum`, returned by
 the shift routes, is RETRYABLE.
 
+Work schedules (ADR 0013): `POST /sites/{site}/work-schedules` (201 a draft), `GET /sites/{site}/work-schedules/{from}/{to}`
+(with the assignments), `GET /work-schedules` (`site`, `status`, `limit`, `cursor`; keyset by site, then first day),
+`POST .../assignments` (201), `POST .../unassignments` (200) and `POST .../publications` (200 with the published schedule; a request body is not read). No `DELETE`.
+`schedule-exists`, `schedule-period-overlaps`, `schedule-already-published`, `shift-outside-site`, `shift-outside-period`
+and `invalid-period` are FINAL; `work-schedule-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`,
+`associate-double-booked` and every rule an assignment can break (`no-work-profile`, `shift-not-schedulable`,
+`home-site-mismatch`, `qualification-missing`, `associate-unavailable`, `rest-rule-broken`, `weekly-minutes-exceeded`,
+`consecutive-days-exceeded`) and `schedule-not-publishable` are RETRYABLE. A refused publication is a 422 whose problem
+adds `violations` (the first 100) and `violation_count`.
+
 ## Conventions
 
 - Error shape: RFC 7807 `application/problem+json`, `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`.

@@ -30,6 +30,8 @@ type Server struct {
 	Profiles *usecases.ProfileService
 	// Rules runs the commands and queries of the work rule policy of a site. It must be set, like Profiles.
 	Rules *usecases.RulesService
+	// Schedules runs the commands and queries of the work schedules (the roster). It must be set, like Profiles.
+	Schedules *usecases.ScheduleService
 
 	// Idempotency and UoW back the Idempotency-Key middleware of every POST and PUT. Both must be
 	// set: a router without them refuses to build (NewRouter panics), because an unwrapped command
@@ -80,6 +82,12 @@ var routes = []route{
 	{"setWorkRules", http.MethodPut, "/sites/{site}/work-rules", func(s *Server) http.HandlerFunc { return s.handleSetWorkRules }, true},
 	{"getWorkRules", http.MethodGet, "/sites/{site}/work-rules", func(s *Server) http.HandlerFunc { return s.handleGetWorkRules }, false},
 	{"listWorkRules", http.MethodGet, "/work-rules", func(s *Server) http.HandlerFunc { return s.handleListWorkRules }, false},
+	{"openSchedule", http.MethodPost, "/sites/{site}/work-schedules", func(s *Server) http.HandlerFunc { return s.handleOpenSchedule }, true},
+	{"listSchedules", http.MethodGet, "/work-schedules", func(s *Server) http.HandlerFunc { return s.handleListSchedules }, false},
+	{"getSchedule", http.MethodGet, "/sites/{site}/work-schedules/{from}/{to}", func(s *Server) http.HandlerFunc { return s.handleGetSchedule }, false},
+	{"assignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/assignments", func(s *Server) http.HandlerFunc { return s.handleAssignAssociate }, true},
+	{"unassignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/unassignments", func(s *Server) http.HandlerFunc { return s.handleUnassignAssociate }, true},
+	{"publishSchedule", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/publications", func(s *Server) http.HandlerFunc { return s.handlePublishSchedule }, true},
 	{"registerProfile", http.MethodPost, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleRegisterProfile }, true},
 	{"listProfiles", http.MethodGet, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleListProfiles }, false},
 	{"getProfile", http.MethodGet, "/work-profiles/{associate_id}", func(s *Server) http.HandlerFunc { return s.handleGetProfile }, false},
@@ -96,6 +104,9 @@ func NewRouter(s *Server) http.Handler {
 	}
 	if s.Rules == nil {
 		panic("http: the router needs the work rules service")
+	}
+	if s.Schedules == nil {
+		panic("http: the router needs the work schedule service")
 	}
 	r := chi.NewRouter()
 	name := s.ServiceName

@@ -14,7 +14,10 @@ Postgres, the REST API and the events it publishes (`apis/asyncapi.yaml`) throug
 relay, all served by `cmd/api`. The associate work profile and its qualification registry (ADR 0010) are built the same
 way and served by `cmd/api` too: its Postgres adapter (the `C` collation on the ids, pinned by a test, and the
 repository contract run on a real database), its REST resources (`/work-profiles`) and the two qualification events
-(ADR 0011). No chart exists yet.
+(ADR 0011). The work rule policy of a site (ADR 0012) and the **work schedule**, the roster of a site for up to 42 days
+(ADR 0013), are built the same way: the roster is drafted in private, published all or nothing, amended in the open, stored
+in Postgres behind two exclusion constraints (`btree_gist`), served under `/sites/{site}/work-schedules` and announced as
+`SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`. No chart exists yet.
 
 ## Running the API
 
@@ -64,10 +67,11 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0010](docs/adr/0010-work-profile-and-qualifications.md) | The work profile and the qualification registry: expiry derived from dates, case-preserved names, the version and event contract, the repository port, privacy |
 | [ADR 0011](docs/adr/0011-work-profile-persistence-rest-and-events.md) | The work profile in Postgres, over REST and as events: schema and collation, the lock and the keyset, status classes and replay classes, the two qualification events and what a consumer does with them |
 | [ADR 0012](docs/adr/0012-work-rule-policy.md) | The work rule policy of a site: the five values and their ranges, how the longest shift narrows the shift calendar, the Postgres table, `PUT /sites/{site}/work-rules`, the replay classes and the `WorkRulePolicyChanged` event |
+| [ADR 0013](docs/adr/0013-work-schedule.md) | The work schedule: the roster of a site drafted in private and published all or nothing, facts in and events out, late changes, the cancelled-shift and time-off decisions, the two exclusion constraints and why they are the database's, the locks that keep a race from becoming a deadlock, the REST resources and the three events |
 
 ## Architecture Decision Records
 
-Twelve ADRs under `docs/adr/` (indexed above).
+Thirteen ADRs under `docs/adr/` (indexed above).
 
 ## License
 

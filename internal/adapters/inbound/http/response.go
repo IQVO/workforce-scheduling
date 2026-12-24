@@ -25,6 +25,10 @@ type problemDetail struct {
 	Status   int    `json:"status"`
 	Detail   string `json:"detail"`
 	Instance string `json:"instance"`
+	// Violations and ViolationCount are the extension of a refused publication: the first violations and how many
+	// there are in all. Every other problem leaves them out.
+	Violations     []violationBody `json:"violations,omitempty"`
+	ViolationCount int             `json:"violation_count,omitempty"`
 }
 
 // writeJSON encodes v as the response body with the given status code.
@@ -64,16 +68,22 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if p.retryAfter != "" {
 		w.Header().Set("Retry-After", p.retryAfter)
 	}
-	writeProblem(w, r, p, detail)
+	violations, total := violationsOf(err)
+	writeProblemBody(w, p, problemDetail{
+		Type: problemBaseURI + p.slug, Title: p.title, Status: p.status, Detail: detail, Instance: r.URL.EscapedPath(),
+		Violations: violations, ViolationCount: total,
+	})
 }
 
 // writeProblem writes p with an explicit detail.
 func writeProblem(w http.ResponseWriter, r *http.Request, p problem, detail string) {
+	writeProblemBody(w, p, problemDetail{Type: problemBaseURI + p.slug, Title: p.title, Status: p.status, Detail: detail, Instance: r.URL.EscapedPath()})
+}
+
+func writeProblemBody(w http.ResponseWriter, p problem, body problemDetail) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.status)
-	_ = json.NewEncoder(w).Encode(problemDetail{
-		Type: problemBaseURI + p.slug, Title: p.title, Status: p.status, Detail: detail, Instance: r.URL.EscapedPath(),
-	})
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // logReplacer strips the characters that let a value forge a log line. It is applied directly at

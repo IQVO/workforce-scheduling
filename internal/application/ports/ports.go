@@ -73,6 +73,9 @@ type ProfileRepo interface {
 	Get(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error)
 	// GetForUpdate is Get with a row lock held until the unit of work ends.
 	GetForUpdate(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error)
+	// GetMany returns, in one read, the stored profiles among the ids, whole and by associate: an id with no profile,
+	// a repeated id and an id no row can hold are not errors and add nothing. It takes no lock.
+	GetMany(ctx context.Context, ids []shared.AssociateId) (map[shared.AssociateId]*profile.WorkProfile, error)
 	// List returns at most f.Limit profiles matching the filter, ordered by associate id bytewise
 	// ascending and strictly after f.After. A filter it cannot serve is
 	// repository.ErrInvalidProfileFilter.

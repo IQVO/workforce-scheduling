@@ -25,6 +25,9 @@
   owner is process-path-management, the gate's owner workforce-management, and this context knows neither. A grant
   of `Pick` never qualifies anyone for the pick path.
 - **EmploymentType**: `EMPLOYEE` or `AGENCY`.
+- **WorkSchedule**: the roster of one site for a period of 1 to 42 days (`ScheduleKey` is `(site, from, to)`), made of
+  assignments (an associate on a `ScheduledShiftId`, optionally for an intended path). `DRAFT` is private, `PUBLISHED`
+  is terminal.
 
 ## Aggregates
 
@@ -87,3 +90,14 @@
   window longer than it (`ErrShiftExceedsSiteMaximum`) when a shift is created, declared, scheduled in a range or
   rescheduled; a pattern is not judged and a shift already scheduled is never touched. The domain bounds are constants of
   the package (`MaxShiftMinutesMax` equals the calendar's ceiling, and a test pins them together).
+- The work schedule (ADR 0013, package `internal/domain/schedule`) is the fourth aggregate. It reads no repository and no
+  clock: every command takes `now` and the **facts** (the shifts, each associate's home site, qualifications, bookings in
+  other schedules and unavailable windows, the site's policy) as values the application layer fetched with plain reads.
+  `Assign` is refused by the first rule broken (shift, profile, home site, qualification, unavailability, double booking,
+  rest, weekly minutes, days in a row); `Publish` judges the whole roster again, all or nothing, with every violation
+  listed (100 at most, all counted). A draft raises nothing; a publication raises `SchedulePublished` then one
+  `AssociateScheduled` per assignment at one version; an amendment raises one event, flagged `late` inside the policy's
+  notice days. A shift the calendar cancels stays in the roster until the planner removes it. The double booking and the
+  overlapping periods are enforced by two EXCLUDE constraints (`btree_gist`) and writers take advisory locks so a race is a
+  refusal and never a deadlock. `ScheduleService` has `OpenSchedule`, `AssignAssociate`, `UnassignAssociate`,
+  `PublishSchedule`, `GetSchedule` and `ListSchedules`; time off is the `AvailabilityPort`, whose only adapter blocks nobody.

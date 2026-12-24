@@ -31,6 +31,7 @@ func RunProfileRepoContract(t *testing.T, f Factory) {
 		"profile-invalid-filters": profileInvalidFilters, "profile-unit-of-work-rollback": profileRollback,
 		"profile-concurrent-same-id": profileConcurrentSameId, "profile-concurrent-stale-updates": profileConcurrentStale,
 		"profile-concurrent-locked-updates": profileConcurrentLocked, "profile-insert-keeps-qualifications": profileInsertKeepsQualifications,
+		"profile-get-many": profileGetMany,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}

@@ -8,7 +8,8 @@
 // keyset listing and its filters; order_contract.go what the listing sorts by;
 // fidelity_contract.go the snapshot round trip across zones and offset changes;
 // concurrency_contract.go racing writers; profiles_contract.go, profiles_paging_contract.go and
-// profiles_concurrency_contract.go the work profile repository; uow_contract.go the unit of work, its panics and the
+// profiles_concurrency_contract.go the work profile repository; schedules_*_contract.go and roster_contract.go the work schedule
+// repository and the facts read for it; uow_contract.go the unit of work, its panics and the
 // event sink; idempotency_contract.go the store of answers kept under an Idempotency-Key; outbox_contract.go the
 // messages the event sink encodes and when they exist.
 package repocontract
@@ -33,9 +34,14 @@ type Env struct {
 	Profiles ports.ProfileRepo
 	// Rules is the work rule policy repository; Run exercises it (RunRulePolicyRepoContract), so an
 	// implementation that has none cannot pass.
-	Rules  ports.RulePolicyRepo
-	UoW    ports.UnitOfWork
-	Events ports.EventSink
+	Rules ports.RulePolicyRepo
+	// Schedules is the work schedule repository and Roster the reader of the facts a roster is judged by (the shifts,
+	// the bookings in other schedules, the cancelled assignments); Run exercises both (RunScheduleRepoContract), so an
+	// implementation that has none cannot pass.
+	Schedules ports.ScheduleRepo
+	Roster    ports.RosterFacts
+	UoW       ports.UnitOfWork
+	Events    ports.EventSink
 	// Idempotency is the store of answers kept under an Idempotency-Key.
 	Idempotency ports.IdempotencyStore
 	// Recorded returns the names of the events appended and committed so far, in order.
@@ -54,6 +60,7 @@ func Run(t *testing.T, f Factory) {
 	RunShiftRepoContract(t, f)
 	RunProfileRepoContract(t, f)
 	RunRulePolicyRepoContract(t, f)
+	RunScheduleRepoContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
 	RunOutboxContract(t, f)

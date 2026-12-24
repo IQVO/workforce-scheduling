@@ -19,6 +19,7 @@ import (
 	"github.com/cucumber/godog"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/application/views"
@@ -56,6 +57,8 @@ type world struct {
 	profiles *usecases.ProfileService
 	err      error
 	profile  views.WorkProfileView
+	// roster is the state of the roster scenarios, made on first use.
+	roster *roster
 }
 
 func newWorld() *world {
@@ -64,7 +67,11 @@ func newWorld() *world {
 	svc := usecases.NewService(usecases.Deps{Patterns: store.Patterns(), Shifts: store.Shifts(), Rules: store.RulePolicies(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
 	profiles := usecases.NewProfileService(usecases.ProfileDeps{Profiles: store.Profiles(), UoW: store, Clock: clock, Events: store})
 	ruleSvc := usecases.NewRulesService(usecases.RulesDeps{Rules: store.RulePolicies(), UoW: store, Clock: clock, Events: store})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(), Availability: availability.NoTimeOff{},
+		UoW: store, Clock: clock, Events: store,
+	})
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
 }
 
@@ -116,6 +123,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerProfiles(sc, w)
 	registerProfileEventSteps(sc, w)
 	registerWorkRules(sc, w)
+	registerRoster(sc, w)
 }
 
 func jsonBody(v any) string {

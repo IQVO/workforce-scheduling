@@ -7,15 +7,12 @@ import (
 	"os"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
-	"gopkg.in/yaml.v3"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
@@ -23,92 +20,10 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
-// asyncSpec is the slice of apis/asyncapi.yaml these tests read: the channel, its messages and the
-// schemas, kept as plain maps so they can be handed to a JSON Schema validator.
-type asyncSpec struct {
-	Channels map[string]struct {
-		Address  string                       `yaml:"address"`
-		Messages map[string]map[string]string `yaml:"messages"`
-	} `yaml:"channels"`
-	Components struct {
-		Messages map[string]struct {
-			Headers  map[string]string `yaml:"headers"`
-			Payload  map[string]string `yaml:"payload"`
-			Examples []struct {
-				Name    string         `yaml:"name"`
-				Payload map[string]any `yaml:"payload"`
-			} `yaml:"examples"`
-		} `yaml:"messages"`
-		Schemas map[string]any `yaml:"schemas"`
-	} `yaml:"components"`
-}
-
-func loadAsyncSpec(t *testing.T) asyncSpec {
-	t.Helper()
-	raw, err := os.ReadFile("../../../../apis/asyncapi.yaml")
-	check(t, err)
-	var s asyncSpec
-	check(t, yaml.Unmarshal(raw, &s))
-	return s
-}
-
-// rewriteRefs points every `#/components/schemas/X` at `#/$defs/X`, so the schemas can be validated
-// as a standalone JSON Schema document.
-func rewriteRefs(v any) any {
-	switch x := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, val := range x {
-			if s, ok := val.(string); ok && k == "$ref" {
-				val = strings.Replace(s, "#/components/schemas/", "#/$defs/", 1)
-			}
-			out[k] = rewriteRefs(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, val := range x {
-			out[i] = rewriteRefs(val)
-		}
-		return out
-	}
-	return v
-}
-
-// validator returns the check of a payload against components/schemas/<schema> of the spec.
-func validator(t *testing.T, spec asyncSpec, schema string) func(any) error {
-	t.Helper()
-	doc := map[string]any{"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": "#/$defs/" + schema, "$defs": rewriteRefs(spec.Components.Schemas)}
-	raw, err := json.Marshal(doc)
-	check(t, err)
-	var s jsonschema.Schema
-	check(t, json.Unmarshal(raw, &s))
-	resolved, err := s.Resolve(nil)
-	check(t, err)
-	return resolved.Validate
-}
-
-func asJSONValue(t *testing.T, raw []byte) any {
-	t.Helper()
-	var v any
-	check(t, json.Unmarshal(raw, &v))
-	return v
-}
-
-// The spec's message names, in the order of the domain's event names.
-func specMessages(spec asyncSpec) []string {
-	var names []string
-	for name := range spec.Components.Messages {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
 // everyKindOfEvent builds the events the domain raises from real aggregates: a schedule with breaks
 // at a negative offset, a one-off shift in UTC without breaks, a reschedule that drops the breaks,
 // and a cancel; then a qualification granted with a window and one that does not expire, a renewal and
-// a revoke.
+// a revoke; and the roster of a site published, amended late and amended again.
 func everyKindOfEvent(t *testing.T) []calendar.Event {
 	t.Helper()
 	s := nightShift(t)
@@ -134,6 +49,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 	for _, ev := range qualificationEvents(t) {
 		out = append(out, ev)
 	}
+	for _, ev := range scheduleEvents(t) {
+		out = append(out, ev)
+	}
 	return out
 }
 
@@ -142,8 +60,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 func TestEncodedEventsSatisfyTheAsyncAPISchemas(t *testing.T) {
 	spec := loadAsyncSpec(t)
 	evs := everyKindOfEvent(t)
-	if len(evs) != 8 {
-		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal and a revoke", len(evs))
+	// changed because: the roster adds a publication, two scheduled, a late one and an unscheduled event to the fixtures
+	if len(evs) != 13 {
+		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke and five roster events", len(evs))
 	}
 	for _, ev := range evs {
 		m, err := events.Encoder{}.Encode(context.Background(), ev)
@@ -217,7 +136,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	// The entity of each event is written here and not read from the encoder, so a wrong one in either fails.
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
-		"WorkRulePolicyChanged": "work-rule-policy",
+		"WorkRulePolicyChanged": "work-rule-policy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)
@@ -246,6 +165,8 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"QualificationGranted/granted": "qualification_granted", "QualificationGranted/no-expiry": "qualification_granted_no_expiry",
 		"QualificationGranted/renewed": "qualification_renewed", "QualificationRevoked/revoked": "qualification_revoked",
 		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed",
+		"SchedulePublished/published": "schedule_published", "AssociateScheduled/scheduled": "associate_scheduled",
+		"AssociateScheduled/late": "associate_scheduled_late", "AssociateUnscheduled/unscheduled": "associate_unscheduled",
 	}
 	seen := 0
 	for name, msg := range spec.Components.Messages {
@@ -270,69 +191,6 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 	}
 }
 
-// schemaOf resolves a `#/components/schemas/<name>` reference (or a bare schema name) to its schema.
-func schemaOf(t *testing.T, spec asyncSpec, ref string) map[string]any {
-	t.Helper()
-	name := strings.TrimPrefix(ref, "#/components/schemas/")
-	s, ok := spec.Components.Schemas[name].(map[string]any)
-	if !ok {
-		t.Fatalf("schema %q is not in the spec", name)
-	}
-	return s
-}
-
-func keysOf(m map[string]any) []string {
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func stringsOf(t *testing.T, v any) []string {
-	t.Helper()
-	var out []string
-	for _, e := range v.([]any) {
-		out = append(out, e.(string))
-	}
-	sort.Strings(out)
-	return out
-}
-
-// keyProblems checks one emitted object against its schema: every key emitted is declared in
-// `properties` (a field added to a payload must be added to the contract), and every `required` key
-// is emitted (a required field is never left out). The schemas stay open to additive fields on purpose:
-// no additionalProperties: false, so the check is here and not in the schema.
-func keyProblems(t *testing.T, schema map[string]any, emitted map[string]any) []string {
-	t.Helper()
-	var out []string
-	props, _ := schema["properties"].(map[string]any)
-	for _, k := range keysOf(emitted) {
-		if _, ok := props[k]; !ok {
-			out = append(out, fmt.Sprintf("the encoder emits %q, which the schema does not declare (declared: %v)", k, keysOf(props)))
-		}
-	}
-	if req, ok := schema["required"]; ok {
-		for _, k := range stringsOf(t, req) {
-			if _, ok := emitted[k]; !ok {
-				out = append(out, fmt.Sprintf("%q is required by the schema and not emitted (emitted: %v)", k, keysOf(emitted)))
-			}
-		}
-	}
-	if _, closed := schema["additionalProperties"]; closed {
-		out = append(out, "additionalProperties is set: the contract must stay open to additive fields")
-	}
-	return out
-}
-
-func assertKeysAgree(t *testing.T, where string, schema map[string]any, emitted map[string]any) {
-	t.Helper()
-	for _, p := range keyProblems(t, schema, emitted) {
-		t.Errorf("%s: %s", where, p)
-	}
-}
-
 // Every key the encoder emits, in the envelope, in `data` and in each break, is declared in the
 // schemas of the spec, and every required key is emitted. A payload struct that gains a field fails here
 // until the spec declares it.
@@ -354,31 +212,13 @@ func TestEveryKeyTheEncoderEmitsIsDeclaredInTheSchemas(t *testing.T) {
 	}
 }
 
-// The check bites: a key missing from the schema, a required key not emitted and a closed schema are
-// each reported, and a matching object is not.
-func TestTheKeyCheckBites(t *testing.T) {
-	schema := map[string]any{"required": []any{"a", "b"}, "properties": map[string]any{"a": map[string]any{}, "b": map[string]any{}}}
-	if got := keyProblems(t, schema, map[string]any{"a": 1, "b": 2}); len(got) != 0 {
-		t.Fatalf("a matching object is flagged: %v", got)
-	}
-	if got := keyProblems(t, schema, map[string]any{"a": 1, "b": 2, "person_id": 3}); len(got) != 1 || !strings.Contains(got[0], "person_id") {
-		t.Fatalf("an undeclared key is not flagged: %v", got)
-	}
-	if got := keyProblems(t, schema, map[string]any{"a": 1}); len(got) != 1 || !strings.Contains(got[0], `"b" is required`) {
-		t.Fatalf("a missing required key is not flagged: %v", got)
-	}
-	closed := map[string]any{"properties": map[string]any{}, "additionalProperties": false}
-	if got := keyProblems(t, closed, map[string]any{}); len(got) != 1 {
-		t.Fatalf("a closed schema is not flagged: %v", got)
-	}
-}
-
 // Every message of the spec declares the Kafka headers, and the headers of an encoded message (with a
 // trace in the context) satisfy that schema; the schema names exactly the headers the encoder can emit and
 // pins the content type to the one the CloudEvents helper writes.
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
-	if len(spec.Components.Messages) != 5 {
+	// changed because: the roster adds three messages
+	if len(spec.Components.Messages) != 8 {
 		t.Fatalf("messages = %d", len(spec.Components.Messages))
 	}
 	for name, msg := range spec.Components.Messages {
@@ -449,128 +289,8 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	if len(seen) != 9 {
-		t.Fatalf("checked %d example ids, want 9", len(seen))
-	}
-}
-
-// The qualification schemas are not vacuous either: a payload that loses a required field, is not of the right type or length, or carries the wrong type or schema is
-// refused, and a grant without valid_until (a qualification that does not expire) is accepted.
-func TestTheAsyncAPISchemasRefuseABrokenQualificationPayload(t *testing.T) {
-	spec := loadAsyncSpec(t)
-	evs := qualificationEvents(t)
-	grant, err := events.Encoder{}.Encode(context.Background(), evs[0])
-	check(t, err)
-	open, err := events.Encoder{}.Encode(context.Background(), evs[1])
-	check(t, err)
-	revoke, err := events.Encoder{}.Encode(context.Background(), evs[3])
-	check(t, err)
-	mutate := func(m events.Message, f func(env, data map[string]any)) any {
-		v := asJSONValue(t, m.Value).(map[string]any)
-		f(v, v["data"].(map[string]any))
-		return v
-	}
-	granted, revoked := validator(t, spec, "QualificationGrantedEvent"), validator(t, spec, "QualificationRevokedEvent")
-	for name, v := range map[string]any{
-		"no associate":       mutate(grant, func(_, d map[string]any) { delete(d, "associate_id") }),
-		"no qualification":   mutate(grant, func(_, d map[string]any) { delete(d, "qualification") }),
-		"no valid_from":      mutate(grant, func(_, d map[string]any) { delete(d, "valid_from") }),
-		"no version":         mutate(grant, func(_, d map[string]any) { delete(d, "version") }),
-		"no occurred_at":     mutate(grant, func(_, d map[string]any) { delete(d, "occurred_at") }),
-		"version as text":    mutate(grant, func(_, d map[string]any) { d["version"] = "2" }),
-		"version 1":          mutate(grant, func(_, d map[string]any) { d["version"] = 1 }),
-		"a name of 65 bytes": mutate(grant, func(_, d map[string]any) { d["qualification"] = strings.Repeat("n", 65) }),
-		"an empty name":      mutate(grant, func(_, d map[string]any) { d["qualification"] = "" }),
-		"the revoke's type": mutate(grant, func(e, _ map[string]any) {
-			e["type"] = "com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked"
-		}),
-		"the shift entity": mutate(grant, func(e, _ map[string]any) {
-			e["type"] = "com.warehouse.wms.workforce-scheduling.shift.QualificationGranted"
-		}),
-		"foreign schema": mutate(grant, func(e, _ map[string]any) {
-			e["dataschema"] = "urn:warehouse:workforce-scheduling:events:QualificationGranted:v2"
-		}),
-		"no subject":         mutate(grant, func(e, _ map[string]any) { delete(e, "subject") }),
-		"an associate of 65": mutate(grant, func(_, d map[string]any) { d["associate_id"] = strings.Repeat("a", 65) }),
-	} {
-		if err := granted(v); err == nil {
-			t.Errorf("grant, %s: the schema accepted a broken payload", name)
-		}
-	}
-	for name, v := range map[string]any{
-		"no qualification": mutate(revoke, func(_, d map[string]any) { delete(d, "qualification") }),
-		"no version":       mutate(revoke, func(_, d map[string]any) { delete(d, "version") }),
-		"no occurred_at":   mutate(revoke, func(_, d map[string]any) { delete(d, "occurred_at") }),
-		"the grant's type": mutate(revoke, func(e, _ map[string]any) {
-			e["type"] = "com.warehouse.wms.workforce-scheduling.associate.QualificationGranted"
-		}),
-	} {
-		if err := revoked(v); err == nil {
-			t.Errorf("revoke, %s: the schema accepted a broken payload", name)
-		}
-	}
-	if err := granted(asJSONValue(t, open.Value)); err != nil {
-		t.Fatalf("a grant that does not expire is refused: %v", err)
-	}
-	for _, d := range []map[string]any{asJSONValue(t, grant.Value).(map[string]any)["data"].(map[string]any), asJSONValue(t, open.Value).(map[string]any)["data"].(map[string]any)} {
-		if _, has := d["valid_until"]; has == (d["qualification"] == "Pick-Ünï") {
-			t.Fatalf("valid_until must be present exactly for the qualification with a window: %v", d)
-		}
-	}
-	if d := asJSONValue(t, revoke.Value).(map[string]any)["data"].(map[string]any); d["valid_from"] != nil || d["valid_until"] != nil {
-		t.Fatalf("a revoke carries a window: %v", d)
-	}
-}
-
-// The work rule schema is not vacuous either: a payload that loses a field, leaves a range, is not of the
-// right type or carries the wrong type or schema is refused, and each bound of each range is accepted.
-func TestTheAsyncAPISchemaRefusesABrokenWorkRulePayload(t *testing.T) {
-	spec := loadAsyncSpec(t)
-	m, err := events.Encoder{}.Encode(context.Background(), ruleEvents(t)[0])
-	check(t, err)
-	mutate := func(f func(env, data map[string]any)) any {
-		v := asJSONValue(t, m.Value).(map[string]any)
-		f(v, v["data"].(map[string]any))
-		return v
-	}
-	valid := validator(t, spec, "WorkRulePolicyChangedEvent")
-	if err := valid(asJSONValue(t, m.Value)); err != nil {
-		t.Fatalf("the encoded event is refused: %v", err)
-	}
-	set := func(key string, v any) any { return mutate(func(_, d map[string]any) { d[key] = v }) }
-	drop := func(key string) any { return mutate(func(_, d map[string]any) { delete(d, key) }) }
-	broken := map[string]any{
-		"no site": drop("site"), "no max_shift_minutes": drop("max_shift_minutes"), "no min_rest_minutes": drop("min_rest_minutes"),
-		"no max_weekly_minutes": drop("max_weekly_minutes"), "no max_consecutive_days": drop("max_consecutive_days"),
-		"no publish_notice_days": drop("publish_notice_days"), "no version": drop("version"), "no occurred_at": drop("occurred_at"),
-		"shift 59": set("max_shift_minutes", 59), "shift 961": set("max_shift_minutes", 961), "rest -1": set("min_rest_minutes", -1),
-		"rest 2881": set("min_rest_minutes", 2881), "weekly 59": set("max_weekly_minutes", 59), "weekly 10081": set("max_weekly_minutes", 10081),
-		"days 0": set("max_consecutive_days", 0), "days 32": set("max_consecutive_days", 32), "notice -1": set("publish_notice_days", -1),
-		"notice 61": set("publish_notice_days", 61), "version 0": set("version", 0), "version as text": set("version", "1"),
-		"shift as text": set("max_shift_minutes", "480"), "an empty site": set("site", ""), "a site of 65": set("site", strings.Repeat("s", 65)),
-		"the profile's type": mutate(func(e, _ map[string]any) {
-			e["type"] = "com.warehouse.wms.workforce-scheduling.associate.WorkRulePolicyChanged"
-		}),
-		"foreign schema": mutate(func(e, _ map[string]any) {
-			e["dataschema"] = "urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v2"
-		}),
-		"no subject": mutate(func(e, _ map[string]any) { delete(e, "subject") }),
-	}
-	for name, v := range broken {
-		if err := valid(v); err == nil {
-			t.Errorf("%s: the schema accepted a broken payload", name)
-		}
-	}
-	for _, c := range []struct {
-		key string
-		v   int
-	}{
-		{"max_shift_minutes", 60}, {"max_shift_minutes", 960}, {"min_rest_minutes", 0}, {"min_rest_minutes", 2880},
-		{"max_weekly_minutes", 60}, {"max_weekly_minutes", 10080}, {"max_consecutive_days", 1}, {"max_consecutive_days", 31},
-		{"publish_notice_days", 0}, {"publish_notice_days", 60}, {"version", 1},
-	} {
-		if err := valid(set(c.key, c.v)); err != nil {
-			t.Errorf("%s = %d is refused: %v", c.key, c.v, err)
-		}
+	// changed because: the roster adds four examples
+	if len(seen) != 13 {
+		t.Fatalf("checked %d example ids, want 13", len(seen))
 	}
 }

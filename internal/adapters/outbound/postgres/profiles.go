@@ -130,6 +130,41 @@ func (r *ProfileRepo) GetForUpdate(ctx context.Context, id shared.AssociateId) (
 	return r.getByID(ctx, id)
 }
 
+// GetMany implements ports.ProfileRepo: one statement reads every profile among the ids with all of its
+// qualifications, whatever the number of ids. An id no row can hold is left out of the statement instead of failing it.
+func (r *ProfileRepo) GetMany(ctx context.Context, ids []shared.AssociateId) (map[shared.AssociateId]*profile.WorkProfile, error) {
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id.Valid() {
+			keys = append(keys, id.String())
+		}
+	}
+	out := make(map[shared.AssociateId]*profile.WorkProfile, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT `+profileColumns+` FROM work_profiles p WHERE p.associate_id = ANY($1::text[])`, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read work profiles: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		snap, err := scanProfile(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read work profiles: %w", err)
+		}
+		p, err := restoreProfile(snap)
+		if err != nil {
+			return nil, err
+		}
+		out[shared.AssociateId(snap.AssociateId)] = p
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read work profiles: %w", err)
+	}
+	return out, nil
+}
+
 func (r *ProfileRepo) getByID(ctx context.Context, id shared.AssociateId) (*profile.WorkProfile, error) {
 	if !id.Valid() { // an id no row can hold (a NUL byte, invalid UTF-8) is a miss, not a database error
 		return nil, fmt.Errorf("%w: work profile %s", ports.ErrNotFound, id)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 )
@@ -57,6 +58,10 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 	srv.Service = usecases.NewService(deps)
 	srv.Profiles = usecases.NewProfileService(usecases.ProfileDeps{Profiles: s.Profiles(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
 	srv.Rules = usecases.NewRulesService(usecases.RulesDeps{Rules: s.RulePolicies(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
+	srv.Schedules = usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
+		UoW: deps.UoW, Clock: clock, Events: deps.Events,
+	})
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}
 }
 
