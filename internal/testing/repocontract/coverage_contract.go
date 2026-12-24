@@ -23,7 +23,8 @@ func RunCoverageContract(t *testing.T, f Factory) {
 		"coverage-claims": consumedClaims, "coverage-claim-rolled-back": consumedClaimRolledBack,
 		"coverage-reader-get": coverageReaderGet, "coverage-reader-list": coverageReaderList, "coverage-reader-filters": coverageReaderFilters,
 		"coverage-reader-unmatched": coverageReaderUnmatched, "coverage-reader-invalid-filters": coverageReaderInvalid,
-		"coverage-reader-cancelled-shift": coverageReaderCancelledShift,
+		"coverage-reader-cancelled-shift":       coverageReaderCancelledShift,
+		"coverage-more-published-than-required": coverageMoreThanRequired, "coverage-site-follows-the-plan": coverageSiteFollowsThePlan,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
