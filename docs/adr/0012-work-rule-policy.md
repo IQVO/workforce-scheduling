@@ -94,10 +94,12 @@ outbox) and 0011 (the profile slice it follows) and changes none of their rules.
 
 ### Event
 
-13. **One type for the first definition and for every change**: `com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged`,
+13. **One type for the first definition and for every change**: `com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged`,
     `dataschema` `urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1`, on the integration topic. The
     Kafka key and the `subject` are the site. The payload is `site`, the five values, `version` and `occurred_at`: the
     full state, so a consumer needs no other read.
+    The entity segment is one word with no separators, as the fleet event standard asks. It was `work-rule-policy` until
+    2026-12-24, before the first release and before any consumer, so the type changed in place and not to a `.v2`.
 14. **What a consumer does.** Dedupe on `id`; keep the highest `version` per site. Order by `version`, never by
     `occurred_at`: a clock behind the previous change is raised to it (point 2), so `occurred_at` never goes back but
     two versions can share one, and it is equal to the CloudEvents `time`. A site that has never been

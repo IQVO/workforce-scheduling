@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -134,7 +135,7 @@ func TestWorkRuleEnvelopeGoldenFiles(t *testing.T) {
 			if m.Topic != "warehouse.workforce-scheduling.events" || string(m.Key) != ruleSite || m.EventID != goldenIDs[name] {
 				t.Fatalf("topic %q key %q id %q", m.Topic, m.Key, m.EventID)
 			}
-			if want := "com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged"; m.EventType != want {
+			if want := "com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged"; m.EventType != want {
 				t.Fatalf("type = %q, want %q", m.EventType, want)
 			}
 			if got := m.Headers; len(got) != 1 || got[0].Key != "content-type" || got[0].Value != "application/cloudevents+json; charset=UTF-8" {
@@ -165,8 +166,8 @@ func TestEventTypesAreTheCatalogueTypes(t *testing.T) {
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked",
-		"com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged",
-		"com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged",
+		"com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged",
+		"com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged",
 		"com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished",
 		"com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled",
 	}
@@ -313,5 +314,25 @@ func TestKafkaHeadersKeepKeysAndValues(t *testing.T) {
 	got := events.KafkaHeaders([]events.Header{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}})
 	if len(got) != 2 || got[0].Key != "a" || string(got[0].Value) != "1" || got[1].Key != "b" || string(got[1].Value) != "2" {
 		t.Fatalf("headers = %+v", got)
+	}
+}
+
+// The fleet event standard: the entity segment of a type is lowercase with no separators. A hyphen there makes
+// registries that parse the type skip the event.
+func TestEntitySegmentsHaveNoSeparators(t *testing.T) {
+	t.Parallel()
+	contract, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "apis", "asyncapi.yaml"))
+	if err != nil {
+		t.Fatalf("read the contract: %v", err)
+	}
+	types := regexp.MustCompile(`com\.warehouse\.wms\.workforce-scheduling\.([^.\s]+)\.[A-Z]`).FindAllStringSubmatch(string(contract), -1)
+	if len(types) == 0 {
+		t.Fatal("no event type of this service in apis/asyncapi.yaml: the pattern no longer matches")
+	}
+	entity := regexp.MustCompile(`^[a-z0-9]+$`)
+	for _, m := range types {
+		if !entity.MatchString(m[1]) && !strings.HasPrefix(m[1], "<") {
+			t.Errorf("entity segment %q in apis/asyncapi.yaml: want lowercase letters and digits only", m[1])
+		}
 	}
 }
