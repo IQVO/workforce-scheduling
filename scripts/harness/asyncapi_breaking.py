@@ -32,6 +32,9 @@ Additive change passes: a new message, channel or optional field, a widened
 type, a new enum value, a dropped bound, a description edit. A breaking
 payload change ships as a NEW `.v2` type + dataschema, never as a mutation.
 
+`--unreleased` (the CI job passes it only while the repo has no `v*` tag): the CloudEvents `type` of an owned
+event may change, reported as a warning. Every other rule stays a failure.
+
 Shapes read (all four fleet shapes, one normaliser):
   (a) AsyncAPI 2.6, channel perspective: own topics under `subscribe:`, consumed
       topics under `publish:`, `message` or `message.oneOf`, channels keyed by topic;
@@ -46,7 +49,7 @@ Shapes read (all four fleet shapes, one normaliser):
   (required united, properties merged) before comparing. Local $refs are chased.
 
 Usage:
-  asyncapi_breaking.py BASE.yaml HEAD.yaml [--consumers a,b,c]
+  asyncapi_breaking.py BASE.yaml HEAD.yaml [--consumers a,b,c] [--unreleased]
   asyncapi_breaking.py --check SPEC.yaml [SPEC.yaml ...]   parse + resolve + self-compare
   asyncapi_breaking.py --self-check                        embedded fixtures (--self-test is an alias)
 
@@ -61,12 +64,14 @@ import argparse
 import copy
 import json
 import os
+import re
 import sys
 
 MAX_DEPTH = 24
 LOWER = ("minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties")
 UPPER = ("maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties")
 ZERO_FLOOR = ("minLength", "minItems", "minProperties")  # absent == 0
+CE_TYPE = re.compile(r'"com\.(warehouse|retailnetwork)\.[^"\s]+"')  # a fleet CloudEvents type, as _canon() writes it
 
 
 class Unresolved(Exception):
@@ -289,6 +294,14 @@ def compare_schema(label, base, head, broot, hroot, depth=0):
     return out
 
 
+def renamed_event_type(mid, text, bp, hp, broot, hroot):
+    """Is this finding only the envelope `type` moving from one fleet event type to another?"""
+    if not text.startswith(f"{mid}.type: enum/const lost "):
+        return False
+    values = [values_of(flatten((p.get("properties") or {}).get("type") or {}, root)) for p, root in ((bp, broot), (hp, hroot))]
+    return all(v and all(CE_TYPE.fullmatch(x) for x in v) for v in values)
+
+
 def breaking(base, head):
     """Human-readable findings for every breaking change base -> head."""
     return analyze(base, head)[0]
@@ -330,9 +343,10 @@ def consumed(doc):
     return cchans, cmsgs
 
 
-def analyze(base, head):
+def analyze(base, head, unreleased=False):
     """-> (findings, notes). Findings fail the gate. Notes never do: messages the gate could not judge,
-    and changes to messages/channels the base only CONSUMES (another context's contract)."""
+    changes to messages/channels the base only CONSUMES (another context's contract), and, for an
+    `unreleased` producer, a changed event type."""
     out, notes = [], []  # out: (channel id | None, message id | None, text)
     bch, bmsg = catalog(base)
     hch, hmsg = catalog(head)
@@ -356,7 +370,11 @@ def analyze(base, head):
             continue
         try:
             hp = payload_schema(hmsg[mid], head)
-            out += [(None, mid, t) for t in compare_schema(mid, bp, hp, base, head)]
+            for text in compare_schema(mid, bp, hp, base, head):
+                if unreleased and renamed_event_type(mid, text, bp, hp, base, head):
+                    notes.append(f"unreleased producer (not blocking): {mid}: the event type changed")
+                else:
+                    out.append((None, mid, text))
         except Unresolved as exc:
             if exc.root is head:
                 out.append((None, mid, f"message {mid}: payload no longer resolvable ({exc.ref} removed or renamed)"))
@@ -397,7 +415,7 @@ def consumers_text(arg):
     return "Consumers pin this file byte-for-byte (contracts/pinned.json@develop in the consumer repos)."
 
 
-def run(base_path, head_path, consumers=None):
+def run(base_path, head_path, consumers=None, unreleased=False):
     try:
         base, head = load(base_path), load(head_path)
     except (OSError, ValueError) as exc:
@@ -406,7 +424,7 @@ def run(base_path, head_path, consumers=None):
     except Exception as exc:  # yaml.YAMLError and friends
         print(f"cannot judge the specs (unparseable): {exc}")
         return 2
-    findings, notes = analyze(base, head)
+    findings, notes = analyze(base, head, unreleased)
     for note in notes:
         print(f"::warning::asyncapi: {note}")
     if not findings:
@@ -525,6 +543,8 @@ def main(argv):
     ap = argparse.ArgumentParser(description="AsyncAPI breaking-change gate (see the module docstring).")
     ap.add_argument("paths", nargs="*", help="BASE.yaml HEAD.yaml (or SPEC.yaml... with --check)")
     ap.add_argument("--consumers", help="pinning consumer repos, comma separated (default: $CONSUMERS)")
+    ap.add_argument("--unreleased", action="store_true",
+                    help="the producer has no release yet: a changed event type warns instead of failing")
     ap.add_argument("--check", action="store_true", help="parse + resolve + self-compare each spec")
     ap.add_argument("--self-check", "--self-test", dest="self_check", action="store_true")
     args = ap.parse_args(argv)
@@ -534,7 +554,7 @@ def main(argv):
         return check(args.paths) if args.paths else ap.error("--check needs at least one spec")
     if len(args.paths) != 2:
         ap.error("need BASE.yaml HEAD.yaml (or --check SPEC..., or --self-check)")
-    return run(args.paths[0], args.paths[1], args.consumers)
+    return run(args.paths[0], args.paths[1], args.consumers, args.unreleased)
 
 
 if __name__ == "__main__":
