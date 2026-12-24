@@ -198,3 +198,18 @@ func TestAPlanThatNamesAShiftRaisesTheGapEventOnce(t *testing.T) {
 		t.Fatalf("row = %+v", h.row(t, namedShift, "PICK"))
 	}
 }
+
+// A shift start that is no instant and one that is the zero instant are both refused, each for its own reason: the
+// reason is what an operator reads in the dead letter.
+func TestAShiftStartIsRefusedForItsOwnReason(t *testing.T) {
+	for start, want := range map[string]string{
+		"tomorrow":             "not an RFC 3339 instant",
+		"0001-01-01T00:00:00Z": "zero instant",
+	} {
+		event := withData(example(t, "LabourPlanCommitted", "namesAScheduledShift"), map[string]any{"shift_start": start})
+		_, err := decodeLabourPlan(messageOf(t, event).Value, []byte(event["subject"].(string)))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("shift_start %q: error %v, want one saying %q", start, err, want)
+		}
+	}
+}
