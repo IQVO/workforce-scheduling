@@ -122,6 +122,11 @@ func (d labourPlanCommittedData) withOptionals(req coverage.Requirement) (covera
 		if err != nil {
 			return coverage.Requirement{}, fmt.Errorf("%w: shift_start is not an RFC 3339 instant", coverage.ErrInvalidRequirement)
 		}
+		if at.IsZero() {
+			// the model reads the zero time as "no shift start": a plan that says it starts then is malformed, never stored as a
+			// start that quietly turns into none
+			return coverage.Requirement{}, fmt.Errorf("%w: shift_start is the zero instant, which stands for no start (omit the field instead)", coverage.ErrInvalidRequirement)
+		}
 		req.ShiftStart = at
 	}
 	return req, nil

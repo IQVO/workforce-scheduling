@@ -17,8 +17,11 @@ const (
 	// bigRoster is the largest roster the aggregate takes.
 	bigRoster = 5000
 	// publishBound and drainBound are what a publication of the largest roster may take to be answered and to leave
-	// the outbox (see ADR 0013): measured values are far below, the bounds only fail a regression of an order of magnitude.
-	publishBound = 10 * time.Second
+	// the outbox (see ADR 0013 and ADR 0014 decision 15): a quiet machine answers in 2 to 4 seconds (1.65 s before the coverage
+	// recompute, 2.2 s to 3.7 s with it), and a machine under a load average of 40 took 13.6 s, so the bound is 30 s: it
+	// only fails a regression of an order of magnitude. What does not depend on the load is asserted apart:
+	// TestFiveThousandAssignmentEventsOnDistinctKeysLeaveTheOutboxInAFewPasses (postgres package) counts the relay passes the drain takes.
+	publishBound = 30 * time.Second
 	drainBound   = 60 * time.Second
 )
 

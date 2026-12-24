@@ -218,3 +218,25 @@ func (e *senv) mustAssignPath(r usecases.ScheduleRef, who, shift, path string) {
 func listAll() repository.CoverageFilter { return repository.CoverageFilter{Limit: 10000} }
 
 func stringify(rows []coverage.Row) string { return fmt.Sprintf("%+v", rows) }
+
+// refusingSave is a plan copy whose store guard refuses the write after the caller's own check passed: another writer
+// committed a higher version first.
+type refusingSave struct{ ports.RequirementCopy }
+
+func (refusingSave) Save(context.Context, coverage.Requirement, time.Time) (bool, error) {
+	return false, nil
+}
+
+// A save the store refuses is a stale message: nothing is recomputed and nothing is raised.
+func TestAStoreThatRefusesTheSaveIsStaleAndRaisesNothing(t *testing.T) {
+	e, sh := ready(t)
+	rec := e.recorder()
+	rec.Requirements = refusingSave{rec.Requirements}
+	out, err := rec.Execute(context.Background(), "evt-1", planFor(sh["mon"], "PICK", 3, 1))
+	if err != nil || out != usecases.OutcomeStale {
+		t.Fatalf("outcome = %q, %v; want %q", out, err, usecases.OutcomeStale)
+	}
+	if n := len(e.gapEvents()); n != 0 {
+		t.Fatalf("a refused save raised %d events", n)
+	}
+}

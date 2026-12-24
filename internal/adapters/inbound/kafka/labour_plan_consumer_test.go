@@ -82,6 +82,15 @@ func TestEveryMessageGetsExactlyOneClassification(t *testing.T) {
 		{"a shift start that is no instant", func() segmentio.Message {
 			return messageOf(t, withData(named(), map[string]any{"shift_start": "tomorrow"}))
 		}, ""},
+		{"a shift start at the zero instant, which the model reads as absent", func() segmentio.Message {
+			return messageOf(t, withData(named(), map[string]any{"shift_start": "0001-01-01T00:00:00Z"}))
+		}, ""},
+		{"the zero instant written with an offset", func() segmentio.Message {
+			return messageOf(t, withData(named(), map[string]any{"shift_start": "0001-01-01T01:00:00+01:00"}))
+		}, ""},
+		{"a shift start one second after the zero instant", func() segmentio.Message {
+			return messageOf(t, withData(named(), map[string]any{"shift_start": "0001-01-01T00:00:01Z"}))
+		}, usecases.OutcomeApplied},
 		{"a scheduled shift that is no uuid", func() segmentio.Message {
 			return messageOf(t, withData(named(), map[string]any{"scheduled_shift_id": "nope"}))
 		}, ""},

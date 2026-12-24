@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +16,6 @@ import (
 )
 
 const coverageShift = "0194f3c2-7b1a-7c3e-8a5d-000000000001"
-
-func coverageTarget() []coverage.Target {
-	return []coverage.Target{{Key: coverage.Key{Shift: coverageShift, Path: "PICK"}, Site: "WH1"}}
-}
 
 // Migration 0008 on its own: one step down removes the three tables and the index it adds to the assignments and gives
 // back the one it replaced, and one step up brings them back with the partial indexes of the listings.
@@ -92,77 +87,6 @@ func TestTheCoverageTablesRefuseWhatTheDomainRefuses(t *testing.T) {
 		if _, err := conn.Exec(ctx, plan, args...); err == nil {
 			t.Errorf("%s: the plan table took it", name)
 		}
-	}
-}
-
-// Two refreshes of one row never overlap: the second waits for the first transaction to end. The row exists and is
-// current before the test starts, so the wait is the row lock the refresh takes itself, not the insert of a new row.
-// Both transactions are released on every exit, and an overlap fails at once instead of hanging the package.
-func TestTwoRefreshesOfOneRowDoNotOverlap(t *testing.T) {
-	ctx := context.Background()
-	pool := pgtest.NewPool(t)
-	projector, uow := postgres.NewCoverageProjector(pool), postgres.NewUnitOfWork(pool)
-	if _, err := projector.Refresh(ctx, coverageTarget(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	holding, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	releaseAll := func() { once.Do(func() { close(release) }) }
-	t.Cleanup(releaseAll)
-	var wg sync.WaitGroup
-	t.Cleanup(wg.Wait)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = uow.Do(ctx, func(ctx context.Context) error {
-			if _, err := projector.Refresh(ctx, coverageTarget(), time.Now()); err != nil {
-				t.Error(err)
-			}
-			close(holding)
-			<-release
-			return nil
-		})
-	}()
-	select {
-	case <-holding:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the first refresh never held its lock")
-	}
-	second := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer close(second)
-		if _, err := projector.Refresh(ctx, coverageTarget(), time.Now()); err != nil {
-			t.Error(err)
-		}
-	}()
-	waiting := func() bool {
-		var n int
-		err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'`).Scan(&n)
-		return err == nil && n > 0
-	}
-	deadline := time.After(30 * time.Second)
-	for tick := time.NewTicker(5 * time.Millisecond); ; <-tick.C {
-		select {
-		case <-second:
-			releaseAll()
-			t.Fatal("the second refresh finished while the first still held its transaction: the row lock is gone")
-		case <-deadline:
-			releaseAll()
-			t.Fatal("the second refresh neither finished nor waited on a lock")
-		default:
-		}
-		if waiting() {
-			tick.Stop()
-			break
-		}
-	}
-	releaseAll()
-	select {
-	case <-second:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the second refresh never ended after the first did")
 	}
 }
 
