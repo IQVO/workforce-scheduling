@@ -48,6 +48,9 @@ func TestPublishRefusedWholeNamesEveryViolation(t *testing.T) {
 		t.Fatalf("problem = %v", m)
 	}
 	first := vs[0].(map[string]any)
+	if d, _ := first["detail"].(string); d == "" {
+		t.Fatalf("the first violation has no detail: %v", first)
+	}
 	if first["code"] != "shift-not-schedulable" || first["associate_id"] != "EMP-1042" || first["scheduled_shift_id"] != mon {
 		t.Fatalf("first violation = %v", first)
 	}

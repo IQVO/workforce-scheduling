@@ -97,3 +97,17 @@ func TestWeeklyMinutesAreElapsedMinutesAcrossAClockChange(t *testing.T) {
 		})
 	}
 }
+
+// A week is seven days: the Monday after a full week is not in it, whichever of the two is assigned first.
+func TestTheMondayAfterAFullWeekIsNotCountedInIt(t *testing.T) {
+	w := newWorld(t)
+	weekly(w, 2400)
+	a := w.person("A1")
+	s := w.open()
+	must(t, s.Assign(put(a, w.shift("2026-12-28", "08:00", "16:00")), w.facts, t0)) // the Monday after
+	for _, d := range []string{"2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"} {
+		must(t, s.Assign(put(a, w.shift(d, "08:00", "16:00")), w.facts, t0))
+	}
+	must(t, s.Assign(put(a, w.shift("2026-12-27", "08:00", "16:00")), w.facts, t0)) // Sunday: 5 x 480 = 2400, the cap exactly
+	assertErr(t, s.Assign(put(a, w.shift("2026-12-25", "08:00", "08:01")), w.facts, t0), schedule.ErrWeeklyMinutes)
+}

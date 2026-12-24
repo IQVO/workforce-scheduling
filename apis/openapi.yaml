@@ -1315,7 +1315,8 @@ paths:
         (rule, associate, shift) and `violation_count` says how many there are in all. Nothing changes and nothing is
         raised. On success the status is `PUBLISHED` (terminal), the version moves once and the schedule raises
         `SchedulePublished` followed by one `AssociateScheduled` per assignment, all at that version. A published schedule
-        is `409 schedule-already-published`. Requires an `Idempotency-Key`; the request has no body.
+        is `409 schedule-already-published`. Requires an `Idempotency-Key`. The request takes no body: one that is sent is
+        not read. The answer is the published schedule.
       tags: [Work schedules]
       parameters:
         - $ref: "#/components/parameters/Site"
