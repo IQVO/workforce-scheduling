@@ -16,7 +16,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-const ruleChangedType = "com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged"
+const ruleChangedType = "com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged"
 
 func ruleDoc(shift, notice int) string {
 	return fmt.Sprintf(`{"max_shift_minutes":%d,"min_rest_minutes":660,"max_weekly_minutes":2880,"max_consecutive_days":6,"publish_notice_days":%d}`, shift, notice)

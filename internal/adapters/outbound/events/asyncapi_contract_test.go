@@ -142,7 +142,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	// The entity of each event is written here and not read from the encoder, so a wrong one in either fails.
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
-		"WorkRulePolicyChanged": "work-rule-policy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage",
+		"WorkRulePolicyChanged": "workrulepolicy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)

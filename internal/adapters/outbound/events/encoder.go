@@ -20,11 +20,11 @@ import (
 
 // The entity segment of the `type` of an event: the shift events say "shift", the qualification events,
 // which belong to the work profile of one associate, say "associate", and the work rule event of a site
-// says "work-rule-policy", those of a roster say "schedule" and those of the coverage of a roster say "coverage".
+// says "workrulepolicy", those of a roster say "schedule" and those of the coverage of a roster say "coverage".
 const (
 	EntityShift          = "shift"
 	EntityAssociate      = "associate"
-	EntityWorkRulePolicy = "work-rule-policy"
+	EntityWorkRulePolicy = "workrulepolicy"
 	EntitySchedule       = "schedule"
 )
 

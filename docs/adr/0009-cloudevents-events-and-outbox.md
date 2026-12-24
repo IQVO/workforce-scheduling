@@ -19,7 +19,7 @@ event id, and no write to Kafka from a handler.
 
 1. **Nine types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`), since ADR 0011
    `QualificationGranted` and `QualificationRevoked` (entity `associate`), since ADR 0012 `WorkRulePolicyChanged`
-   (entity `work-rule-policy`), since ADR 0013 `SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`
+   (entity `workrulepolicy`), since ADR 0013 `SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`
    (entity `schedule`) and since ADR 0014 `CoverageGapDetected` (entity `coverage`), go to `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
 
    | Type | Raised when |
@@ -28,7 +28,7 @@ event id, and no write to Kafka from a handler.
    | `com.warehouse.wms.workforce-scheduling.shift.ShiftCancelled` | a shift is cancelled |
    | `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` | a qualification is granted to an associate, and again when its window is renewed (ADR 0011) |
    | `com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked` | a qualification is taken away from an associate (ADR 0011) |
-   | `com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged` | the work rules of a site are defined, and again after every change (ADR 0012) |
+   | `com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged` | the work rules of a site are defined, and again after every change (ADR 0012) |
    | `com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished` | a work schedule is published (ADR 0013) |
    | `com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled` | an associate is scheduled on a shift: for every assignment of a publication and for every assignment added after it (ADR 0013) |
    | `com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled` | an assignment of a published schedule is removed (ADR 0013) |
