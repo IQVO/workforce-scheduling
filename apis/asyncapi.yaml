@@ -128,7 +128,6 @@ operations:
 components:
   messages:
     ShiftScheduled:
-      x-no-consumer-reason: 'pending: warehouse-planning and workforce-management are the intended consumers (ADR 0003); each declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: ShiftScheduled
       title: ShiftScheduled
       summary: A shift was scheduled, or its window or breaks changed.
@@ -188,7 +187,6 @@ components:
             pattern_version: 1
             version: 2
     ShiftCancelled:
-      x-no-consumer-reason: 'pending: warehouse-planning and workforce-management are the intended consumers (ADR 0003); each declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: ShiftCancelled
       title: ShiftCancelled
       summary: A shift was cancelled.
@@ -222,7 +220,6 @@ components:
             reason_code: SITE_CLOSED
             version: 3
     QualificationGranted:
-      x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0003, ADR 0010); it declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: QualificationGranted
       title: QualificationGranted
       summary: A qualification was granted to an associate, or its window was renewed.
@@ -289,7 +286,6 @@ components:
             version: 4
             occurred_at: '2026-12-01T15:00:00Z'
     QualificationRevoked:
-      x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0003, ADR 0010); it declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: QualificationRevoked
       title: QualificationRevoked
       summary: A qualification was taken away from an associate.
