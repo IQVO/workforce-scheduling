@@ -105,7 +105,8 @@ func TestAnAssociateIsNotAssignedInsideABlockedWindow(t *testing.T) {
 // site, the qualification, the window, the double booking, the rest, the weekly minutes, the consecutive days.
 func TestTheFirstRuleBrokenIsTheError(t *testing.T) {
 	w := newWorld(t)
-	w.facts.Rules = &rulesTight
+	tight := rulesTight // a copy: the test lowers its own limits
+	w.facts.Rules = &tight
 	a := w.person("A1")
 	w.elsewhere(a, "2026-12-21", "08:00", "16:00")
 	w.edit(a, func(f *schedule.AssociateFact) {
