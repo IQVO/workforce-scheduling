@@ -168,3 +168,45 @@ func schedulesConcurrentDoubleBooking(t *testing.T, e Env) {
 		}
 	}
 }
+
+// Two schedules of two sites each assign the same eight associates to overlapping shifts in one save, at the same
+// moment, over and over: exactly one save wins whole, the other is refused with ErrDoubleBooked and leaves nothing,
+// and no writer is ever killed as the victim of a deadlock (which a store that takes the rows in no common order
+// would show).
+func schedulesConcurrentManyAssociates(t *testing.T, e Env) {
+	ctx := context.Background()
+	for round := 0; round < 5; round++ {
+		day := localDate(t, "2026-12-22").AddDays(round * 50).String()
+		a := seedShift(t, e, 200+2*round, "WH1", "M", day+"T08:00:00Z", day+"T16:00:00Z")
+		b := seedShift(t, e, 201+2*round, "WH2", "M", day+"T12:00:00Z", day+"T20:00:00Z")
+		from := localDate(t, "2026-12-21").AddDays(round * 50)
+		keys := []schedule.ScheduleKey{{Site: "WH1", From: from, To: from.AddDays(40)}, {Site: "WH2", From: from, To: from.AddDays(40)}}
+		for _, k := range keys {
+			s, err := schedule.Open(k, created)
+			must(t, err)
+			saveSched(t, e, s)
+		}
+		errs := race(2, func(i int) error {
+			f := []schedule.ShiftFact{a, b}[i]
+			return e.UoW.Do(ctx, func(ctx context.Context) error {
+				loaded, err := e.Schedules.GetForUpdate(ctx, keys[i])
+				if err != nil {
+					return err
+				}
+				before := int64(loaded.Version())
+				facts := schedule.Facts{Shifts: map[shared.ScheduledShiftId]schedule.ShiftFact{f.Id: f}, Associates: map[shared.AssociateId]schedule.AssociateFact{}}
+				for n := 0; n < 8; n++ {
+					who := shared.AssociateId(fmt.Sprintf("M%d-%d", round, n))
+					facts.Associates[who] = schedule.AssociateFact{HomeSite: keys[i].Site}
+					if err := loaded.Assign(schedule.Assignment{Associate: who, Shift: f.Id}, facts, created); err != nil {
+						return err
+					}
+				}
+				return e.Schedules.Save(ctx, loaded, before)
+			})
+		})
+		if won := countWinners(t, errs, schedule.ErrDoubleBooked); won != 1 {
+			t.Fatalf("round %d: %d writers won, want exactly 1 (%v)", round, won, errs)
+		}
+	}
+}

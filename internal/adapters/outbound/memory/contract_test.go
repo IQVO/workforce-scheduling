@@ -10,7 +10,6 @@ import (
 
 func TestMemoryStoreSatisfiesTheRepositoryContract(t *testing.T) {
 	repocontract.Run(t, newEnv)
-	repocontract.RunScheduleRepoContract(t, newEnv)
 }
 
 func newEnv(t *testing.T) repocontract.Env {

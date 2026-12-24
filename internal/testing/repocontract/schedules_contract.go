@@ -31,8 +31,8 @@ func RunScheduleRepoContract(t *testing.T, f Factory) {
 		"schedules-refused-save-changes-nothing": schedulesRefusedSaveChangesNothing, "schedules-assignment-freed-by-unassign": schedulesFreedByUnassign,
 		"schedules-concurrent-same-key": schedulesConcurrentSameKey, "schedules-concurrent-overlapping-periods": schedulesConcurrentOverlapping,
 		"schedules-concurrent-stale-updates": schedulesConcurrentStale, "schedules-concurrent-locked-updates": schedulesConcurrentLocked,
-		"schedules-concurrent-double-booking": schedulesConcurrentDoubleBooking,
-		"roster-shifts":                       rosterShifts, "roster-bookings": rosterBookings, "roster-cancelled-assignments": rosterCancelled,
+		"schedules-concurrent-double-booking": schedulesConcurrentDoubleBooking, "schedules-concurrent-many-associates": schedulesConcurrentManyAssociates,
+		"roster-shifts": rosterShifts, "roster-bookings": rosterBookings, "roster-cancelled-assignments": rosterCancelled,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}

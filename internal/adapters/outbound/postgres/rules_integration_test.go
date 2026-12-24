@@ -55,6 +55,10 @@ func TestMigration0005StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	if _, err := conn.Exec(ctx, insertRulesSQL, rulesRow(nil)); err != nil {
 		t.Fatal(err)
 	}
+	// changed because: migration 0006 is applied on top of 0005, so the test first goes down to version 5.
+	if err := m.Migrate(5); err != nil {
+		t.Fatalf("down to 5: %v", err)
+	}
 	if err := m.Steps(-1); err != nil {
 		t.Fatalf("one step down: %v", err)
 	}

@@ -60,6 +60,7 @@ func Run(t *testing.T, f Factory) {
 	RunShiftRepoContract(t, f)
 	RunProfileRepoContract(t, f)
 	RunRulePolicyRepoContract(t, f)
+	RunScheduleRepoContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
 	RunOutboxContract(t, f)
