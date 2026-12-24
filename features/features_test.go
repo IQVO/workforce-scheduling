@@ -59,6 +59,8 @@ type world struct {
 	profile  views.WorkProfileView
 	// roster is the state of the roster scenarios, made on first use.
 	roster *roster
+	// plans is the state of the coverage scenarios, made on first use.
+	plans *plans
 }
 
 func newWorld() *world {
@@ -124,6 +126,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerProfileEventSteps(sc, w)
 	registerWorkRules(sc, w)
 	registerRoster(sc, w)
+	registerCoverage(sc, w)
 }
 
 func jsonBody(v any) string {
