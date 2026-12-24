@@ -125,5 +125,14 @@
             exit 1
           fi
           git show "$BASE_SHA:apis/asyncapi.yaml" > "$RUNNER_TEMP/base-asyncapi.yaml"
-          python3 scripts/harness/asyncapi_breaking.py "$RUNNER_TEMP/base-asyncapi.yaml" apis/asyncapi.yaml
+          # Fleet decision (docs/spec-breaking-kit.md, "Events: before the first release"): with no v* tag
+          # on the remote a changed event type warns. Asked of the remote, not of the checkout: a failed
+          # lookup fails the step, and nothing in the PR can turn it on.
+          tags="$(git ls-remote --tags origin 'refs/tags/v*')"
+          if [ -n "$tags" ]; then
+            python3 scripts/harness/asyncapi_breaking.py "$RUNNER_TEMP/base-asyncapi.yaml" apis/asyncapi.yaml
+          else
+            echo "No v* tag on the remote: unreleased producer, a changed event type warns"
+            python3 scripts/harness/asyncapi_breaking.py "$RUNNER_TEMP/base-asyncapi.yaml" apis/asyncapi.yaml --unreleased
+          fi
 

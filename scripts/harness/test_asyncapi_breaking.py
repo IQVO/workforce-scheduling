@@ -400,6 +400,54 @@ class Consumed(unittest.TestCase):
         self.assertIn("::warning::asyncapi: consumed contract (not blocking)", proc.stdout)
 
 
+class Unreleased(unittest.TestCase):
+    """--unreleased forgives one thing: the envelope `type` of an event moving to another fleet type."""
+    OLD, NEW = "com.warehouse.wms.dock.dock-door.Booked", "com.warehouse.wms.dock.dockdoor.Booked"
+
+    def base(self, value=OLD):
+        def pin(d):
+            schema(d, "BookedCloudEvent")["allOf"][1]["properties"]["type"] = {"const": value}
+        return edit(doc26(), pin)
+
+    def test_a_changed_event_type_warns_only_when_unreleased(self):
+        base, head = self.base(), self.base(self.NEW)
+        self.assertEqual(aab.analyze(base, head), (["Booked.type: enum/const lost 1 value(s)"], []))
+        findings, notes = aab.analyze(base, head, unreleased=True)
+        self.assertEqual(findings, [])
+        self.assertEqual(notes, ["unreleased producer (not blocking): Booked: the event type changed"])
+
+    def test_every_other_break_still_fails_when_unreleased(self):
+        base = self.base()
+        edits = {
+            "Cancelled": lambda d: (d["components"]["messages"].pop("Cancelled"),
+                                    d["channels"]["warehouse.dock.events"]["subscribe"]["message"]["oneOf"].pop()),
+            "site_id": lambda d: schema(d, "BookedData")["properties"].pop("site_id"),
+            "specversion": lambda d: schema(d, "Envelope")["properties"].update(specversion={"const": "2.0"}),
+            "Booked.type": lambda d: schema(d, "BookedCloudEvent")["allOf"][1]["properties"].update(type={"const": "Booked"}),
+        }
+        for want, fn in edits.items():
+            findings, _ = aab.analyze(base, edit(base, fn), unreleased=True)
+            self.assertTrue(any(want in f for f in findings), (want, findings))
+
+    def test_a_business_field_named_type_is_not_the_event_type(self):
+        def kind(value):
+            return edit(self.base(), lambda d: schema(d, "BookedData")["properties"].update(type={"const": value}))
+        findings, _ = aab.analyze(kind(self.OLD), kind(self.NEW), unreleased=True)
+        self.assertEqual(findings, ["Booked.data.type: enum/const lost 1 value(s)"])
+
+    @unittest.skipUnless(yaml, "PyYAML not installed")
+    def test_the_cli_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, doc in (("base", self.base()), ("head", self.base(self.NEW))):
+                paths.append(os.path.join(tmp, name + ".yaml"))
+                with open(paths[-1], "w", encoding="utf-8") as fh:
+                    yaml.safe_dump(doc, fh)
+            for flags, code in (([], 1), (["--unreleased"], 0)):
+                got = subprocess.run([sys.executable, SCRIPT, *paths, *flags], capture_output=True, text=True)
+                self.assertEqual(got.returncode, code, got.stdout + got.stderr)
+
+
 class Main(unittest.TestCase):
     def run_main(self, argv, env=None):
         out = io.StringIO()

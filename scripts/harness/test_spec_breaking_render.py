@@ -185,6 +185,59 @@ def real_oasdiff():
     return "1.38.0" in subprocess.run([exe, "--version"], capture_output=True, text=True).stdout
 
 
+@unittest.skipUnless(yaml, "PyYAML not installed")
+class EventStep(unittest.TestCase):
+    """The event step's own shell: only a remote that answers with no v* tag relaxes the gate."""
+
+    def run_step(self, tags=(), reachable=True):
+        job = yaml.safe_load(sbr.insert(CI, sbr.render(block(), CI)))["jobs"]["spec-breaking"]
+        (step,) = [s for s in job["steps"] if str(s.get("name", "")).startswith("Breaking gate - apis/asyncapi")]
+
+        def doc(event_type):
+            payload = {"properties": {"type": {"const": event_type}}}
+            return yaml.safe_dump({"asyncapi": "2.6.0", "channels": {}, "components": {"messages": {"E": {"payload": payload}}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, remote = os.path.join(tmp, "repo"), os.path.join(tmp, "remote")
+            os.makedirs(os.path.join(repo, "apis"))
+            os.makedirs(os.path.join(repo, "scripts", "harness"))
+            shutil.copy(os.path.join(HERE, "asyncapi_breaking.py"), os.path.join(repo, "scripts", "harness"))
+            path = os.path.join(repo, "apis", "asyncapi.yaml")
+
+            def git(where, *args):
+                return subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            git(repo, "init", "-q")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(doc("com.warehouse.wms.svc.a-b.E"))
+            git(repo, "add", "apis")
+            base = git(repo, "write-tree")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(doc("com.warehouse.wms.svc.ab.E"))
+            if reachable:
+                subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+                blob = git(repo, "rev-parse", ":apis/asyncapi.yaml")
+                for tag in tags:
+                    git(repo, "push", "-q", remote, f"{blob}:refs/tags/{tag}")
+            git(repo, "remote", "add", "origin", remote)
+            return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=repo, capture_output=True, text=True,
+                                  env=dict(os.environ, RUNNER_TEMP=tmp, BASE_SHA=base, CONSUMERS=""))
+
+    def test_no_release_tag_warns(self):
+        got = self.run_step(tags=["draft"])
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("::warning::asyncapi: unreleased producer", got.stdout)
+
+    def test_a_release_tag_fails(self):
+        got = self.run_step(tags=["v0.1.0"])
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertIn("::error::asyncapi breaking change: E.type", got.stdout)
+
+    def test_a_remote_that_does_not_answer_fails(self):
+        got = self.run_step(reachable=False)
+        self.assertNotEqual(got.returncode, 0)
+        self.assertNotIn("unreleased producer", got.stdout)
+
+
 class Contract(unittest.TestCase):
     def test_block_has_exactly_the_two_documented_placeholders(self):
         self.assertEqual(sorted(set(re.findall(r"\{\{[A-Z_]+\}\}", block()))),
