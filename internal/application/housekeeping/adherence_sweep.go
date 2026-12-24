@@ -24,6 +24,9 @@ type AdherenceSweeper struct {
 	Sweep    Passer
 	Observer SweepObserver // nil observes nothing
 	Logger   *slog.Logger  // nil logs through slog's default
+	// Bound turns the error of a failed pass into the text that may be logged: bounded, valid UTF-8 (the composition root
+	// gives the one the consumers use). Nil logs no text of the error: a store error may quote a value of a row.
+	Bound func(error) string
 }
 
 // Run runs the loop. The interval must be above zero: the composition root starts no loop for the interval 0.
@@ -42,8 +45,11 @@ func (s *AdherenceSweeper) pass(ctx context.Context) {
 	}
 	switch {
 	case err != nil && ctx.Err() == nil:
-		// a store error may quote a value of a row: no line break of it reaches the log
-		logger.WarnContext(ctx, "adherence sweep failed", "judged", n, "error", strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", ""), "\n", ""))
+		reason := "the text of the error is not logged"
+		if s.Bound != nil {
+			reason = strings.ReplaceAll(strings.ReplaceAll(s.Bound(err), "\r", ""), "\n", "") // a store error may quote a value of a row
+		}
+		logger.WarnContext(ctx, "adherence sweep failed", "judged", n, "error", reason)
 	case n > 0:
 		logger.InfoContext(ctx, "adherence sweep", "judged", n)
 	}

@@ -14,7 +14,7 @@ import (
 var monStart = time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
 
 func (e *senv) projector() *usecases.AdherenceProjector {
-	return usecases.NewAdherenceProjector(e.store.Adherence(), e.store, adherence.DefaultConfig())
+	return usecases.NewAdherenceProjector(e.store.Adherence(), e.store, e.cfg)
 }
 
 func (e *senv) attender() *usecases.RecordAttendance {
@@ -24,13 +24,18 @@ func (e *senv) attender() *usecases.RecordAttendance {
 
 func (e *senv) sweeper() *usecases.SweepAdherence {
 	s := e.store
-	return &usecases.SweepAdherence{Store: s.Adherence(), Events: s, UoW: s, Clock: e.clock, Config: adherence.DefaultConfig()}
+	return &usecases.SweepAdherence{Store: s.Adherence(), Events: s, UoW: s, Clock: e.clock, Config: e.cfg}
 }
 
 // readyPublished is ready() with A1 on "mon" and A2 on "tue", both published, and the clock at the start of "mon".
 func readyPublished(t *testing.T) (*senv, map[string]string) {
+	return readyPublishedWith(t, floorConfig())
+}
+
+// readyPublishedWith is readyPublished with the configuration of the adherence chosen.
+func readyPublishedWith(t *testing.T, cfg adherence.Config) (*senv, map[string]string) {
 	t.Helper()
-	e, sh := ready(t)
+	e, sh := readyWith(t, cfg)
 	e.mustAssign(ref, "A1", sh["mon"])
 	e.mustAssign(ref, "A2", sh["tue"])
 	_, err := e.publish(ref)

@@ -24,6 +24,7 @@ func adherenceEvents(t *testing.T) []adherence.ScheduleAdherenceMissed {
 		Key: adherence.Key{Shift: shift, Associate: "A-1001"}, Site: "WH1", From: day, To: day, Day: day, Start: start, End: start.Add(8 * time.Hour),
 	}
 	cfg := adherence.DefaultConfig()
+	cfg.FactsCollected = true
 	var out []adherence.ScheduleAdherenceMissed
 	var row []adherence.Row
 	steps := []struct {

@@ -84,6 +84,8 @@ func NewMetrics() (*Metrics, error) {
 	}
 	for _, outcome := range labourPlanOutcomes {
 		m.labourPlanMessages.WithLabelValues(outcome)
+	}
+	for _, outcome := range attendanceOutcomes {
 		m.attendance.messages.WithLabelValues(outcome)
 	}
 	return m, nil

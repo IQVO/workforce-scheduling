@@ -41,14 +41,15 @@ type ScheduleAdherenceMissed struct {
 func (ScheduleAdherenceMissed) EventName() string { return "ScheduleAdherenceMissed" }
 
 // ShouldRaise decides whether a status is news: only late and no_show are, and only when it is not the status the
-// row announced last.
+// row announced last (or had marked as announced because it was too old to announce: MaxAnnounceAge).
 func ShouldRaise(status, lastMissed Status) bool { return status.Missed() && status != lastMissed }
 
 // Recompute judges every assignment in the scope at now and returns, in the byte order of the keys, one outcome
 // per row that exists (an assignment, or a stored row whose assignment is gone). It is a pure function of the
 // scope, the instant and the configuration: the arrival order of the attendance facts never changes it. A row
 // whose assignment is gone, or whose shift the calendar cancelled, is cancelled. A new row starts at version 1;
-// a row whose facts moved goes one version up; the announcement is not a fact.
+// a row whose facts moved goes one version up; the announcement is not a fact. An assignment whose window has started
+// and that has no stored row gets none: a row is only ever created while its window is ahead of the instant.
 func Recompute(sc Scope, now time.Time, cfg Config) []Outcome {
 	stored := map[Key]Row{}
 	for _, r := range sc.Stored {
@@ -88,6 +89,9 @@ func Recompute(sc Scope, now time.Time, cfg Config) []Outcome {
 	for _, k := range sorted {
 		prev, had := stored[k]
 		a, isLive := live[k]
+		if !had && !now.Before(a.Start) {
+			continue // a window that has started is never given a row after the fact (ADR 0016)
+		}
 		out = append(out, next(prev, had, a, isLive, facts[k], now, cfg))
 	}
 	return out
@@ -115,9 +119,11 @@ func next(prev Row, had bool, a Assignment, isLive bool, f Facts, now time.Time,
 	var ev *ScheduleAdherenceMissed
 	if raise {
 		r.LastMissed, changed = r.Status, true
-		ev = &ScheduleAdherenceMissed{
-			Site: r.Site, ScheduledShiftId: r.Shift, Associate: r.Associate, Outcome: r.Status, ScheduledStart: r.Start,
-			MinutesLate: r.MinutesLate, Version: shared.Version(r.Version), OccurredAt: now,
+		if now.Sub(r.Start) <= MaxAnnounceAge() { // later than that the row is marked as announced and nothing is raised
+			ev = &ScheduleAdherenceMissed{
+				Site: r.Site, ScheduledShiftId: r.Shift, Associate: r.Associate, Outcome: r.Status, ScheduledStart: r.Start,
+				MinutesLate: r.MinutesLate, Version: shared.Version(r.Version), OccurredAt: now,
+			}
 		}
 	}
 	return Outcome{Row: r, Changed: changed, Missed: ev}

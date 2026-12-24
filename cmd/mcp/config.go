@@ -32,7 +32,9 @@ type config struct {
 	serviceName    string
 	otlpEndpoint   string
 	serviceVersion string
-	// adherence is the tolerances the rows of the adherence are judged by: a publication through MCP creates them.
+	// adherence is what the rows of the adherence are judged by: a publication through MCP creates them. It holds the three
+	// tolerances and, from ATTENDANCE_CONSUMER_GROUP (read for nothing else: this binary starts no consumer), whether the
+	// facts of the floor are collected, so that it never judges a no show where cmd/api would not.
 	adherence adherence.Config
 }
 

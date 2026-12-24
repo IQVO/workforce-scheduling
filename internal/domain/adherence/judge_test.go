@@ -107,6 +107,7 @@ func TestConfigValidate(t *testing.T) {
 		ok   bool
 	}{
 		{"defaults", adherence.DefaultConfig(), true},
+		{"the flag is not a limit", collecting(), true},
 		{"zero grace and tolerance", adherence.Config{NoShowAfter: m}, true},
 		{"all at the cap", adherence.Config{LateGrace: 8 * h, NoShowAfter: 8 * h, EarlyLeaveTolerance: 8 * h}, true},
 		{"grace over the cap", adherence.Config{LateGrace: 8*h + 1, NoShowAfter: 8 * h, EarlyLeaveTolerance: m}, false},
@@ -176,5 +177,25 @@ func TestInfluences(t *testing.T) {
 	}
 	if adherence.Horizon() != 72*time.Hour {
 		t.Fatal("the horizon is 72 hours")
+	}
+}
+
+// Without the facts of the floor an absence proves nothing: no start is pending whatever the clock says. A start that is
+// there is judged as ever, and so is an end.
+func TestJudgeWithoutFactsCollectedNeverJudgesAnAbsence(t *testing.T) {
+	off := adherence.DefaultConfig()
+	if off.FactsCollected {
+		t.Fatal("a deployment that collects nothing is the default")
+	}
+	for _, now := range []time.Time{t0, at(60 * m), at(24 * time.Hour), at(30 * 24 * time.Hour)} {
+		if v := adherence.Judge(t0, t0End, adherence.Facts{}, now, off); v.Status != adherence.Pending {
+			t.Errorf("no start at %v with nothing collected: %+v", now, v)
+		}
+	}
+	if v := adherence.Judge(t0, t0End, adherence.Facts{}, at(60*m), cfg); v.Status != adherence.NoShow {
+		t.Fatalf("the same row with the facts collected: %+v", v)
+	}
+	if v := adherence.Judge(t0, t0End, adherence.Facts{Starts: []time.Time{at(30 * m)}}, at(time.Hour), off); v.Status != adherence.Late || v.MinutesLate != 30 {
+		t.Fatalf("a start that arrived is judged whatever the flag: %+v", v)
 	}
 }

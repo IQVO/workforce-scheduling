@@ -7,14 +7,18 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
 // ready is an environment with one open schedule, two associates of WH1, the standard policy and a shift each day.
-func ready(t *testing.T) (*senv, map[string]string) {
+func ready(t *testing.T) (*senv, map[string]string) { return readyWith(t, floorConfig()) }
+
+// readyWith is ready with the configuration of the adherence chosen.
+func readyWith(t *testing.T, cfg adherence.Config) (*senv, map[string]string) {
 	t.Helper()
-	e := newSchedEnv(t)
+	e := newSchedEnvCfg(t, cfg, func(*usecases.ScheduleDeps) {})
 	e.person("A1", "WH1")
 	e.person("A2", "WH1")
 	e.person("FOREIGN", "WH2")

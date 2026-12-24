@@ -88,7 +88,8 @@ func checkNoShowEvent(t *testing.T, o adherence.Outcome) {
 func TestRecomputeAnnouncementBumpsTheVersionWhenNothingElseMoved(t *testing.T) {
 	a := asg(shiftA, ann, t0, t0End)
 	late := adherence.Scope{Assignments: []adherence.Assignment{a}, Events: []adherence.Attendance{start(at(30 * m))}}
-	row := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Events: late.Events}, at(31*m)).Row
+	pending := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}}, at(-time.Hour)).Row
+	row := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{pending}, Events: late.Events}, at(31*m)).Row
 	row.LastMissed = "" // a row stored late but never announced
 	late.Stored = []adherence.Row{row}
 	o := one(t, late, at(32*m))
@@ -100,6 +101,8 @@ func TestRecomputeAnnouncementBumpsTheVersionWhenNothingElseMoved(t *testing.T) 
 func TestRecomputeCancelsWhatIsGone(t *testing.T) {
 	a := asg(shiftA, ann, t0, t0End)
 	late := adherence.Scope{Assignments: []adherence.Assignment{a}, Events: []adherence.Attendance{start(at(30 * m))}}
+	pending := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}}, at(-time.Hour)).Row
+	late.Stored = []adherence.Row{pending}
 	row := one(t, late, at(31*m)).Row
 	o := one(t, adherence.Scope{Stored: []adherence.Row{row}, Events: late.Events}, at(40*m))
 	if o.Row.Status != adherence.Cancelled || !o.Changed || o.Row.Version != row.Version+1 || o.Row.StartedAt != nil || o.Row.MinutesLate != 0 || o.Missed != nil || !o.Row.Start.Equal(t0) {
@@ -110,7 +113,8 @@ func TestRecomputeCancelsWhatIsGone(t *testing.T) {
 		t.Fatalf("%+v", o2)
 	}
 	// assigned again: judged again, and the version goes on from where it was
-	o3 := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{o.Row}, Events: late.Events}, at(60*m))
+	late.Stored = []adherence.Row{o.Row}
+	o3 := one(t, late, at(60*m))
 	if o3.Row.Status != adherence.Late || o3.Row.Version != o.Row.Version+1 || o3.Missed != nil {
 		t.Fatalf("a late that was announced before is not announced twice: %+v", o3)
 	}
@@ -119,7 +123,8 @@ func TestRecomputeCancelsWhatIsGone(t *testing.T) {
 func TestRecomputeShiftCancelledByTheCalendar(t *testing.T) {
 	a := asg(shiftA, ann, t0, t0End)
 	a.ShiftCancel = true
-	o := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Events: []adherence.Attendance{start(t0)}}, at(5*time.Hour))
+	pending := one(t, adherence.Scope{Assignments: []adherence.Assignment{asg(shiftA, ann, t0, t0End)}}, at(-time.Hour)).Row
+	o := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{pending}, Events: []adherence.Attendance{start(t0)}}, at(5*time.Hour))
 	if o.Row.Status != adherence.Cancelled || o.Missed != nil {
 		t.Fatalf("nobody is expected on a cancelled shift: %+v", o)
 	}
@@ -132,7 +137,7 @@ func TestRecomputeSeveralAssociatesInTheOrderOfTheKeys(t *testing.T) {
 	out := adherence.Recompute(adherence.Scope{
 		Assignments: []adherence.Assignment{other, bob, ann1},
 		Events:      []adherence.Attendance{ev("1", adherence.Started, "B-2", t0), start(t0.Add(time.Minute))},
-	}, at(2*time.Hour), cfg)
+	}, at(-time.Minute), cfg)
 	if len(out) != 3 || out[0].Row.Key != ann1.Key || out[1].Row.Key != bob.Key || out[2].Row.Key != other.Key {
 		t.Fatalf("%+v", out)
 	}
@@ -156,5 +161,59 @@ func TestShouldRaise(t *testing.T) {
 	}
 	if (adherence.ScheduleAdherenceMissed{}).EventName() != "ScheduleAdherenceMissed" {
 		t.Fatal("name")
+	}
+}
+
+// A row is only ever created while its window is ahead of the instant: a roster published, or an assignment added, after
+// the window started gets none, and neither does an amendment three weeks after a migration that left them out.
+func TestRecomputeNeverCreatesARowForAWindowThatStarted(t *testing.T) {
+	a := asg(shiftA, ann, t0, t0End)
+	for name, now := range map[string]time.Time{"exactly at the start": t0, "a minute after": at(m), "after the no show limit": at(61 * m), "three weeks after": at(21 * 24 * time.Hour)} {
+		if out := adherence.Recompute(adherence.Scope{Assignments: []adherence.Assignment{a}}, now, cfg); len(out) != 0 {
+			t.Errorf("%s: %d rows created for a window that had started: %+v", name, len(out), out)
+		}
+	}
+	// one instant before the start the row is created
+	if out := adherence.Recompute(adherence.Scope{Assignments: []adherence.Assignment{a}}, t0.Add(-1), cfg); len(out) != 1 {
+		t.Fatalf("a window ahead of the instant has a row: %d", len(out))
+	}
+	// the window that started is still the owner of the facts of its associate: the next window gets its start
+	b := asg(shiftB, ann, t0End.Add(time.Hour), t0End.Add(9*time.Hour))
+	out := adherence.Recompute(adherence.Scope{Assignments: []adherence.Assignment{a, b}, Events: []adherence.Attendance{start(b.Start)}}, b.Start.Add(m), cfg)
+	if len(out) != 0 {
+		t.Fatalf("both windows started: no rows: %+v", out)
+	}
+	// a row that exists goes on being judged after its window started
+	row := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}}, at(-time.Hour)).Row
+	if o := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{row}}, at(61*m)); o.Row.Status != adherence.NoShow {
+		t.Fatalf("a stored row is judged: %+v", o)
+	}
+}
+
+// What is older than MaxAnnounceAge is judged and marked, never announced; exactly at the age it still is.
+func TestRecomputeDoesNotAnnounceAMissOlderThanTheAnnounceAge(t *testing.T) {
+	a := asg(shiftA, ann, t0, t0End)
+	row := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}}, at(-time.Hour)).Row
+	age := adherence.MaxAnnounceAge()
+	if age != 24*time.Hour {
+		t.Fatalf("the announce age is 24 hours, got %v", age)
+	}
+	atAge := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{row}}, t0.Add(age))
+	if atAge.Missed == nil || atAge.Row.Status != adherence.NoShow {
+		t.Fatalf("exactly at the age a miss is still announced: %+v", atAge)
+	}
+	over := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{row}}, t0.Add(age+time.Nanosecond))
+	if over.Missed != nil || over.Row.Status != adherence.NoShow || over.Row.LastMissed != adherence.NoShow || !over.Changed || over.Row.Version != row.Version+1 {
+		t.Fatalf("an old no show is judged and marked, with no event: %+v", over)
+	}
+	// and never announced later either
+	again := one(t, adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{over.Row}}, t0.Add(age+time.Hour))
+	if again.Missed != nil || again.Changed {
+		t.Fatalf("%+v", again)
+	}
+	// a late start that arrives after the age is a late row with no event too
+	lateStart := adherence.Scope{Assignments: []adherence.Assignment{a}, Stored: []adherence.Row{row}, Events: []adherence.Attendance{start(at(30 * m))}}
+	if o := one(t, lateStart, t0.Add(age+time.Hour)); o.Row.Status != adherence.Late || o.Missed != nil || o.Row.LastMissed != adherence.Late {
+		t.Fatalf("%+v", o)
 	}
 }

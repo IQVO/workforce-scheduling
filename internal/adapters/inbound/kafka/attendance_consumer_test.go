@@ -99,6 +99,14 @@ func TestEveryAttendanceMessageGetsExactlyOneClassification(t *testing.T) {
 			e["subject"] = " A-1001"
 			return attendanceMessage(t, e)
 		}, ""},
+		{"an associate with a replacement character", func() segmentio.Message {
+			e := withData(started(t), map[string]any{"associate_id": "A-\uFFFD1"})
+			e["subject"] = "A-\uFFFD1"
+			return attendanceMessage(t, e)
+		}, ""},
+		{"a site with a replacement character", func() segmentio.Message {
+			return attendanceMessage(t, withData(started(t), map[string]any{"site_code": "WH\uFFFD"}))
+		}, ""},
 		{"a subject that is another associate", func() segmentio.Message {
 			e := started(t)
 			e["subject"] = "A-2002"
@@ -114,9 +122,14 @@ func TestEveryAttendanceMessageGetsExactlyOneClassification(t *testing.T) {
 			delete(e, "time")
 			return attendanceMessage(t, e)
 		}, ""},
-		{"a time ahead of the clock", func() segmentio.Message {
+		{"a time 30 minutes ahead of the clock", func() segmentio.Message {
 			e := started(t)
 			e["time"] = "2026-12-21T09:30:00Z"
+			return attendanceMessage(t, e)
+		}, usecases.OutcomeClamped},
+		{"a time 61 minutes ahead of the clock", func() segmentio.Message {
+			e := started(t)
+			e["time"] = "2026-12-21T10:01:00Z"
 			return attendanceMessage(t, e)
 		}, ""},
 		{"not json", func() segmentio.Message {
@@ -302,4 +315,31 @@ func (b *brokenAttendance) Execute(ctx context.Context, r adherence.Record) (str
 		return "", b.err
 	}
 	return b.real.Execute(ctx, r)
+}
+
+// The key is the associate but the CloudEvents subject names another one: the pinned producer contract says both are the
+// associate id, so the message is dead-lettered (the subject is compared on its own, not only together with the key).
+func TestASubjectThatIsAnotherAssociateIsPoisonEvenWhenTheKeyIsRight(t *testing.T) {
+	h := newAttendanceHarness(t)
+	e := started(t)
+	m := attendanceMessage(t, e) // key = subject = the associate of the example
+	e["subject"] = "A-2002"
+	bad := attendanceMessage(t, e)
+	bad.Key = m.Key // the key stays the associate
+	h.mustRun(t, bad)
+	if len(h.dlq.written) != 1 {
+		t.Fatalf("a subject that is not the associate was applied: dead letters %d, outcomes %v", len(h.dlq.written), h.observer.outcomes)
+	}
+}
+
+// A fact ahead of the clock by less than the skew is applied: it counts under its own label and moves the gauge of the last
+// applied fact like any applied one, so a silent consumer is not mistaken for one that only sees skewed clocks.
+func TestAClampedFactIsCountedAndStampsTheLastApplied(t *testing.T) {
+	h := newAttendanceHarness(t)
+	e := started(t)
+	e["time"] = "2026-12-21T09:30:00Z"
+	h.mustRun(t, attendanceMessage(t, e))
+	if len(h.dlq.written) != 0 || h.observer.count(usecases.OutcomeClamped) != 1 || h.observer.applied != 1 || len(h.reader.committed) != 1 {
+		t.Fatalf("dead letters %d, outcomes %v, applied stamps %d, commits %d", len(h.dlq.written), h.observer.outcomes, h.observer.applied, len(h.reader.committed))
+	}
 }

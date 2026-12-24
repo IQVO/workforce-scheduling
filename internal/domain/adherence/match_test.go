@@ -9,7 +9,7 @@ import (
 
 func TestMatchStartToWindow(t *testing.T) {
 	lead, span := adherence.StartLead(), adherence.MaxPairSpan()
-	if lead != 2*time.Hour || span != 24*time.Hour || adherence.MaxGrace() != 8*time.Hour || adherence.MaxFutureSkew() != 5*time.Minute {
+	if lead != 2*time.Hour || span != 24*time.Hour || adherence.MaxGrace() != 8*time.Hour || adherence.MaxFutureSkew() != time.Hour {
 		t.Fatal("the fixed limits of ADR 0016")
 	}
 	a := asg(shiftA, ann, t0, t0End)

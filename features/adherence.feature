@@ -83,3 +83,13 @@ Feature: The adherence of the roster to the floor
     Given the roster is published
     When "A200" is taken off the "DAY" shift of "2026-12-28"
     Then the adherence of "A200" on the "DAY" shift of "2026-12-28" is "cancelled" at version 2
+
+  @no-floor
+  Scenario: A deployment that collects no attendance never judges an absence
+    Given the roster is published
+    And the clock reads "2026-12-28T09:30:00Z"
+    When the sweeper runs
+    And "A200" is taken off the "DAY" shift of "2026-12-28"
+    Then the adherence of "A100" on the "DAY" shift of "2026-12-28" is "pending" at version 1
+    And the adherence of "A200" on the "DAY" shift of "2026-12-28" is "cancelled" at version 2
+    And no adherence announcement was made

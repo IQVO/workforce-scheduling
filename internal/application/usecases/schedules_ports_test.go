@@ -5,8 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
-
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -120,7 +118,7 @@ func TestAFailingPortFailsTheCommandWithItsOwnError(t *testing.T) {
 			broken := newSchedEnvWith(t, func(d *usecases.ScheduleDeps) {
 				s := e.store
 				*d = usecases.ScheduleDeps{Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: e.avail, UoW: s, Clock: e.clock, Events: s, Coverage: s.Coverage(),
-					Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig())}
+					Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, floorConfig())}
 				tc.adjust(d)
 			})
 			before := e.fingerprint()

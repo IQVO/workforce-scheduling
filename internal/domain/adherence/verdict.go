@@ -17,7 +17,7 @@ type Verdict struct {
 // start side and the end side and one status is derived by one precedence: no_show over late over early_leave over
 // on_time over pending.
 //
-//   - no_show: no start, and now is at or after start + NoShowAfter.
+//   - no_show: no start, facts are collected (Config.FactsCollected), and now is at or after start + NoShowAfter.
 //   - late: the first start is after start + LateGrace (exactly the grace is still on time).
 //   - early_leave: the last end is before end - EarlyLeaveTolerance (exactly the tolerance is still a full shift).
 //   - on_time: a start, none of the above.
@@ -30,7 +30,7 @@ func Judge(start, end time.Time, f Facts, now time.Time, cfg Config) Verdict {
 	v := Verdict{}
 	if len(f.Starts) == 0 {
 		v.Status = Pending
-		if !now.Before(start.Add(cfg.NoShowAfter)) {
+		if cfg.FactsCollected && !now.Before(start.Add(cfg.NoShowAfter)) {
 			v.Status = NoShow
 		}
 		return v

@@ -173,3 +173,25 @@ func TestTheProductionDepsAdvertiseTheFourteenTools(t *testing.T) {
 		t.Fatalf("%d tools, %d of them writes; want 14 and 1", len(res.Tools), writes)
 	}
 }
+
+// This binary starts no consumer, but it judges the rows a publication creates: it reads ATTENDANCE_CONSUMER_GROUP for the one
+// thing the judgement needs of it, whether the facts of the floor are collected, so it never judges a no show where cmd/api
+// would not. Both default to off, and a group that is not a name is a boot error naming the variable.
+func TestLoadConfigReadsTheGroupOnlyToKnowWhetherTheFloorIsCollected(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://db"}
+	cfg, err := loadConfig(env(base))
+	if err != nil || cfg.adherence.FactsCollected {
+		t.Fatalf("no group: %+v %v", cfg.adherence, err)
+	}
+	withGroup := map[string]string{"DATABASE_URL": "postgres://db", composition.EnvConsumerGroup: " workforce-scheduling-attendance "}
+	cfg, err = loadConfig(env(withGroup))
+	if err != nil || !cfg.adherence.FactsCollected {
+		t.Fatalf("a group: %+v %v", cfg.adherence, err)
+	}
+	for _, bad := range []string{"a b", "g\nx", "g/x", "é"} {
+		_, err := loadConfig(env(map[string]string{"DATABASE_URL": "postgres://db", composition.EnvConsumerGroup: bad}))
+		if err == nil || !strings.Contains(err.Error(), composition.EnvConsumerGroup) {
+			t.Errorf("group %q: %v", bad, err)
+		}
+	}
+}

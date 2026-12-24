@@ -90,12 +90,18 @@ func startSweeper(ctx context.Context, s *housekeeping.AdherenceSweeper, interva
 	return startLoop(ctx, func(ctx context.Context) { s.Run(ctx, interval) })
 }
 
-// newSweeper builds the sweeper of the adherence, or none when ATTENDANCE_SWEEP_INTERVAL is 0.
+// newSweeper builds the sweeper of the adherence, or none: it is built only when the attendance consumer is (the group is
+// set), because a sweeper with no consumer would judge every published assignment a no show, and when
+// ATTENDANCE_SWEEP_INTERVAL is not 0.
+// sweepBudget is how long a pass may keep draining after its first batch: half the interval, so a pass is over before the
+// next one is due.
+func sweepBudget(cfg config) time.Duration { return cfg.sweepInterval / 2 }
+
 func newSweeper(cfg config, pass housekeeping.Passer, metrics *telemetry.Metrics, logger *slog.Logger) *housekeeping.AdherenceSweeper {
-	if cfg.sweepInterval <= 0 {
+	if cfg.attendanceGroup == "" || cfg.sweepInterval <= 0 {
 		return nil
 	}
-	return &housekeeping.AdherenceSweeper{Sweep: pass, Observer: metrics.Attendance(), Logger: logger}
+	return &housekeeping.AdherenceSweeper{Sweep: pass, Observer: metrics.Attendance(), Logger: logger, Bound: inboundkafka.BoundCause}
 }
 
 // runnable is a consumer the composition root can run and close.
@@ -252,6 +258,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger, clock ports.Cloc
 		Service: uc.Calendar, Profiles: uc.Profiles, Rules: uc.Rules, Schedules: uc.Schedules, Coverage: uc.Coverage, Adherence: uc.Adherence, Idempotency: uc.Idempotency, UoW: uc.UoW, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
+	uc.SweepAdherence.Budget = sweepBudget(cfg)
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
 	return &app{
 		labourPlan:  newLabourPlanConsumer(cfg, uc.RecordLabour, metrics, logger),

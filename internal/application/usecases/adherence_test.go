@@ -117,15 +117,64 @@ func TestAFactAtAnotherSiteOrOfAnUnassignedAssociateMovesNothing(t *testing.T) {
 	}
 }
 
-func TestAFactFromTheFutureIsRefusedBeforeAnythingIsClaimed(t *testing.T) {
-	e, _ := readyPublished(t)
-	f := fact("future", adherence.Started, "A1", "WH1", e.clock.Now().Add(adherence.MaxFutureSkew()+time.Second))
-	if _, err := e.attender().Execute(context.Background(), f); !errors.Is(err, adherence.ErrInvalidAttendance) || !usecases.IsPermanentAttendance(err) {
-		t.Fatalf("%v", err)
+// A fact stamped ahead of the clock is a skew between two clocks up to an hour: it is applied as of now (counted as clamped).
+func TestAFactAheadOfTheClockIsClampedUpToAnHour(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		ahead time.Duration
+	}{{"4 minutes", 4 * time.Minute}, {"6 minutes", 6 * time.Minute}, {"59 minutes", 59 * time.Minute}, {"exactly an hour", time.Hour}} {
+		t.Run(c.name, func(t *testing.T) {
+			e, sh := readyPublished(t)
+			e.clock.Set(monStart.Add(5 * time.Minute))
+			now := e.clock.Now()
+			out, err := e.attender().Execute(context.Background(), fact("future", adherence.Started, "A1", "WH1", now.Add(c.ahead)))
+			if err != nil || out != usecases.OutcomeClamped {
+				t.Fatalf("%q, %v", out, err)
+			}
+			got := e.store.AttendanceFacts()
+			if len(got) != 1 || !got[0].At.Equal(now) {
+				t.Fatalf("the stored instant is the clock, not the producer's: %+v (now %v)", got, now)
+			}
+			if r := e.row(sh["mon"], "A1"); r.StartedAt == nil || !r.StartedAt.Equal(now) || r.Status != adherence.OnTime {
+				t.Fatalf("the row is judged on the clamped instant: %+v", r)
+			}
+		})
 	}
-	f.At = e.clock.Now().Add(adherence.MaxFutureSkew())
-	if out := e.attend(f); out != usecases.OutcomeApplied {
-		t.Fatalf("a fact within the skew is taken: %s", out)
+}
+
+// Beyond an hour it is malformed, refused before anything is claimed, so a later replay of it is not a duplicate.
+func TestAFactMoreThanAnHourAheadIsRefusedBeforeAnythingIsClaimed(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		ahead time.Duration
+	}{{"61 minutes", 61 * time.Minute}, {"an hour and a microsecond", time.Hour + time.Microsecond}} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _ := readyPublished(t)
+			e.clock.Set(monStart.Add(5 * time.Minute))
+			f := fact("future", adherence.Started, "A1", "WH1", e.clock.Now().Add(c.ahead))
+			if _, err := e.attender().Execute(context.Background(), f); !errors.Is(err, adherence.ErrInvalidAttendance) || !usecases.IsPermanentAttendance(err) {
+				t.Fatalf("%v", err)
+			}
+			if got := e.store.AttendanceFacts(); len(got) != 0 {
+				t.Fatalf("a refused fact was stored: %+v", got)
+			}
+			e.clock.Set(f.At) // nothing was claimed: the same id, once the clock has caught up, is applied and not a duplicate
+			if out := e.attend(f); out != usecases.OutcomeApplied {
+				t.Fatalf("the replay of a refused fact = %s", out)
+			}
+		})
+	}
+}
+
+// A fact that is not ahead is applied as it is, and a fact ahead that names no site is kept as unmatched, not clamped.
+func TestAFactThatIsNotAheadIsNotClamped(t *testing.T) {
+	e, _ := readyPublished(t)
+	e.clock.Set(monStart.Add(time.Hour))
+	if out := e.attend(fact("a", adherence.Started, "A1", "WH1", e.clock.Now())); out != usecases.OutcomeApplied {
+		t.Fatalf("a fact stamped at the clock: %s", out)
+	}
+	if out := e.attend(fact("b", adherence.Started, "A1", "", e.clock.Now().Add(10*time.Minute))); out != usecases.OutcomeUnmatched {
+		t.Fatalf("a fact ahead with no site: %s", out)
 	}
 }
 

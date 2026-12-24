@@ -34,7 +34,7 @@ func (w *world) report(id string, r adherence.Record) error {
 	a := w.attendanceState()
 	rec := &usecases.RecordAttendance{
 		Attendance: w.store.AttendanceCopy(), Consumed: w.store.ConsumedEvents(), UoW: w.store, Clock: w.clock,
-		Adherence: usecases.NewAdherenceProjector(w.store.Adherence(), w.store, adherenceDefaults()),
+		Adherence: usecases.NewAdherenceProjector(w.store.Adherence(), w.store, w.adherenceCfg),
 	}
 	r.ID = id
 	outcome, err := rec.Execute(context.Background(), r)
@@ -106,7 +106,7 @@ func registerAdherenceFacts(sc *godog.ScenarioContext, w *world) {
 		return nil
 	})
 	sc.Step(`^the sweeper runs$`, func() error {
-		s := &usecases.SweepAdherence{Store: w.store.Adherence(), Events: w.store, UoW: w.store, Clock: w.clock, Config: adherenceDefaults()}
+		s := &usecases.SweepAdherence{Store: w.store.Adherence(), Events: w.store, UoW: w.store, Clock: w.clock, Config: w.adherenceCfg}
 		_, err := s.Pass(context.Background())
 		return err
 	})

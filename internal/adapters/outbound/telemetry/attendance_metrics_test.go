@@ -26,7 +26,7 @@ func TestTheAttendanceConsumerAndTheSweeperAreCounted(t *testing.T) {
 	}
 	obs := m.Attendance()
 	ctx := context.Background()
-	for _, outcome := range []string{"applied", "unmatched", "unmatched", "duplicate", "poison", "made-up"} {
+	for _, outcome := range []string{"applied", "unmatched", "unmatched", "duplicate", "poison", "clamped", "made-up"} {
 		obs.MessageHandled(ctx, outcome)
 	}
 	obs.Applied(ctx, time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC))
@@ -36,7 +36,7 @@ func TestTheAttendanceConsumerAndTheSweeperAreCounted(t *testing.T) {
 	got := scrape(t, m)
 	for _, want := range []string{
 		`workforce_scheduling_attendance_messages_total{outcome="applied"} 1`, `workforce_scheduling_attendance_messages_total{outcome="unmatched"} 2`,
-		`workforce_scheduling_attendance_messages_total{outcome="duplicate"} 1`, `workforce_scheduling_attendance_messages_total{outcome="poison"} 1`,
+		`workforce_scheduling_attendance_messages_total{outcome="duplicate"} 1`, `workforce_scheduling_attendance_messages_total{outcome="clamped"} 1`, `workforce_scheduling_attendance_messages_total{outcome="poison"} 1`,
 		`workforce_scheduling_attendance_messages_total{outcome="other"} 1`, "workforce_scheduling_attendance_last_applied_timestamp_seconds 1.7978436e+09",
 		"workforce_scheduling_attendance_consumer_stopped_total 1\n", "workforce_scheduling_adherence_sweep_passes_total 2\n", "workforce_scheduling_adherence_swept_rows_total 3\n",
 		`workforce_scheduling_labour_plan_messages_total{outcome="applied"} 0`, "workforce_scheduling_labour_plan_consumer_stopped_total 0\n",

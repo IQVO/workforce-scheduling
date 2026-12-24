@@ -9,6 +9,11 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
+// OutcomeClamped is the outcome of a fact applied with its instant brought back to the clock of the service (it was
+// stamped ahead of it by no more than the allowed skew): counted under its own label, so a producer or a node whose
+// clock runs ahead shows.
+const OutcomeClamped = "clamped"
+
 // AttendanceConsumer names the claims of the attendance consumer in the table of consumed event ids.
 const AttendanceConsumer = "attendance"
 
@@ -27,19 +32,25 @@ type RecordAttendance struct {
 // Execute validates the fact, claims its id and stores it. A fact that breaks the contract (or lies in the future
 // beyond the allowed skew) returns an error wrapping adherence.ErrInvalidAttendance before anything is claimed. The
 // outcome is OutcomeDuplicate for an id already processed, OutcomeUnmatched for a fact without a site (kept and
-// counted, it feeds no row) and OutcomeApplied otherwise.
+// counted, it feeds no row), OutcomeClamped for a fact that was ahead of the clock and was applied as of now, and
+// OutcomeApplied otherwise.
 func (uc *RecordAttendance) Execute(ctx context.Context, r adherence.Record) (outcome string, err error) {
 	now := uc.Clock.Now()
 	r = r.Normalised()
 	if err := r.Validate(now); err != nil {
 		return "", err
 	}
+	// a fact stamped ahead of the clock, within the skew, is a skew between two clocks: it is applied as of now
+	r, clamped := r.Clamped(now)
 	err = uc.UoW.Do(ctx, func(ctx context.Context) error {
 		outcome, err = uc.apply(ctx, r, now)
 		return err
 	})
 	if err != nil {
 		return "", err
+	}
+	if clamped && outcome == OutcomeApplied {
+		return OutcomeClamped, nil
 	}
 	return outcome, nil
 }

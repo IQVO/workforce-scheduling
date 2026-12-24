@@ -61,6 +61,12 @@ func newRig(t *testing.T) *rig {
 // newRigWith builds the rig; adjust may drop or swap a dependency before the server is built.
 func newRigWith(t *testing.T, adjust func(*inboundmcp.Deps)) *rig {
 	t.Helper()
+	return newRigCfg(t, adherence.DefaultConfig(), adjust)
+}
+
+// newRigCfg is newRigWith with the configuration of the adherence chosen (the default one collects no facts).
+func newRigCfg(t *testing.T, cfg adherence.Config, adjust func(*inboundmcp.Deps)) *rig {
+	t.Helper()
 	s := memory.NewStore()
 	clock := memory.NewFixedClock(t0)
 	r := &rig{t: t, store: s, clock: clock, shifts: map[string]string{}}
@@ -70,7 +76,7 @@ func newRigWith(t *testing.T, adjust func(*inboundmcp.Deps)) *rig {
 	r.schedules = usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: s, Clock: clock, Events: s, Coverage: s.Coverage(),
-		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, cfg),
 	})
 	r.coverage = usecases.NewCoverageService(s.CoverageReader())
 	r.deps = inboundmcp.Deps{

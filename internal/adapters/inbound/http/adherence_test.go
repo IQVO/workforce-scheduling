@@ -234,3 +234,67 @@ func TestACancelledShiftIsFlaggedOnItsAdherence(t *testing.T) {
 		t.Fatalf("row = %v", row)
 	}
 }
+
+func floorCollected() adherence.Config {
+	c := adherence.DefaultConfig()
+	c.FactsCollected = true
+	return c
+}
+
+// missedEvents are the ScheduleAdherenceMissed the twin has been given.
+func (f *fixture) missedEvents() int {
+	n := 0
+	for _, name := range f.store.EventNames() {
+		if name == "ScheduleAdherenceMissed" {
+			n++
+		}
+	}
+	return n
+}
+
+// A publication through REST creates the rows; with no attendance collected, nothing a planner does to the roster afterwards
+// judges an absence, however late the clock is: the same amendment on a deployment that collects the floor is a no show.
+func TestAnAmendmentThroughRESTJudgesNoAbsenceWhenTheFloorIsNotCollected(t *testing.T) {
+	for name, c := range map[string]struct {
+		cfg    adherence.Config
+		status string
+		events int
+	}{"nothing collected": {adherence.DefaultConfig(), "pending", 0}, "the floor collected": {floorCollected(), "no_show", 1}} {
+		t.Run(name, func(t *testing.T) {
+			f := rosterFixtureCfg(t, c.cfg)
+			f.mustOpen()
+			mon := f.scheduleOne("2026-12-28")
+			f.mustAssign("EMP-1042", mon)
+			f.mustAssign("EMP-2001", mon)
+			if a := f.publish(); a.status != 200 {
+				t.Fatalf("publish = %d %s", a.status, a.body)
+			}
+			f.clock.Set(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)) // three hours into the shift
+			if a := f.unassign("EMP-2001", mon); a.status != 200 {
+				t.Fatalf("unassign = %d %s", a.status, a.body)
+			}
+			row := f.adherenceRow(t, mon, "EMP-1042")
+			if row["status"] != c.status || f.missedEvents() != c.events {
+				t.Fatalf("row %v, %d events; want %s and %d", row, f.missedEvents(), c.status, c.events)
+			}
+		})
+	}
+}
+
+// A roster published after its windows started gets no row for them, whatever the configuration.
+func TestARosterPublishedAfterItsWindowsStartedHasNoAdherence(t *testing.T) {
+	f := rosterFixtureCfg(t, floorCollected())
+	f.mustOpen()
+	mon := f.scheduleOne("2026-12-28")
+	f.mustAssign("EMP-1042", mon)
+	f.clock.Set(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
+	if a := f.publish(); a.status != 200 {
+		t.Fatalf("publish = %d %s", a.status, a.body)
+	}
+	if a := f.get("/adherence/" + mon + "/EMP-1042"); a.status != 404 || a.slug(t) != "adherence-not-found" {
+		t.Fatalf("a retroactive row: %d %s", a.status, a.body)
+	}
+	if f.missedEvents() != 0 {
+		t.Fatal("a retroactive publication announced a miss")
+	}
+}

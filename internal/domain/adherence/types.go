@@ -19,11 +19,12 @@ var ErrInvalidAttendance = errors.New("invalid attendance fact")
 // The fixed limits of the matching rule (ADR 0016), in minutes: constants of plain integers, turned into durations by
 // the functions below.
 const (
-	maxGraceMinutes      = 480
-	startLeadMinutes     = 120
-	maxPairSpanMinutes   = 1440
-	maxFutureSkewMinutes = 5
-	horizonMinutes       = 4320
+	maxGraceMinutes       = 480
+	startLeadMinutes      = 120
+	maxPairSpanMinutes    = 1440
+	maxFutureSkewMinutes  = 60
+	maxAnnounceAgeMinutes = 1440
+	horizonMinutes        = 4320
 )
 
 // Horizon is how far either way from an instant a recompute reads the windows and the facts of an associate: 72 hours.
@@ -43,8 +44,15 @@ func StartLead() time.Duration { return minutes(startLeadMinutes) }
 // MaxPairSpan is the longest an end may come after its start to be paired with it: 24 hours.
 func MaxPairSpan() time.Duration { return minutes(maxPairSpanMinutes) }
 
-// MaxFutureSkew is how far ahead of the clock of this service an attendance fact may be stamped: 5 minutes.
+// MaxFutureSkew is how far ahead of the clock of this service an attendance fact may be stamped and still be applied:
+// 1 hour. A fact up to that far ahead is applied with its instant clamped to the clock (Record.Clamped); a fact further
+// ahead is malformed.
 func MaxFutureSkew() time.Duration { return minutes(maxFutureSkewMinutes) }
+
+// MaxAnnounceAge is how long after the scheduled start a miss may still be announced: 24 hours. A row that enters late
+// or no_show later than that is judged all the same and marked as announced, but no event is raised: a backlog left by
+// an outage or a first enable must not burst into the planners' alerts.
+func MaxAnnounceAge() time.Duration { return minutes(maxAnnounceAgeMinutes) }
 
 // Status is the verdict on one assignment.
 type Status string
@@ -80,9 +88,13 @@ type Config struct {
 	NoShowAfter time.Duration
 	// EarlyLeaveTolerance is how much earlier than the scheduled end an end may come and still count as a full shift.
 	EarlyLeaveTolerance time.Duration
+	// FactsCollected says that this deployment collects the attendance facts (the consumer group is set). Only then is
+	// the absence of a start a no show: without it the floor is silent and an absence proves nothing, so a row with
+	// no start stays pending whatever the clock says.
+	FactsCollected bool
 }
 
-// DefaultConfig is what the environment variables default to.
+// DefaultConfig is what the environment variables default to: the group is unset, so no facts are collected.
 func DefaultConfig() Config {
 	return Config{LateGrace: minutes(10), NoShowAfter: minutes(60), EarlyLeaveTolerance: minutes(10)}
 }

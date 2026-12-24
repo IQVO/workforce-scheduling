@@ -32,6 +32,8 @@ func TestRecordValidate(t *testing.T) {
 		{"zero instant", mut(func(r *adherence.Record) { r.At = time.Time{} }), false},
 		{"exactly the skew ahead", mut(func(r *adherence.Record) { r.At = t0.Add(adherence.MaxFutureSkew()) }), true},
 		{"a nanosecond past the skew", mut(func(r *adherence.Record) { r.At = t0.Add(adherence.MaxFutureSkew() + 1) }), false},
+		{"U+FFFD in the associate", mut(func(r *adherence.Record) { r.Associate = "A-\uFFFD1" }), false},
+		{"U+FFFD in the site", mut(func(r *adherence.Record) { r.Site = "WH\uFFFD" }), false},
 		{"in the past", mut(func(r *adherence.Record) { r.At = t0.Add(-100 * 24 * time.Hour) }), true},
 	}
 	for _, c := range cases {
@@ -39,6 +41,29 @@ func TestRecordValidate(t *testing.T) {
 		if (err == nil) != c.ok || (err != nil && !errors.Is(err, adherence.ErrInvalidAttendance)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+// A fact up to the skew ahead is brought back to the clock; one that is not ahead is left alone.
+func TestRecordClamped(t *testing.T) {
+	r := adherence.Record{ID: "x", Associate: ann, Kind: adherence.Started, At: t0.Add(59 * time.Minute)}
+	got, clamped := r.Clamped(t0)
+	if !clamped || !got.At.Equal(t0) {
+		t.Fatalf("%v %v", got.At, clamped)
+	}
+	for _, at := range []time.Time{t0, t0.Add(-time.Second)} {
+		r.At = at
+		if got, clamped := r.Clamped(t0); clamped || !got.At.Equal(at) {
+			t.Fatalf("a fact that is not ahead: %v %v", got.At, clamped)
+		}
+	}
+	r.At = t0.Add(time.Nanosecond)
+	if got, clamped := r.Clamped(t0.Add(1999)); clamped {
+		t.Fatalf("not ahead of a clock 1999ns later: %v", got.At)
+	}
+	r.At = t0.Add(time.Hour)
+	if got, clamped := r.Clamped(t0.In(time.FixedZone("far", 3600)).Add(1500)); !clamped || got.At.Location() != time.UTC || got.At.Nanosecond() != 1000 {
+		t.Fatalf("the clamp is in UTC to the microsecond: %v", got.At)
 	}
 }
 

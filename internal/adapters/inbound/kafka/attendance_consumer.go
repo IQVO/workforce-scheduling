@@ -153,7 +153,7 @@ func (c *AttendanceConsumer) handleFetched(ctx context.Context, msg segmentio.Me
 		return c.deadLetter(ctx, span, msg, err)
 	}
 	c.observe(ctx, outcome)
-	if outcome == usecases.OutcomeApplied || outcome == usecases.OutcomeUnmatched {
+	if outcome == usecases.OutcomeApplied || outcome == usecases.OutcomeUnmatched || outcome == usecases.OutcomeClamped {
 		c.observeApplied(ctx)
 	}
 	c.logger.DebugContext(ctx, "attendance: message handled", "outcome", outcome, "partition", msg.Partition, "offset", msg.Offset)

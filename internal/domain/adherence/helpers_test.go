@@ -11,8 +11,15 @@ import (
 var (
 	t0    = time.Date(2026, 3, 2, 8, 0, 0, 0, time.UTC) // the scheduled start of the shift under test
 	t0End = t0.Add(8 * time.Hour)
-	cfg   = adherence.DefaultConfig() // 10m grace, 60m no show, 10m early leave
+	cfg   = collecting() // 10m grace, 60m no show, 10m early leave, the facts of the floor are collected
 )
+
+// collecting is the default configuration of a deployment that runs the attendance consumer.
+func collecting() adherence.Config {
+	c := adherence.DefaultConfig()
+	c.FactsCollected = true
+	return c
+}
 
 const (
 	shiftA = shared.ScheduledShiftId("11111111-1111-7111-8111-111111111111")

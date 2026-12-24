@@ -145,7 +145,7 @@ func TestTheAdherenceFollowsTheFloorThroughKafkaAndPostgres(t *testing.T) {
 	run := fmt.Sprintf("r%d", time.Now().UnixNano())
 	group := "attendance-flow-" + run
 	clock := memory.NewFixedClock(time.Now().UTC())
-	r := newRosterWithClock(t, map[string]string{"ATTENDANCE_CONSUMER_GROUP": group, "ATTENDANCE_SWEEP_INTERVAL": "50ms"}, clock)
+	r := newRosterWithClock(t, map[string]string{"ATTENDANCE_CONSUMER_GROUP": group, "ATTENDANCE_SWEEP_INTERVAL": "1s"}, clock)
 	pool := r.outboxPool()
 	// The group starts at the earliest offset, so it first reads what earlier runs left on the shared topic (their facts are
 	// ahead of this clock: poison, never applied): wait until it has committed past all of it, then until the outbox is

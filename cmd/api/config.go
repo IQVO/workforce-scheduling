@@ -23,7 +23,7 @@ const (
 	envLogLevel      = "LOG_LEVEL"
 	envKafkaBrokers  = "KAFKA_BROKERS"
 	envLabourGroup   = "LABOUR_PLAN_CONSUMER_GROUP"
-	envAttendanceGrp = "ATTENDANCE_CONSUMER_GROUP"
+	envAttendanceGrp = composition.EnvConsumerGroup
 	envSweepInterval = "ATTENDANCE_SWEEP_INTERVAL"
 	envRelayInterval = "OUTBOX_RELAY_INTERVAL"
 	envRelayBatch    = "OUTBOX_BATCH_SIZE"
@@ -49,6 +49,7 @@ const (
 	maxRetention         = 365 * 24 * time.Hour
 
 	defaultSweepInterval = time.Minute
+	minSweepInterval     = time.Second
 	maxSweepInterval     = 24 * time.Hour
 )
 
@@ -205,8 +206,8 @@ func (cfg *config) loadAdherence(getenv func(string) string) []error {
 	cfg.sweepInterval = defaultSweepInterval
 	if raw := getenv(envSweepInterval); raw != "" {
 		d, perr := time.ParseDuration(raw)
-		if perr != nil || d < 0 || d > maxSweepInterval {
-			errs = append(errs, fmt.Errorf("%s must be a Go duration from 0s (the sweeper is off) to %s, got %q", envSweepInterval, maxSweepInterval, raw))
+		if perr != nil || d < 0 || (d > 0 && d < minSweepInterval) || d > maxSweepInterval {
+			errs = append(errs, fmt.Errorf("%s must be 0s (the sweeper is off) or a Go duration from %s to %s, got %q", envSweepInterval, minSweepInterval, maxSweepInterval, raw))
 		} else {
 			cfg.sweepInterval = d
 		}

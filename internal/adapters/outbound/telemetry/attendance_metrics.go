@@ -18,10 +18,14 @@ type attendanceMetrics struct {
 	sweptRows   prometheus.Counter
 }
 
+// attendanceOutcomes are the outcomes of the attendance consumer, the whole label set of its counter: those of the labour
+// plan consumer and clamped, a fact that was ahead of the clock of this service and was applied as of now.
+var attendanceOutcomes = append(slices.Clone(labourPlanOutcomes), "clamped")
+
 func newAttendanceMetrics() *attendanceMetrics {
 	return &attendanceMetrics{
 		messages: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "workforce_scheduling_attendance_messages_total", Help: "Messages of the attendance consumer by outcome (applied, unmatched, duplicate, unknown, poison, retried); unmatched counts the facts that named no site.",
+			Name: "workforce_scheduling_attendance_messages_total", Help: "Messages of the attendance consumer by outcome (applied, clamped, unmatched, duplicate, unknown, poison, retried); unmatched counts the facts that named no site.",
 		}, []string{"outcome"}),
 		lastApplied: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "workforce_scheduling_attendance_last_applied_timestamp_seconds", Help: "When the local copy of the attendance facts last changed (0 before the first).",
@@ -51,7 +55,7 @@ func (m *Metrics) Attendance() AttendanceObserver { return AttendanceObserver{m.
 
 // MessageHandled counts one message of the attendance consumer by outcome (one failed attempt is "retried").
 func (o AttendanceObserver) MessageHandled(_ context.Context, outcome string) {
-	if !slices.Contains(labourPlanOutcomes, outcome) {
+	if !slices.Contains(attendanceOutcomes, outcome) {
 		outcome = "other"
 	}
 	o.a.messages.WithLabelValues(outcome).Inc()

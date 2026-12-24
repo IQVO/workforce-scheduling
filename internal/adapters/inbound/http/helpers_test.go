@@ -49,6 +49,12 @@ func newFixture(t *testing.T) *fixture { return newFixtureWith(t, nil) }
 // the server.
 func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Server)) *fixture {
 	t.Helper()
+	return newFixtureCfg(t, adherence.DefaultConfig(), adjust)
+}
+
+// newFixtureCfg is newFixtureWith with the configuration of the adherence chosen (the default one collects no facts).
+func newFixtureCfg(t *testing.T, cfg adherence.Config, adjust func(*usecases.Deps, *inboundhttp.Server)) *fixture {
+	t.Helper()
 	s := memory.NewStore()
 	clock := memory.NewFixedClock(t0)
 	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), Rules: s.RulePolicies(), UoW: s, Clock: clock, Ids: memory.NewSeqIds(), Events: s}
@@ -62,7 +68,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 	srv.Schedules = usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: deps.UoW, Clock: clock, Events: deps.Events, Coverage: s.Coverage(),
-		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, cfg),
 	})
 	srv.Coverage = usecases.NewCoverageService(s.CoverageReader())
 	srv.Adherence = usecases.NewAdherenceService(s.AdherenceReader())
