@@ -40,7 +40,8 @@ WORKDIR /app
 # filesystem read-only. Logs go to stdout.
 COPY --from=build --chown=app:app /out/ ./
 USER 1000
-EXPOSE 8080
-# cmd/api is the service's main binary (HTTP on :8080). Additional cmd/*
-# binaries are run by the chart with `command: ["/app/<dirname>"]`.
+EXPOSE 8080 8090
+# cmd/api is the service's main binary (HTTP on :8080). cmd/mcp (MCP over
+# Streamable HTTP on :8090) is built into the same image and run by the chart
+# with `command: ["/app/mcp"]`; any further cmd/* binary the same way.
 ENTRYPOINT ["./api"]
