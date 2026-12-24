@@ -23,17 +23,18 @@ func lowPrivilegeDSN(ctx context.Context, t *testing.T, conn *pgx.Conn, dsn stri
 		t.Fatal(err)
 	}
 	database := u.Path[1:]
+	role := "lowpriv_" + database // roles belong to the cluster, not to the database: one per test database, so a repeated run finds none
 	for _, q := range []string{
-		`CREATE ROLE lowpriv LOGIN PASSWORD 'pw'`,
+		`CREATE ROLE ` + role + ` LOGIN PASSWORD 'pw'`,
 		`REVOKE CREATE ON DATABASE ` + database + ` FROM PUBLIC`,
-		`GRANT CONNECT ON DATABASE ` + database + ` TO lowpriv`,
-		`GRANT ALL ON SCHEMA public TO lowpriv`,
+		`GRANT CONNECT ON DATABASE ` + database + ` TO ` + role,
+		`GRANT ALL ON SCHEMA public TO ` + role,
 	} {
 		if _, err := conn.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	u.User = url.UserPassword("lowpriv", "pw")
+	u.User = url.UserPassword(role, "pw")
 	return u.String()
 }
 
