@@ -15,7 +15,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.relayInterval != 500*time.Millisecond || cfg.relayBatch != 100 || cfg.maxAttempts != 20 || cfg.retention != 7*24*time.Hour || !reflect.DeepEqual(cfg.kafkaBrokers, []string{"k:9092"}) {
+	if cfg.relayInterval != 500*time.Millisecond || cfg.relayBatch != 100 || cfg.maxAttempts != 20 || cfg.retention != 7*24*time.Hour || cfg.labourPlanGroup != "" || !reflect.DeepEqual(cfg.kafkaBrokers, []string{"k:9092"}) {
 		t.Fatalf("outbox defaults = %+v", cfg)
 	}
 	if cfg.httpAddr != ":8080" || cfg.migrationsURL != "postgres://db" || cfg.drainDelay != 5*time.Second || cfg.purgeInterval != time.Hour || cfg.serviceName != "workforce-scheduling" {
@@ -39,6 +39,16 @@ func TestLoadConfigReadsEveryVariable(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.kafkaBrokers, []string{"a:9092", "b:9092"}) || cfg.relayInterval != 250*time.Millisecond || cfg.relayBatch != 7 || cfg.maxAttempts != 0 || cfg.retention != 48*time.Hour {
 		t.Fatalf("outbox config = %+v", cfg)
+	}
+}
+
+// The consumer group is read from LABOUR_PLAN_CONSUMER_GROUP and trimmed; unset or blank means the consumer is off.
+func TestLoadConfigReadsTheLabourPlanConsumerGroup(t *testing.T) {
+	for raw, want := range map[string]string{" workforce-scheduling-labour-plan ": "workforce-scheduling-labour-plan", "": "", "   ": ""} {
+		cfg, err := loadConfig(env(map[string]string{"DATABASE_URL": "postgres://db", "KAFKA_BROKERS": "k:9092", "LABOUR_PLAN_CONSUMER_GROUP": raw}))
+		if err != nil || cfg.labourPlanGroup != want {
+			t.Errorf("group %q = %q, %v; want %q", raw, cfg.labourPlanGroup, err, want)
+		}
 	}
 }
 

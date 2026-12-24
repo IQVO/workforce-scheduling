@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
@@ -19,6 +20,7 @@ const (
 	envPurgeInterval = "IDEMPOTENCY_PURGE_INTERVAL"
 	envLogLevel      = "LOG_LEVEL"
 	envKafkaBrokers  = "KAFKA_BROKERS"
+	envLabourGroup   = "LABOUR_PLAN_CONSUMER_GROUP"
 	envRelayInterval = "OUTBOX_RELAY_INTERVAL"
 	envRelayBatch    = "OUTBOX_BATCH_SIZE"
 	envMaxAttempts   = "OUTBOX_MAX_ATTEMPTS"
@@ -45,20 +47,22 @@ const (
 
 // config is the API's boot configuration.
 type config struct {
-	httpAddr       string
-	databaseURL    string
-	migrationsURL  string
-	logLevel       string
-	drainDelay     time.Duration
-	purgeInterval  time.Duration
-	kafkaBrokers   []string
-	relayInterval  time.Duration
-	relayBatch     int
-	maxAttempts    int
-	retention      time.Duration
-	serviceName    string
-	otlpEndpoint   string
-	serviceVersion string
+	httpAddr      string
+	databaseURL   string
+	migrationsURL string
+	logLevel      string
+	drainDelay    time.Duration
+	purgeInterval time.Duration
+	kafkaBrokers  []string
+	// labourPlanGroup is the consumer group of the labour plan consumer; empty means the consumer is not started.
+	labourPlanGroup string
+	relayInterval   time.Duration
+	relayBatch      int
+	maxAttempts     int
+	retention       time.Duration
+	serviceName     string
+	otlpEndpoint    string
+	serviceVersion  string
 }
 
 // loadConfig reads the environment. There is no in-memory mode: a missing DATABASE_URL, or a
@@ -68,13 +72,14 @@ type config struct {
 // binds and listing every problem at once.
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
-		httpAddr:       orDefault(getenv(envHTTPAddr), defaultHTTPAddr),
-		databaseURL:    getenv(envDatabaseURL),
-		migrationsURL:  getenv(envMigrationsURL),
-		logLevel:       getenv(envLogLevel),
-		serviceName:    orDefault(getenv(envServiceName), defaultServiceName),
-		otlpEndpoint:   getenv(envOTLPEndpoint),
-		serviceVersion: getenv(envVersion),
+		httpAddr:        orDefault(getenv(envHTTPAddr), defaultHTTPAddr),
+		databaseURL:     getenv(envDatabaseURL),
+		migrationsURL:   getenv(envMigrationsURL),
+		logLevel:        getenv(envLogLevel),
+		serviceName:     orDefault(getenv(envServiceName), defaultServiceName),
+		otlpEndpoint:    getenv(envOTLPEndpoint),
+		serviceVersion:  getenv(envVersion),
+		labourPlanGroup: strings.TrimSpace(getenv(envLabourGroup)),
 	}
 	var errs []error
 	if cfg.databaseURL == "" {

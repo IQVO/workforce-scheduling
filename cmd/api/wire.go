@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
+	inboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
@@ -17,6 +18,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 )
 
@@ -63,6 +65,37 @@ func startOutboxPurger(ctx context.Context, p *housekeeping.OutboxPurger, interv
 	return startLoop(ctx, func(ctx context.Context) { p.Run(ctx, interval) })
 }
 
+// newLabourPlanConsumer builds the consumer of warehouse-planning's LabourPlanCommitted, or none: it is off unless
+// LABOUR_PLAN_CONSUMER_GROUP is set, so a process that is not meant to read the topic never joins a group.
+func newLabourPlanConsumer(cfg config, apply *usecases.RecordLabourRequirement, obs ports.ConsumerObserver, logger *slog.Logger) *inboundkafka.LabourPlanConsumer {
+	if cfg.labourPlanGroup == "" {
+		return nil
+	}
+	return inboundkafka.NewLabourPlanConsumer(cfg.kafkaBrokers, inboundkafka.LabourPlanTopic, cfg.labourPlanGroup, apply, obs, logger)
+}
+
+// runnable is a consumer the composition root can run and close.
+type runnable interface {
+	Run(ctx context.Context) error
+	Close() error
+}
+
+// startConsumer runs the labour plan consumer in the background. Stopping it cancels the
+// loop, waits for the message in flight and closes the reader and the dead-letter writer: a message cut short is left
+// uncommitted and read again on the next start. The consumer ends with an error only when a commit or a dead-letter
+// write fails; the offset was not committed then either, so the log line is all that is needed.
+func startConsumer(ctx context.Context, c runnable) (stop func()) {
+	stopLoop := startLoop(ctx, func(ctx context.Context) {
+		if err := c.Run(ctx); err != nil {
+			slog.Default().Error("labour plan consumer stopped", "error", err)
+		}
+	})
+	return func() {
+		stopLoop()
+		_ = c.Close()
+	}
+}
+
 // startRelay runs the outbox relay in the background. Stopping it ends the claiming of new rows
 // and waits for the send in flight: its row is marked published before stop returns.
 func startRelay(ctx context.Context, r *postgres.OutboxRelay) (stop func()) {
@@ -87,18 +120,25 @@ type app struct {
 	outboxPurger  *housekeeping.OutboxPurger
 	relay         *postgres.OutboxRelay
 	closeProducer func() error
+	// labourPlan is nil unless LABOUR_PLAN_CONSUMER_GROUP is set.
+	labourPlan *inboundkafka.LabourPlanConsumer
 }
 
-// shutdownOrder is the order the background parts stop in: the relay first (it stops claiming and
-// finishes its send), then the Kafka writer it used, then the purges. The caller closes the pool after
+// shutdownOrder is the order the background parts stop in: the consumer first (it writes to the outbox, so
+// it stops before the relay that drains the outbox), then the relay (it stops claiming and finishes its send), then the Kafka writer it used, then the purges. The caller closes the pool after
 // all of them.
-func shutdownOrder(stopRelay, closeProducer, stopPurger, stopOutboxPurger func()) []func() {
-	return []func(){stopRelay, closeProducer, stopPurger, stopOutboxPurger}
+func shutdownOrder(stopConsumer, stopRelay, closeProducer, stopPurger, stopOutboxPurger func()) []func() {
+	return []func(){stopConsumer, stopRelay, closeProducer, stopPurger, stopOutboxPurger}
 }
 
 // backgroundStops starts the relay and both purges and returns their stops in shutdown order.
 func (a *app) backgroundStops(ctx context.Context, cfg config) []func() {
+	stopConsumer := func() {} // the consumer is off unless LABOUR_PLAN_CONSUMER_GROUP is set
+	if a.labourPlan != nil {
+		stopConsumer = startConsumer(ctx, a.labourPlan)
+	}
 	return shutdownOrder(
+		stopConsumer,
 		startRelay(ctx, a.relay),
 		func() { _ = a.closeProducer() },
 		startPurger(ctx, a.purger, cfg.purgeInterval),
@@ -167,8 +207,13 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
+	record := &usecases.RecordLabourRequirement{
+		Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Coverage: postgres.NewCoverageProjector(pool),
+		UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
+	}
 	return &app{
-		pool: pool, readiness: readiness, server: newHTTPServer(handler),
+		labourPlan: newLabourPlanConsumer(cfg, record, metrics, logger),
+		pool:       pool, readiness: readiness, server: newHTTPServer(handler),
 		purger:        housekeeping.NewIdempotencyPurger(idempotency, system.Clock{}, metrics),
 		outboxPurger:  housekeeping.NewOutboxPurger(outbox, system.Clock{}, cfg.retention, metrics),
 		relay:         newOutboxRelay(pool, sink, logger, cfg, metrics),

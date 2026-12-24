@@ -12,6 +12,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
+	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 )
 
 func TestTheHTTPServerBoundsTheTimeAndTheSizeOfWhatItReads(t *testing.T) {
@@ -31,14 +32,15 @@ func TestTheBackgroundLoopsStopBeforeThePoolCloses(t *testing.T) {
 	}
 }
 
-// The shutdown stops the relay first, closes the producer it used, then ends the purges.
-func TestTheShutdownOrderIsRelayProducerPurges(t *testing.T) {
+// The shutdown stops the consumer first (it writes to the outbox), then the relay, closes the producer it used, then
+// ends the purges.
+func TestTheShutdownOrderIsConsumerRelayProducerPurges(t *testing.T) {
 	var order []string
 	note := func(s string) func() { return func() { order = append(order, s) } }
-	for _, stop := range shutdownOrder(note("relay"), note("producer"), note("purger"), note("outbox purger")) {
+	for _, stop := range shutdownOrder(note("consumer"), note("relay"), note("producer"), note("purger"), note("outbox purger")) {
 		stop()
 	}
-	if got := strings.Join(order, ","); got != "relay,producer,purger,outbox purger" {
+	if got := strings.Join(order, ","); got != "consumer,relay,producer,purger,outbox purger" {
 		t.Fatalf("order = %v", got)
 	}
 }
@@ -102,5 +104,44 @@ func TestThePurgerOutlivesTheContextThatStartsTheStop(t *testing.T) {
 	stop()
 	if store.calls.Load() < before+2 {
 		t.Fatal("the purge loop ended with the cancelled context")
+	}
+}
+
+// fakeConsumer runs until its context ends, saying when it started and when it closed.
+type fakeConsumer struct {
+	started chan struct{}
+	order   *[]string
+}
+
+func (f *fakeConsumer) Run(ctx context.Context) error {
+	close(f.started)
+	<-ctx.Done()
+	*f.order = append(*f.order, "run ended")
+	return nil
+}
+
+func (f *fakeConsumer) Close() error { *f.order = append(*f.order, "closed"); return nil }
+
+// Stopping the consumer ends the loop first and only then closes it, so the reader never closes under the message in
+// flight.
+func TestStoppingTheConsumerEndsTheLoopThenClosesIt(t *testing.T) {
+	var order []string
+	c := &fakeConsumer{started: make(chan struct{}), order: &order}
+	stop := startConsumer(context.Background(), c)
+	<-c.started
+	stop()
+	if got := strings.Join(order, ","); got != "run ended,closed" {
+		t.Fatalf("order = %v", got)
+	}
+}
+
+// The consumer is off unless a group is configured, and joins the configured group on the topic of warehouse-planning.
+func TestTheLabourPlanConsumerIsOffUnlessAGroupIsSet(t *testing.T) {
+	if c := newLabourPlanConsumer(config{kafkaBrokers: []string{"k:9092"}}, &usecases.RecordLabourRequirement{}, nil, nil); c != nil {
+		t.Fatal("a consumer was built without LABOUR_PLAN_CONSUMER_GROUP")
+	}
+	c := newLabourPlanConsumer(config{kafkaBrokers: []string{"k:9092"}, labourPlanGroup: "g"}, &usecases.RecordLabourRequirement{}, nil, nil)
+	if c == nil || c.Group() != "g" {
+		t.Fatalf("consumer = %v, want one in group g", c)
 	}
 }

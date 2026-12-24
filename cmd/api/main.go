@@ -14,6 +14,7 @@
 //	OUTBOX_BATCH_SIZE            rows one relay pass claims (default 100, 1 to 1000)
 //	OUTBOX_MAX_ATTEMPTS          failed sends before a row is no longer claimed (default 20, 0 = unlimited)
 //	OUTBOX_RETENTION             how long a published outbox row is kept (default 168h, up to 8760h)
+//	LABOUR_PLAN_CONSUMER_GROUP   consumer group of the labour plan consumer (warehouse-planning's LabourPlanCommitted); unset = the consumer is off (ADR 0014)
 //	LOG_LEVEL                    debug|info|warn|error (default info)
 //	OTEL_SERVICE_NAME            service.name of spans and metrics (default workforce-scheduling)
 //	OTEL_EXPORTER_OTLP_ENDPOINT  Collector OTLP/gRPC endpoint, host:port or URL (default localhost:4317)
@@ -23,7 +24,7 @@
 // A missing mandatory variable is a boot error naming it, raised before the listener binds. The
 // embedded migrations run at boot. GET /readyz is 200 only while Postgres answers a ping (verdict
 // cached 3s); on SIGTERM it flips to 503 first, the process waits the drain delay, drains HTTP, stops
-// the relay (it finishes the send in flight), the Kafka writer and the purge loops and closes the pool last. The
+// the labour plan consumer (the message in flight is applied or left uncommitted), the relay (it finishes the send in flight), the Kafka writer and the purge loops and closes the pool last. The
 // domain events a command raises are written to the transactional outbox in the same transaction as the write
 // and published by the relay (ADR 0009); /readyz does not look at Kafka.
 package main
