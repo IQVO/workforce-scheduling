@@ -11,8 +11,11 @@ package kafka
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 )
@@ -134,4 +137,42 @@ func TestUnknownAttributesTolerated(t *testing.T) {
 			t.Fatalf("a payload of an unknown version must be dead-lettered whole and never applied: %d dead letters", len(h.dlq.written))
 		}
 	})
+}
+
+// The declaration of the consumed message in this service's own AsyncAPI (apis/asyncapi.yaml, tag `consumed`) names the
+// topic, the type and the dataschema the consumer dispatches on: the spec and the code cannot say two things.
+func TestTheConsumedDeclarationNamesWhatTheConsumerDispatchesOn(t *testing.T) {
+	raw, err := os.ReadFile("../../../../apis/asyncapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Channels map[string]struct {
+			Address  string                       `yaml:"address"`
+			Messages map[string]map[string]string `yaml:"messages"`
+		} `yaml:"channels"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Const string `yaml:"const"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	topics := 0
+	for _, ch := range spec.Channels {
+		if _, ok := ch.Messages["LabourPlanCommitted"]; ok {
+			topics++
+			if ch.Address != LabourPlanTopic {
+				t.Errorf("the consumed message is declared on %q, the consumer reads %q", ch.Address, LabourPlanTopic)
+			}
+		}
+	}
+	env := spec.Components.Schemas["LabourPlanCommittedEvent"].Properties
+	if topics != 1 || env["type"].Const != typeLabourPlanCommitted || env["dataschema"].Const != dataSchemaLabourPlanCommitted {
+		t.Fatalf("declared on %d channels with type %q and dataschema %q, the consumer dispatches on %q and %q", topics, env["type"].Const, env["dataschema"].Const, typeLabourPlanCommitted, dataSchemaLabourPlanCommitted)
+	}
 }

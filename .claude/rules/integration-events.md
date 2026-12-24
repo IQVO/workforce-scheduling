@@ -90,7 +90,13 @@ test fail otherwise. Events leave only through the outbox (`postgres.OutboxWrite
 ADR 0003 names the planned consumed events (`LabourPlanCommitted`, the two attendance events, the process-path
 catalogue). The EXACT `type` string is copied byte-identical from the producer's AsyncAPI in the PR that adds the
 consumer, never from memory. The producer's AsyncAPI is pinned verbatim next to the consumer and listed in
-`contracts/pinned.json`; its own examples drive the contract test (ADR 0014).
+`contracts/pinned.json`; its own examples drive the contract test (ADR 0014). Every consumed message is ALSO declared in
+`apis/asyncapi.yaml`: tag `consumed`, its own channel (the producer's topic) whose operations are `receive` and tagged
+`consumed`, the pinned `type`, `source` and `dataschema` as constants and only the data fields the consumer reads (a field
+the producer may omit is not required). A change there is a warning of the spec-breaking gate, never a failure. The
+sensors `TestEveryConsumedMessageIsThePinnedProducers` (declaration equals the pin, every producer example satisfies it) and
+`TestAsyncAPIListsExactlyTheEventsTheDomainRaises` ("every channel not tagged consumed is the one topic this service writes")
+enforce it.
 
 | `type` | topic | producer |
 | --- | --- | --- |

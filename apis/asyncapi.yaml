@@ -82,7 +82,26 @@ channels:
         $ref: '#/components/messages/AssociateUnscheduled'
       CoverageGapDetected:
         $ref: '#/components/messages/CoverageGapDetected'
+  warehousePlanningEvents:
+    address: warehouse.warehouse-planning.events
+    title: warehouse-planning integration topic (consumed)
+    description: CONSUMED, not produced. The integration topic of warehouse-planning, which this service reads on its own consumer group (`LABOUR_PLAN_CONSUMER_GROUP`; the consumer is off unless it is set). Only the message listed here is acted on; every other type of the topic (capacity, shortage, forecast and drift events) is ignored and committed past. A message that is not a CloudEvent, that breaks the contract below or that the store refuses goes to `warehouse.warehouse-planning.events.dlq` (ADR 0014). Key = the CloudEvents subject = `<site_id>/<shift_id>/<path_id>`.
+    messages:
+      LabourPlanCommitted:
+        $ref: '#/components/messages/LabourPlanCommitted'
 operations:
+  receiveLabourPlanCommitted:
+    action: receive
+    title: Receive the labour plans of warehouse-planning
+    summary: Keep a version-guarded local copy of the heads each process path needs for a shift, and set it against the published rosters.
+    description: CONSUMED from warehouse-planning (ADR 0003, ADR 0014). The plan is applied only when its `version` is higher than the one held for its key, in the unit of work that claims the CloudEvents `id`, so a redelivery and an older version change nothing. A plan that carries `scheduled_shift_id` feeds the coverage; one that does not is kept and listed as unmatched.
+    tags:
+    - name: consumed
+    - name: coverage
+    channel:
+      $ref: '#/channels/warehousePlanningEvents'
+    messages:
+    - $ref: '#/channels/warehousePlanningEvents/messages/LabourPlanCommitted'
   publishWorkforceSchedulingEvents:
     action: send
     title: Publish workforce-scheduling events
@@ -488,6 +507,22 @@ components:
             late: false
             version: 6
             occurred_at: '2026-12-20T13:00:00Z'
+    LabourPlanCommitted:
+      name: LabourPlanCommitted
+      title: Labour plan committed (from warehouse-planning, consumed)
+      summary: The heads a process path needs for one shift at one site were committed or revised.
+      description: "CONSUMED, not produced (ADR 0014). Copied from the producer's own contract, which this repo pins byte for byte (`internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml`, registered in `contracts/pinned.json`): CloudEvents type `com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted`, `source` `/warehouse/warehouse-planning`, `subject` and Kafka key `<site_id>/<shift_id>/<path_id>`, dataschema `urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1`. Only the fields this service reads are declared; `scheduled_shift_id` is optional and omitted (never null, never empty) when the plan names no scheduled shift, and so is `shift_start`. A change here is a change of what the producer promises: it follows the pin, never the other way round."
+      contentType: application/cloudevents+json
+      tags:
+      - name: consumed
+      - name: warehouse-planning
+      payload:
+        $ref: '#/components/schemas/LabourPlanCommittedEvent'
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: "The labour plan key, site_id/shift_id/path_id (the CloudEvents subject)."
     CoverageGapDetected:
       x-no-consumer-reason: 'pending: warehouse-planning and warehouse-console are the intended readers (ADR 0014): each declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: CoverageGapDetected
@@ -546,6 +581,90 @@ components:
             version: 3
             occurred_at: '2026-12-21T13:00:00Z'
   schemas:
+    LabourPlanCommittedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of warehouse-planning's LabourPlanCommitted, as this service reads it.
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - dataschema
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          minLength: 1
+          description: The CloudEvents id; the consumer claims it, so a redelivery is a no-op.
+        source:
+          type: string
+          const: /warehouse/warehouse-planning
+        type:
+          type: string
+          const: com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted
+        subject:
+          type: string
+          minLength: 1
+          description: site_id/shift_id/path_id; also the Kafka message key. A message whose subject or key is anything else is dead-lettered.
+        dataschema:
+          type: string
+          const: urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1
+        data:
+          $ref: '#/components/schemas/LabourPlanCommittedData'
+    LabourPlanCommittedData:
+      type: object
+      description: The fields of a labour plan this service reads. A field the producer does not require is optional here too.
+      required:
+      - site_id
+      - shift_id
+      - path_id
+      - planned_heads
+      - rate_units_per_hour
+      - hours
+      - installed_stations
+      - heads_source
+      - version
+      properties:
+        site_id:
+          type: string
+        shift_id:
+          type: string
+          description: The planner's own shift key (not a scheduled_shift_id).
+        path_id:
+          type: string
+        planned_heads:
+          type: integer
+          minimum: 0
+          description: The heads the path needs for the shift. A value beyond 2147483647 is dead-lettered.
+        rate_units_per_hour:
+          type: number
+          exclusiveMinimum: 0
+        hours:
+          type: number
+          exclusiveMinimum: 0
+        installed_stations:
+          type: integer
+          minimum: 0
+        shift_start:
+          type: string
+          format: date-time
+          description: Optional; omitted when the plan has none. The zero instant (0001-01-01T00:00:00Z) is refused as malformed, it stands for no start here.
+        heads_source:
+          type: string
+          enum: [request, forecast]
+        scheduled_shift_id:
+          type: string
+          minLength: 1
+          description: Optional; omitted when the plan names none. A canonical lower-case UUID version 7; anything else is dead-lettered.
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Applied only when higher than the version held for the key.
     ShiftScheduledData:
       type: object
       description: 'The full current state of a scheduled shift. Raised when a shift is scheduled and again after every change to its window or breaks: a consumer keeps the highest `version` per `scheduled_shift_id`.'

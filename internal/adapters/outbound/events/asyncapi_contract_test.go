@@ -120,10 +120,12 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	if got, want := specMessages(spec), domainEventNames(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("spec messages %v, domain events %v", got, want)
 	}
-	if len(spec.Channels) != 1 {
-		t.Fatalf("channels = %d, want the one integration topic", len(spec.Channels))
+	own := ownChannels(spec)
+	if len(own) != 1 {
+		t.Fatalf("channels this service writes = %v, want the one integration topic (a channel whose messages are all tagged consumed is another context's)", own)
 	}
-	for _, ch := range spec.Channels {
+	for _, id := range own {
+		ch := spec.Channels[id]
 		if ch.Address != events.TopicEvents {
 			t.Fatalf("channel address %q, want %q", ch.Address, events.TopicEvents)
 		}
@@ -222,14 +224,10 @@ func TestEveryKeyTheEncoderEmitsIsDeclaredInTheSchemas(t *testing.T) {
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
 	// changed because: the coverage adds one message
-	if len(spec.Components.Messages) != 9 {
-		t.Fatalf("messages = %d", len(spec.Components.Messages))
+	if len(specMessages(spec)) != 9 {
+		t.Fatalf("messages raised = %d", len(specMessages(spec)))
 	}
-	for name, msg := range spec.Components.Messages {
-		if msg.Headers["$ref"] != "#/components/schemas/EventHeaders" {
-			t.Errorf("message %s declares headers %v, want a reference to EventHeaders", name, msg.Headers)
-		}
-	}
+	assertRaisedMessagesDeclareTheHeaders(t, spec)
 	hdrSchema := schemaOf(t, spec, "EventHeaders")
 	props := hdrSchema["properties"].(map[string]any)
 	if got, want := keysOf(props), []string{"content-type", "traceparent", "tracestate"}; !reflect.DeepEqual(got, want) {
@@ -296,5 +294,19 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 	// changed because: the coverage adds two examples
 	if len(seen) != 15 {
 		t.Fatalf("checked %d example ids, want 15", len(seen))
+	}
+}
+
+// assertRaisedMessagesDeclareTheHeaders: every message this service raises references EventHeaders. The headers of a
+// consumed message are its producer's.
+func assertRaisedMessagesDeclareTheHeaders(t *testing.T, spec asyncSpec) {
+	t.Helper()
+	for name, msg := range spec.Components.Messages {
+		if consumedMessage(spec, name) {
+			continue
+		}
+		if msg.Headers["$ref"] != "#/components/schemas/EventHeaders" {
+			t.Errorf("message %s declares headers %v, want a reference to EventHeaders", name, msg.Headers)
+		}
 	}
 }
