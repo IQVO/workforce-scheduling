@@ -41,12 +41,13 @@ func NewInitiator(via Via, agent string) (Initiator, error) {
 }
 
 func validAgent(agent string) bool {
-	if agent == "" || !utf8.ValidString(agent) || utf8.RuneCountInString(agent) > MaxInitiatorAgentLength {
+	if agent == "" || utf8.RuneCountInString(agent) > MaxInitiatorAgentLength {
 		return false
 	}
 	// The label goes onto an event other contexts read and log: only printable characters (letters, digits, marks,
 	// punctuation, symbols and the ASCII space) are allowed, so no control, format (zero-width, bidi override), line or
-	// paragraph separator or non-ASCII space can hide or reorder it. U+FFFD is what undecodable bytes become: not a label.
+	// paragraph separator or non-ASCII space can hide or reorder it. U+FFFD is what undecodable bytes become, and a
+	// range over a string yields it for every invalid byte: so this loop also refuses a label that is not valid UTF-8.
 	for _, r := range agent {
 		if r == utf8.RuneError || (r != ' ' && !unicode.IsPrint(r)) {
 			return false
