@@ -66,7 +66,7 @@ event envelope" under docs/docs/adr/.
 
 `warehouse.workforce-scheduling.events` (integration), built and golden-tested (ADR 0009). One message per event; the
 Kafka key and the CloudEvents `subject` are the id of the aggregate (the `scheduled_shift_id` of a shift, the
-`associate_id` of a work profile, the `site` of a work rule policy); `dataschema` is
+`associate_id` of a work profile, the `site` of a work rule policy, the `site/from/to` of a work schedule); `dataschema` is
 `urn:warehouse:workforce-scheduling:events:<EventName>:v1`. The analytics topic carries no calendar fact (ADR 0003).
 
 | `type` | raised when |
@@ -76,6 +76,9 @@ Kafka key and the CloudEvents `subject` are the id of the aggregate (the `schedu
 | `com.warehouse.wms.workforce-scheduling.associate.QualificationGranted` | a qualification is granted or renewed (its window, `valid_until` omitted when it never ends; keep the highest `version` per associate and name) |
 | `com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked` | a qualification is revoked (no window; a revoke that arrives first is a tombstone). Registering a profile and changing its contract raise nothing, so versions are not consecutive (ADR 0011) |
 | `com.warehouse.wms.workforce-scheduling.work-rule-policy.WorkRulePolicyChanged` | a site's work rules are defined or changed (the full state: five values, `version`; keep the highest `version` per site; the key and `subject` are the site). Values equal to the stored ones raise nothing (ADR 0012) |
+| `com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished` | a work schedule is published (site, period, `version`, assignment count); an `AssociateScheduled` per assignment follows at the same version (ADR 0013) |
+| `com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled` | an associate is put on a shift: once per assignment of a publication and once per assignment added to a published schedule (the window in UTC, the intended path, `late`; keep the highest `version` per schedule, associate and shift). A draft raises nothing (ADR 0013) |
+| `com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled` | an assignment of a published schedule is removed (same keys; one that arrives before its `AssociateScheduled` is a tombstone) (ADR 0013) |
 
 A new domain event needs, in the same change: an encoder in `internal/adapters/outbound/events`, a golden envelope, its
 schema and message in `apis/asyncapi.yaml`, and a row here; `TestEveryDomainEventHasAnEncoder` and the AsyncAPI drift
