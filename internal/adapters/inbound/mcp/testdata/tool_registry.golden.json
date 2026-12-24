@@ -600,7 +600,10 @@
         },
         "limit": {
           "description": "optional page size, 1 to 500 (omit it for 100)",
-          "type": "integer"
+          "type": [
+            "null",
+            "integer"
+          ]
         },
         "path_id": {
           "description": "optional process path (qualification name, e.g. PICK) to narrow to",
@@ -720,7 +723,10 @@
         },
         "limit": {
           "description": "optional page size, 1 to 500 (omit it for 100)",
-          "type": "integer"
+          "type": [
+            "null",
+            "integer"
+          ]
         },
         "site": {
           "description": "the site code (e.g. WH1) whose scheduled shifts to list",
@@ -977,7 +983,10 @@
         },
         "limit": {
           "description": "optional page size, 1 to 500 (omit it for 100)",
-          "type": "integer"
+          "type": [
+            "null",
+            "integer"
+          ]
         }
       },
       "type": "object"
@@ -1068,7 +1077,10 @@
         },
         "limit": {
           "description": "optional page size, 1 to 500 (omit it for 100)",
-          "type": "integer"
+          "type": [
+            "null",
+            "integer"
+          ]
         },
         "on": {
           "description": "optional day, YYYY-MM-DD, the qualification must be held on; goes together with qualified_for",
@@ -1189,7 +1201,10 @@
         },
         "limit": {
           "description": "optional page size, 1 to 500 (omit it for 100)",
-          "type": "integer"
+          "type": [
+            "null",
+            "integer"
+          ]
         }
       },
       "type": "object"
@@ -1277,7 +1292,10 @@
         },
         "limit": {
           "description": "optional page size, 1 to 500 (omit it for 100)",
-          "type": "integer"
+          "type": [
+            "null",
+            "integer"
+          ]
         },
         "site": {
           "description": "optional site code (e.g. WH1) to narrow to",
@@ -1371,7 +1389,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Publish the work schedule of a site and period, all or nothing: every assignment is judged again against the facts of this moment (profiles, qualifications, availability, the calendar, the work rules and the other schedules), and a roster that breaks a rule is refused whole with schedule-not-publishable and the violations (at most 100, with violation_count for all of them): nothing changes and the key is free to retry. A success raises SchedulePublished and one AssociateScheduled per assignment. Changes state (L3): call it only for a roster a human approved. idempotency_key is required: the same key and arguments return the first answer (the result is marked com.warehouse/idempotency-replayed), the same key with other arguments is idempotency-key-reused. Pass initiated_by with your agent id so the event is attributable. Fails with work-schedule-not-found, schedule-already-published, schedule-not-publishable or invalid-period.",
+    "description": "Publish the work schedule of a site and period, all or nothing: every assignment is judged again against the facts of this moment (profiles, qualifications, availability, the calendar, the work rules and the other schedules), and a roster that breaks a rule is refused whole with schedule-not-publishable and the violations (at most 100, with violation_count for all of them): nothing changes and the key is free to retry. A success raises SchedulePublished and one AssociateScheduled per assignment: it means the publication is committed and those events are queued in the outbox; they reach Kafka through the relay shortly after, so a success is not a delivery. Changes state (L3): call it only for a roster a human approved. idempotency_key is required: the same key and arguments return the first answer (the result is marked com.warehouse/idempotency-replayed), the same key with other arguments is idempotency-key-reused. Pass initiated_by with your agent id so the event is attributable. Fails with work-schedule-not-found, schedule-already-published, schedule-not-publishable or invalid-period.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

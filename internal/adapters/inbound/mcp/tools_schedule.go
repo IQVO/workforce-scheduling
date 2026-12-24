@@ -17,7 +17,7 @@ type getScheduleInput struct {
 type listSchedulesInput struct {
 	Site   string `json:"site,omitempty" jsonschema:"optional site code (e.g. WH1) to narrow to"`
 	Status string `json:"status,omitempty" jsonschema:"optional status to narrow to: DRAFT or PUBLISHED"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"optional nextCursor of the previous page"`
 }
 
@@ -30,7 +30,11 @@ func (d Deps) getWorkSchedule(ctx context.Context, in getScheduleInput) (schedul
 }
 
 func (d Deps) listWorkSchedules(ctx context.Context, in listSchedulesInput) (pageOut[scheduleOut], error) {
-	page, err := d.Schedules.ListSchedules(ctx, usecases.ScheduleQuery{Site: in.Site, Status: in.Status, Limit: in.Limit, Cursor: in.Cursor})
+	limit, err := limitOf(in.Limit)
+	if err != nil {
+		return pageOut[scheduleOut]{}, err
+	}
+	page, err := d.Schedules.ListSchedules(ctx, usecases.ScheduleQuery{Site: in.Site, Status: in.Status, Limit: limit, Cursor: in.Cursor})
 	if err != nil {
 		return pageOut[scheduleOut]{}, err
 	}

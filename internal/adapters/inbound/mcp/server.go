@@ -33,7 +33,7 @@ const instructions = "Who is scheduled on which dated shift of a site, within it
 	"(the limits a roster must respect) and get_coverage / list_coverage / list_unmatched_plans (required heads against published heads; " +
 	"list_coverage with gap=open lists the open gaps). Every read is L1 and changes nothing. publish_work_schedule is the ONE write (L3): call it only for " +
 	"a roster a human approved, send a unique idempotency_key (a retry with the same key and arguments returns the first answer) and name yourself in " +
-	"initiated_by so the SchedulePublished event is attributable. A refusal lists the violations; fix the roster through the REST API, this server " +
+	"initiated_by so the SchedulePublished event is attributable. A success means the publication is committed and its events are queued in the outbox; the relay delivers them to Kafka shortly after. A refusal lists the violations; fix the roster through the REST API, this server " +
 	"offers no tool to assign or unassign. Start with the review_roster_before_publishing prompt."
 
 // NewServer builds the MCP server for this bounded context with every tool, the coverage resource and the workflow

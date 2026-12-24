@@ -36,6 +36,15 @@ func TestMapErrorKeepsTheSlugOfATypedErrorAndItsClass(t *testing.T) {
 	}
 }
 
+// An error outside the catalogue is internal-error and retryable (nothing was stored, so the key is free), and its cause is
+// not in the answer.
+func TestAnUnexpectedErrorIsInternalAndRetryable(t *testing.T) {
+	te := mapError(errors.New("boom"))
+	if te.slug != "internal-error" || !te.retryable || te.detail == "boom" {
+		t.Fatalf("mapError = %+v, want internal-error, retryable, without the cause", te)
+	}
+}
+
 func TestMapErrorNamesATransientDatabaseErrorRetryableAndHidesAnythingElse(t *testing.T) {
 	for _, err := range []error{sqlErr{"40001"}, sqlErr{"57014"}, sqlErr{"08006"}, sqlErr{"53300"}, &net.OpError{Op: "dial", Err: errors.New("refused")}} {
 		if te := mapError(fmt.Errorf("save: %w", err)); te.slug != "temporarily-unavailable" || !te.retryable {

@@ -130,6 +130,16 @@ func TestPublishRequiresAValidIdempotencyKey(t *testing.T) {
 	}
 }
 
+// An idempotency key holds printable ASCII only: every control character is refused, at the 0x1f boundary too.
+func TestAnIdempotencyKeyMayNotHoldAControlCharacter(t *testing.T) {
+	r := seeded(t)
+	for _, key := range []string{"a\x1fb", "a\x7fb", "a\tb", "a\x00b"} {
+		if got := r.refused("publish_work_schedule", r.publishArgs(map[string]any{"idempotency_key": key})); got["slug"] != "idempotency-key-invalid" {
+			t.Errorf("key %q: %v", key, got)
+		}
+	}
+}
+
 func TestPublishReplayAnswersTheStoredAnswerAndRaisesNothingNew(t *testing.T) {
 	r := seeded(t)
 	args := r.publishArgs(nil)

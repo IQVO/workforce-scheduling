@@ -16,11 +16,28 @@ func TestEvalConformance_InitializeHandshake(t *testing.T) {
 	if init == nil || init.ServerInfo.Name != "workforce-scheduling-mcp" {
 		t.Fatalf("initialize result = %+v", init)
 	}
-	for _, phrase := range []string{"publish_work_schedule", "idempotency_key", "get_work_schedule"} {
+	for _, phrase := range []string{"publish_work_schedule", "idempotency_key", "get_work_schedule", "outbox", "relay"} {
 		if !strings.Contains(init.Instructions, phrase) {
 			t.Errorf("the instructions do not mention %q: %q", phrase, init.Instructions)
 		}
 	}
+}
+
+// A success of the write means "committed and queued in the outbox", not "announced": the description of the tool says so,
+// so a model does not read a success as a delivered event.
+func TestEvalConformance_ThePublishDescriptionSaysASuccessIsQueuedNotDelivered(t *testing.T) {
+	for _, tool := range wireTools(t) {
+		if tool.Name != "publish_work_schedule" {
+			continue
+		}
+		for _, phrase := range []string{"committed", "outbox", "relay"} {
+			if !strings.Contains(tool.Description, phrase) {
+				t.Errorf("the description of publish_work_schedule does not mention %q: %q", phrase, tool.Description)
+			}
+		}
+		return
+	}
+	t.Fatal("publish_work_schedule is not advertised")
 }
 
 func TestEvalConformance_AnUnknownToolIsAProtocolError(t *testing.T) {

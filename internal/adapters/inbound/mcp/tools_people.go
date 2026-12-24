@@ -17,7 +17,7 @@ type listProfilesInput struct {
 	Employment   string `json:"employment,omitempty" jsonschema:"optional employment type to narrow to: EMPLOYEE or AGENCY"`
 	QualifiedFor string `json:"qualified_for,omitempty" jsonschema:"optional qualification (e.g. PICK) the profiles must hold; goes together with on"`
 	On           string `json:"on,omitempty" jsonschema:"optional day, YYYY-MM-DD, the qualification must be held on; goes together with qualified_for"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
+	Limit        *int   `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
 	Cursor       string `json:"cursor,omitempty" jsonschema:"optional nextCursor of the previous page"`
 }
 
@@ -26,7 +26,7 @@ type getRulesInput struct {
 }
 
 type listRulesInput struct {
-	Limit  int    `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"optional nextCursor of the previous page"`
 }
 
@@ -39,8 +39,12 @@ func (d Deps) getWorkProfile(ctx context.Context, in getProfileInput) (profileOu
 }
 
 func (d Deps) listWorkProfiles(ctx context.Context, in listProfilesInput) (pageOut[profileOut], error) {
+	limit, err := limitOf(in.Limit)
+	if err != nil {
+		return pageOut[profileOut]{}, err
+	}
 	page, err := d.Profiles.ListProfiles(ctx, usecases.ProfileQuery{
-		Site: in.Site, Employment: in.Employment, QualifiedFor: in.QualifiedFor, On: in.On, Limit: in.Limit, Cursor: in.Cursor,
+		Site: in.Site, Employment: in.Employment, QualifiedFor: in.QualifiedFor, On: in.On, Limit: limit, Cursor: in.Cursor,
 	})
 	if err != nil {
 		return pageOut[profileOut]{}, err
@@ -57,7 +61,11 @@ func (d Deps) getWorkRules(ctx context.Context, in getRulesInput) (workRulesOut,
 }
 
 func (d Deps) listWorkRules(ctx context.Context, in listRulesInput) (pageOut[workRulesOut], error) {
-	page, err := d.Rules.ListWorkRules(ctx, usecases.RulesQuery{Limit: in.Limit, Cursor: in.Cursor})
+	limit, err := limitOf(in.Limit)
+	if err != nil {
+		return pageOut[workRulesOut]{}, err
+	}
+	page, err := d.Rules.ListWorkRules(ctx, usecases.RulesQuery{Limit: limit, Cursor: in.Cursor})
 	if err != nil {
 		return pageOut[workRulesOut]{}, err
 	}

@@ -18,7 +18,7 @@ type listShiftsInput struct {
 	To     string `json:"to,omitempty" jsonschema:"optional last local date of the range, YYYY-MM-DD, inclusive"`
 	Code   string `json:"code,omitempty" jsonschema:"optional shift code to narrow to (e.g. DAY)"`
 	Status string `json:"status,omitempty" jsonschema:"optional status to narrow to: SCHEDULED or CANCELLED"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"optional nextCursor of the previous page"`
 }
 
@@ -45,8 +45,12 @@ func (d Deps) getScheduledShift(ctx context.Context, in getShiftInput) (shiftOut
 }
 
 func (d Deps) listScheduledShifts(ctx context.Context, in listShiftsInput) (pageOut[shiftOut], error) {
+	limit, err := limitOf(in.Limit)
+	if err != nil {
+		return pageOut[shiftOut]{}, err
+	}
 	page, err := d.Calendar.ListShifts(ctx, usecases.ShiftQuery{
-		Site: in.Site, From: in.From, To: in.To, Code: in.Code, Status: in.Status, Limit: in.Limit, Cursor: in.Cursor,
+		Site: in.Site, From: in.From, To: in.To, Code: in.Code, Status: in.Status, Limit: limit, Cursor: in.Cursor,
 	})
 	if err != nil {
 		return pageOut[shiftOut]{}, err

@@ -18,12 +18,12 @@ type listCoverageInput struct {
 	ScheduledShiftID string `json:"scheduled_shift_id,omitempty" jsonschema:"optional scheduled shift id to narrow to"`
 	PathID           string `json:"path_id,omitempty" jsonschema:"optional process path (qualification name, e.g. PICK) to narrow to"`
 	Gap              string `json:"gap,omitempty" jsonschema:"optional: open lists the rows that miss heads (gap_heads above 0), closed those that do not"`
-	Limit            int    `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
+	Limit            *int   `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
 	Cursor           string `json:"cursor,omitempty" jsonschema:"optional nextCursor of the previous page"`
 }
 
 type listUnmatchedInput struct {
-	Limit  int    `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"optional page size, 1 to 500 (omit it for 100)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"optional nextCursor of the previous page"`
 }
 
@@ -36,8 +36,12 @@ func (d Deps) getCoverage(ctx context.Context, in getCoverageInput) (coverageOut
 }
 
 func (d Deps) listCoverage(ctx context.Context, in listCoverageInput) (pageOut[coverageOut], error) {
+	limit, err := limitOf(in.Limit)
+	if err != nil {
+		return pageOut[coverageOut]{}, err
+	}
 	page, err := d.Coverage.ListCoverage(ctx, usecases.CoverageQuery{
-		Site: in.Site, ScheduledShiftId: in.ScheduledShiftID, PathId: in.PathID, Gap: in.Gap, Limit: in.Limit, Cursor: in.Cursor,
+		Site: in.Site, ScheduledShiftId: in.ScheduledShiftID, PathId: in.PathID, Gap: in.Gap, Limit: limit, Cursor: in.Cursor,
 	})
 	if err != nil {
 		return pageOut[coverageOut]{}, err
@@ -46,7 +50,11 @@ func (d Deps) listCoverage(ctx context.Context, in listCoverageInput) (pageOut[c
 }
 
 func (d Deps) listUnmatchedPlans(ctx context.Context, in listUnmatchedInput) (unmatchedPageOut, error) {
-	page, err := d.Coverage.ListUnmatched(ctx, in.Limit, in.Cursor)
+	limit, err := limitOf(in.Limit)
+	if err != nil {
+		return unmatchedPageOut{}, err
+	}
+	page, err := d.Coverage.ListUnmatched(ctx, limit, in.Cursor)
 	if err != nil {
 		return unmatchedPageOut{}, err
 	}
