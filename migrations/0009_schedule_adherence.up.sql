@@ -28,7 +28,9 @@ CREATE TABLE attendance_records (
     CONSTRAINT attendance_records_event_check CHECK (octet_length(event_id) BETWEEN 1 AND 256),
     CONSTRAINT attendance_records_associate_check CHECK (octet_length(associate_id) BETWEEN 1 AND 64),
     CONSTRAINT attendance_records_site_check CHECK (site IS NULL OR octet_length(site) BETWEEN 1 AND 64),
-    CONSTRAINT attendance_records_kind_check CHECK (kind IN ('started', 'ended'))
+    CONSTRAINT attendance_records_kind_check CHECK (kind IN ('started', 'ended')),
+    -- an instant that is a real one: 'infinity' sorts after every fact and would never leave a recompute's window
+    CONSTRAINT attendance_records_instants_check CHECK (isfinite(occurred_at) AND isfinite(received_at))
 );
 
 -- The facts a recompute reads: one associate at one site over a span of instants.
@@ -64,6 +66,12 @@ CREATE TABLE schedule_adherence (
     -- a start is matched exactly when the verdict rests on one; an end only ever belongs to a start.
     CONSTRAINT schedule_adherence_started_check CHECK ((status IN ('on_time', 'late', 'early_leave')) = (started_at IS NOT NULL)),
     CONSTRAINT schedule_adherence_ended_check CHECK (ended_at IS NULL OR started_at IS NOT NULL),
+    -- minutes are measured from a start (late) and from an end (early), so a row with no start has none, and an end the
+    -- verdict rests on is there; an end never comes before its start.
+    CONSTRAINT schedule_adherence_minutes_late_check CHECK (started_at IS NOT NULL OR (minutes_late = 0 AND minutes_early = 0)),
+    CONSTRAINT schedule_adherence_minutes_early_check CHECK (minutes_early = 0 OR ended_at IS NOT NULL),
+    CONSTRAINT schedule_adherence_early_leave_check CHECK (status <> 'early_leave' OR ended_at IS NOT NULL),
+    CONSTRAINT schedule_adherence_order_check CHECK (ended_at IS NULL OR ended_at >= started_at),
     CONSTRAINT schedule_adherence_cancelled_check CHECK (status <> 'cancelled' OR (minutes_late = 0 AND minutes_early = 0)),
     CONSTRAINT schedule_adherence_minutes_check CHECK (minutes_late >= 0 AND minutes_early >= 0),
     CONSTRAINT schedule_adherence_version_check CHECK (version >= 1),

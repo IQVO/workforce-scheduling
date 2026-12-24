@@ -252,3 +252,72 @@ func TestASweeperSkipsTheRowAnotherSweeperHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Two sweepers drain one backlog on the real table: each row is judged once, announced once and written to the outbox once,
+// whichever of the two took it, and the pending rows run out.
+func TestTwoSweepersDrainOneBacklogAndAnnounceEachRowOnce(t *testing.T) {
+	const rows = 1_300
+	ctx := context.Background()
+	w := newRosterWired(t, nil)
+	if _, err := w.pool.Exec(ctx, `INSERT INTO schedule_adherence (scheduled_shift_id, associate_id, site, from_date, to_date, shift_date, scheduled_start, scheduled_end,
+			status, minutes_late, minutes_early, evaluated_at, version)
+		SELECT '0194f3c2-7b1a-7c3e-8a5d-0000000000ff', 'S' || lpad(i::text, 6, '0'), 'WH1', '2026-12-21', '2027-01-17', '2026-12-28',
+			$1::timestamptz + (i || ' milliseconds')::interval, $1::timestamptz + interval '8 hours', 'pending', 0, 0, now(), 1
+		FROM generate_series(1, $2) i`, mondayStart, rows); err != nil {
+		t.Fatal(err)
+	}
+	before := len(w.sink.names(t))
+	taken := sweepConcurrently(t, w, 2, mondayStart.Add(2*time.Hour))
+	if taken[0]+taken[1] != rows {
+		t.Fatalf("the sweepers took %v rows, want %d between them", taken, rows)
+	}
+	keys := map[string]int{}
+	for _, m := range w.sink.messages(t)[before:] {
+		keys[string(m.Key)]++
+	}
+	if len(keys) != rows {
+		t.Fatalf("%d distinct keys announced, want %d", len(keys), rows)
+	}
+	for k, n := range keys {
+		if n != 1 {
+			t.Fatalf("%s announced %d times", k, n)
+		}
+	}
+	var pending int
+	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM schedule_adherence WHERE status = 'pending'`).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("%d pending rows left, %v", pending, err)
+	}
+}
+
+// sweepConcurrently runs n sweepers, each pass after pass until nothing is left, and returns what each took.
+func sweepConcurrently(t *testing.T, w *rosterWired, n int, at time.Time) []int {
+	t.Helper()
+	cfg := adherence.DefaultConfig()
+	cfg.FactsCollected = true
+	clock := memory.NewFixedClock(at)
+	var wg sync.WaitGroup
+	taken := make([]int, n)
+	errs := make([]error, n)
+	for i := range taken {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s := &usecases.SweepAdherence{Store: postgres.NewAdherenceStore(w.pool), Events: w.sink, UoW: postgres.NewUnitOfWork(w.pool), Clock: clock, Config: cfg, Budget: time.Hour}
+			for {
+				got, err := s.Pass(context.Background())
+				taken[i] += got
+				if err != nil || got == 0 {
+					errs[i] = err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return taken
+}
