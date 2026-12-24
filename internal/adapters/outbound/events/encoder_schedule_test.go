@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
@@ -54,5 +55,21 @@ func TestAnAssignmentEventOfAnInvalidAssociateIsRefused(t *testing.T) {
 				t.Errorf("%T of the associate %q was encoded", ev, who)
 			}
 		}
+	}
+}
+
+// A publication an agent made carries who made it, and one nobody stamped does not carry the key at all.
+func TestSchedulePublishedByAnAgentCarriesTheInitiator(t *testing.T) {
+	ev := initiatedPublication(t)
+	m, err := encoderWithID(goldenIDs["schedule_published_by_agent"]).Encode(context.Background(), ev)
+	check(t, err)
+	golden(t, "schedule_published_by_agent", m.Value)
+
+	plain := ev
+	plain.InitiatedBy = shared.Initiator{}
+	m, err = encoderWithID(goldenIDs["schedule_published"]).Encode(context.Background(), plain)
+	check(t, err)
+	if strings.Contains(string(m.Value), "initiated_by") {
+		t.Fatalf("a publication nobody stamped carries initiated_by: %s", m.Value)
 	}
 }

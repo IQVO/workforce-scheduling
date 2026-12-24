@@ -142,6 +142,12 @@ func (s *ScheduleService) UnassignAssociate(ctx context.Context, cmd UnassignCmd
 // this moment, and a roster that breaks a rule is refused whole with a *schedule.NotPublishableError that lists the
 // violations. A published schedule is schedule.ErrAlreadyPublished.
 func (s *ScheduleService) PublishSchedule(ctx context.Context, ref ScheduleRef) (views.ScheduleView, error) {
+	return s.PublishScheduleInitiatedBy(ctx, ref, shared.Initiator{})
+}
+
+// PublishScheduleInitiatedBy is PublishSchedule for a call an agent made: the SchedulePublished event carries the
+// initiator. The zero Initiator is PublishSchedule (nothing is stamped), which is what the REST adapter runs.
+func (s *ScheduleService) PublishScheduleInitiatedBy(ctx context.Context, ref ScheduleRef, by shared.Initiator) (views.ScheduleView, error) {
 	key, err := ref.key()
 	if err != nil {
 		return views.ScheduleView{}, err
@@ -151,7 +157,7 @@ func (s *ScheduleService) PublishSchedule(ctx context.Context, ref ScheduleRef) 
 		if err != nil {
 			return nil, err
 		}
-		return sc.Entries(), sc.Publish(facts, now)
+		return sc.Entries(), sc.PublishBy(facts, now, by)
 	})
 }
 
