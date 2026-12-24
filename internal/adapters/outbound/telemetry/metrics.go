@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -24,6 +26,10 @@ type Metrics struct {
 
 	relayPasses       prometheus.Counter
 	outboxPurgePasses prometheus.Counter
+
+	labourPlanMessages    *prometheus.CounterVec
+	labourPlanLastApplied prometheus.Gauge
+	consumerStopped       prometheus.Counter
 }
 
 // NewMetrics builds the registry and registers every collector.
@@ -55,14 +61,26 @@ func NewMetrics() (*Metrics, error) {
 		outboxPurgePasses: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "workforce_scheduling_outbox_purge_passes_total", Help: "Passes the outbox retention purge finished, empty or failed ones included.",
 		}),
+		labourPlanMessages: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "workforce_scheduling_labour_plan_messages_total", Help: "Messages of the labour plan consumer by outcome (applied, unmatched, duplicate, stale, unknown, poison, retried).",
+		}, []string{"outcome"}),
+		consumerStopped: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "workforce_scheduling_labour_plan_consumer_stopped_total", Help: "Times the labour plan consumer ended on its own (a commit or a dead-letter write failed); the process exits right after, so the pod restarts.",
+		}),
+		labourPlanLastApplied: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "workforce_scheduling_labour_plan_last_applied_timestamp_seconds", Help: "When the local copy of the labour plans last changed (0 before the first).",
+		}),
 	}
 	for _, c := range []prometheus.Collector{
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), m.requests, m.durations, m.purged,
-		m.outboxPublished, m.outboxFailed, m.outboxPurged, m.relayPasses, m.outboxPurgePasses,
+		m.outboxPublished, m.outboxFailed, m.outboxPurged, m.relayPasses, m.outboxPurgePasses, m.labourPlanMessages, m.labourPlanLastApplied, m.consumerStopped,
 	} {
 		if err := m.registry.Register(c); err != nil {
 			return nil, err
 		}
+	}
+	for _, outcome := range labourPlanOutcomes {
+		m.labourPlanMessages.WithLabelValues(outcome)
 	}
 	return m, nil
 }
@@ -95,3 +113,23 @@ func (m *Metrics) OutboxRelayPass() { m.relayPasses.Inc() }
 
 // OutboxPurgePass counts one finished retention-purge pass.
 func (m *Metrics) OutboxPurgePass() { m.outboxPurgePasses.Inc() }
+
+// labourPlanOutcomes are the outcomes the consumer reports, the whole label set of its counter; each is exposed from
+// the start, and anything else is counted as "other".
+var labourPlanOutcomes = []string{"applied", "unmatched", "duplicate", "stale", "unknown", "poison", "retried", "other"}
+
+// MessageHandled counts one message of the labour plan consumer by outcome (one failed attempt is "retried").
+func (m *Metrics) MessageHandled(_ context.Context, outcome string) {
+	if !slices.Contains(labourPlanOutcomes, outcome) {
+		outcome = "other"
+	}
+	m.labourPlanMessages.WithLabelValues(outcome).Inc()
+}
+
+// Applied stamps the instant the local copy of the labour plans last changed.
+func (m *Metrics) Applied(_ context.Context, at time.Time) {
+	m.labourPlanLastApplied.Set(float64(at.UnixNano()) / 1e9)
+}
+
+// ConsumerStopped counts one end of the labour plan consumer that nobody asked for.
+func (m *Metrics) ConsumerStopped() { m.consumerStopped.Inc() }

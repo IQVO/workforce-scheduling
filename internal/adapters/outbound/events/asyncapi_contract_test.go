@@ -52,6 +52,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 	for _, ev := range scheduleEvents(t) {
 		out = append(out, ev)
 	}
+	for _, ev := range coverageEvents(t) {
+		out = append(out, ev)
+	}
 	return out
 }
 
@@ -60,9 +63,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 func TestEncodedEventsSatisfyTheAsyncAPISchemas(t *testing.T) {
 	spec := loadAsyncSpec(t)
 	evs := everyKindOfEvent(t)
-	// changed because: the roster adds a publication, two scheduled, a late one and an unscheduled event to the fixtures
-	if len(evs) != 13 {
-		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke and five roster events", len(evs))
+	// changed because: the coverage adds an opening and a closing event to the fixtures
+	if len(evs) != 15 {
+		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke, five roster events and two coverage events", len(evs))
 	}
 	for _, ev := range evs {
 		m, err := events.Encoder{}.Encode(context.Background(), ev)
@@ -117,10 +120,12 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	if got, want := specMessages(spec), domainEventNames(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("spec messages %v, domain events %v", got, want)
 	}
-	if len(spec.Channels) != 1 {
-		t.Fatalf("channels = %d, want the one integration topic", len(spec.Channels))
+	own := ownChannels(spec)
+	if len(own) != 1 {
+		t.Fatalf("channels this service writes = %v, want the one integration topic (a channel whose messages are all tagged consumed is another context's)", own)
 	}
-	for _, ch := range spec.Channels {
+	for _, id := range own {
+		ch := spec.Channels[id]
 		if ch.Address != events.TopicEvents {
 			t.Fatalf("channel address %q, want %q", ch.Address, events.TopicEvents)
 		}
@@ -136,7 +141,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	// The entity of each event is written here and not read from the encoder, so a wrong one in either fails.
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
-		"WorkRulePolicyChanged": "work-rule-policy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule",
+		"WorkRulePolicyChanged": "work-rule-policy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)
@@ -167,6 +172,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed",
 		"SchedulePublished/published": "schedule_published", "AssociateScheduled/scheduled": "associate_scheduled",
 		"AssociateScheduled/late": "associate_scheduled_late", "AssociateUnscheduled/unscheduled": "associate_unscheduled",
+		"CoverageGapDetected/opened": "coverage_gap_opened", "CoverageGapDetected/closed": "coverage_gap_closed",
 	}
 	seen := 0
 	for name, msg := range spec.Components.Messages {
@@ -217,15 +223,11 @@ func TestEveryKeyTheEncoderEmitsIsDeclaredInTheSchemas(t *testing.T) {
 // pins the content type to the one the CloudEvents helper writes.
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
-	// changed because: the roster adds three messages
-	if len(spec.Components.Messages) != 8 {
-		t.Fatalf("messages = %d", len(spec.Components.Messages))
+	// changed because: the coverage adds one message
+	if len(specMessages(spec)) != 9 {
+		t.Fatalf("messages raised = %d", len(specMessages(spec)))
 	}
-	for name, msg := range spec.Components.Messages {
-		if msg.Headers["$ref"] != "#/components/schemas/EventHeaders" {
-			t.Errorf("message %s declares headers %v, want a reference to EventHeaders", name, msg.Headers)
-		}
-	}
+	assertRaisedMessagesDeclareTheHeaders(t, spec)
 	hdrSchema := schemaOf(t, spec, "EventHeaders")
 	props := hdrSchema["properties"].(map[string]any)
 	if got, want := keysOf(props), []string{"content-type", "traceparent", "tracestate"}; !reflect.DeepEqual(got, want) {
@@ -289,8 +291,22 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	// changed because: the roster adds four examples
-	if len(seen) != 13 {
-		t.Fatalf("checked %d example ids, want 13", len(seen))
+	// changed because: the coverage adds two examples
+	if len(seen) != 15 {
+		t.Fatalf("checked %d example ids, want 15", len(seen))
+	}
+}
+
+// assertRaisedMessagesDeclareTheHeaders: every message this service raises references EventHeaders. The headers of a
+// consumed message are its producer's.
+func assertRaisedMessagesDeclareTheHeaders(t *testing.T, spec asyncSpec) {
+	t.Helper()
+	for name, msg := range spec.Components.Messages {
+		if consumedMessage(spec, name) {
+			continue
+		}
+		if msg.Headers["$ref"] != "#/components/schemas/EventHeaders" {
+			t.Errorf("message %s declares headers %v, want a reference to EventHeaders", name, msg.Headers)
+		}
 	}
 }

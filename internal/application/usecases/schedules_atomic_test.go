@@ -94,12 +94,14 @@ func TestAServiceWithoutAFactReaderIsRefusedAtConstruction(t *testing.T) {
 	s := good.store
 	base := func() usecases.ScheduleDeps {
 		return usecases.ScheduleDeps{
-			Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: good.avail, UoW: s, Clock: good.clock, Events: s,
+			Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: good.avail, UoW: s, Clock: good.clock, Events: s, Coverage: s.Coverage(),
 		}
 	}
 	for name, mutate := range map[string]func(*usecases.ScheduleDeps){
 		"no roster": func(d *usecases.ScheduleDeps) { d.Roster = nil }, "no profiles": func(d *usecases.ScheduleDeps) { d.Profiles = nil },
 		"no rules": func(d *usecases.ScheduleDeps) { d.Rules = nil }, "no availability": func(d *usecases.ScheduleDeps) { d.Availability = nil },
+		// changed because: the roster projects the coverage, so a service without the projector is refused as it is without a fact reader
+		"no coverage projector": func(d *usecases.ScheduleDeps) { d.Coverage = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := base()

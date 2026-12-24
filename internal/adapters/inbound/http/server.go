@@ -32,6 +32,8 @@ type Server struct {
 	Rules *usecases.RulesService
 	// Schedules runs the commands and queries of the work schedules (the roster). It must be set, like Profiles.
 	Schedules *usecases.ScheduleService
+	// Coverage answers the reads of the coverage read model. It must be set, like Profiles.
+	Coverage *usecases.CoverageService
 
 	// Idempotency and UoW back the Idempotency-Key middleware of every POST and PUT. Both must be
 	// set: a router without them refuses to build (NewRouter panics), because an unwrapped command
@@ -88,6 +90,9 @@ var routes = []route{
 	{"assignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/assignments", func(s *Server) http.HandlerFunc { return s.handleAssignAssociate }, true},
 	{"unassignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/unassignments", func(s *Server) http.HandlerFunc { return s.handleUnassignAssociate }, true},
 	{"publishSchedule", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/publications", func(s *Server) http.HandlerFunc { return s.handlePublishSchedule }, true},
+	{"listCoverage", http.MethodGet, "/coverage", func(s *Server) http.HandlerFunc { return s.handleListCoverage }, false},
+	{"listUnmatchedPlans", http.MethodGet, "/coverage/unmatched", func(s *Server) http.HandlerFunc { return s.handleListUnmatchedPlans }, false},
+	{"getCoverage", http.MethodGet, "/coverage/{scheduled_shift_id}/{path_id}", func(s *Server) http.HandlerFunc { return s.handleGetCoverage }, false},
 	{"registerProfile", http.MethodPost, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleRegisterProfile }, true},
 	{"listProfiles", http.MethodGet, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleListProfiles }, false},
 	{"getProfile", http.MethodGet, "/work-profiles/{associate_id}", func(s *Server) http.HandlerFunc { return s.handleGetProfile }, false},
@@ -107,6 +112,9 @@ func NewRouter(s *Server) http.Handler {
 	}
 	if s.Schedules == nil {
 		panic("http: the router needs the work schedule service")
+	}
+	if s.Coverage == nil {
+		panic("http: the router needs the coverage service")
 	}
 	r := chi.NewRouter()
 	name := s.ServiceName

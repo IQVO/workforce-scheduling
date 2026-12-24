@@ -79,6 +79,7 @@ Kafka key and the CloudEvents `subject` are the id of the aggregate (the `schedu
 | `com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished` | a work schedule is published (site, period, `version`, assignment count); an `AssociateScheduled` per assignment follows at the same version (ADR 0013) |
 | `com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled` | an associate is put on a shift: once per assignment of a publication and once per assignment added to a published schedule (the window in UTC, the intended path, `late`; keep the highest `version` per schedule, associate and shift). A draft raises nothing (ADR 0013) |
 | `com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled` | an assignment of a published schedule is removed (same keys; one that arrives before its `AssociateScheduled` is a tombstone) (ADR 0013) |
+| `com.warehouse.wms.workforce-scheduling.coverage.CoverageGapDetected` | the gap between the heads a labour plan requires and the heads of the published rosters changes for a scheduled shift and a path (`site`, `scheduled_shift_id`, `path_id`, `required_heads`, `published_heads`, `gap_heads` (0 when it closes), `required_version`, `version`, `occurred_at`; key and subject `site/scheduled_shift_id/path_id`; raised only when the gap differs from the last one announced; keep the highest `version` per shift and path: versions increase and are not consecutive) (ADR 0014) |
 
 A new domain event needs, in the same change: an encoder in `internal/adapters/outbound/events`, a golden envelope, its
 schema and message in `apis/asyncapi.yaml`, and a row here; `TestEveryDomainEventHasAnEncoder` and the AsyncAPI drift
@@ -86,12 +87,20 @@ test fail otherwise. Events leave only through the outbox (`postgres.OutboxWrite
 
 ### Consumed types
 
-None built yet. ADR 0003 names the planned consumed events (`LabourPlanCommitted`, the two attendance events,
-the process-path catalogue). The EXACT `type` string is copied byte-identical from the producer's AsyncAPI in the
-PR that adds the consumer, never from memory.
+ADR 0003 names the planned consumed events (`LabourPlanCommitted`, the two attendance events, the process-path
+catalogue). The EXACT `type` string is copied byte-identical from the producer's AsyncAPI in the PR that adds the
+consumer, never from memory. The producer's AsyncAPI is pinned verbatim next to the consumer and listed in
+`contracts/pinned.json`; its own examples drive the contract test (ADR 0014). Every consumed message is ALSO declared in
+`apis/asyncapi.yaml`: tag `consumed`, its own channel (the producer's topic) whose operations are `receive` and tagged
+`consumed`, the pinned `type`, `source` and `dataschema` as constants and only the data fields the consumer reads (a field
+the producer may omit is not required). A change there is a warning of the spec-breaking gate, never a failure. The
+sensors `TestEveryConsumedMessageIsThePinnedProducers` (declaration equals the pin, every producer example satisfies it) and
+`TestAsyncAPIListsExactlyTheEventsTheDomainRaises` ("every channel not tagged consumed is the one topic this service writes")
+enforce it.
 
 | `type` | topic | producer |
 | --- | --- | --- |
+| `com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted` | `warehouse.warehouse-planning.events` (dead letters: `.dlq`) | warehouse-planning. Key and subject `site_id/shift_id/path_id`, dataschema `urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1`. Consumer group from `LABOUR_PLAN_CONSUMER_GROUP` (off unless set); every other type of the topic is ignored; version-guarded copy, dedupe on the `id` in the unit of work of the apply (ADR 0014) |
 
 ## Consumer group id
 

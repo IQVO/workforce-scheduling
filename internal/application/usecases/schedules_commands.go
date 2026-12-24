@@ -80,7 +80,10 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (v
 			return err
 		}
 		out = toAssignedView(a, facts.Shifts[a.Shift], int64(sc.Version()))
-		return s.save(ctx, sc, loaded)
+		if err := s.save(ctx, sc, loaded); err != nil {
+			return err
+		}
+		return s.project(ctx, key.Site, now, schedule.Entry{Shift: a.Shift, IntendedPath: a.IntendedPath})
 	})
 	if err != nil {
 		return views.AssignedView{}, err
@@ -125,12 +128,13 @@ func (s *ScheduleService) UnassignAssociate(ctx context.Context, cmd UnassignCmd
 	if err != nil {
 		return views.ScheduleView{}, err
 	}
-	return s.change(ctx, key, func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) error {
+	return s.change(ctx, key, func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error) {
 		policy, err := s.policyOf(ctx, key.Site)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return sc.Unassign(a.Associate, a.Shift, schedule.Facts{Rules: policy}, now)
+		removed := entryOf(sc, a.Associate, a.Shift)
+		return removed, sc.Unassign(a.Associate, a.Shift, schedule.Facts{Rules: policy}, now)
 	})
 }
 
@@ -142,12 +146,12 @@ func (s *ScheduleService) PublishSchedule(ctx context.Context, ref ScheduleRef) 
 	if err != nil {
 		return views.ScheduleView{}, err
 	}
-	return s.change(ctx, key, func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) error {
+	return s.change(ctx, key, func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error) {
 		facts, err := s.rosterFacts(ctx, sc)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return sc.Publish(facts, now)
+		return sc.Entries(), sc.Publish(facts, now)
 	})
 }
 
@@ -181,9 +185,20 @@ func (s *ScheduleService) rosterFacts(ctx context.Context, sc *schedule.WorkSche
 	return schedule.Facts{Shifts: shifts, Associates: assoc, Rules: policy}, nil
 }
 
+// entryOf returns the assignment of the associate to the shift as a slice of at most one, empty when there is none.
+func entryOf(sc *schedule.WorkSchedule, who shared.AssociateId, shift shared.ScheduledShiftId) []schedule.Entry {
+	for _, e := range sc.Entries() {
+		if e.Associate == who && e.Shift == shift {
+			return []schedule.Entry{e}
+		}
+	}
+	return nil
+}
+
 // change loads the schedule under lock, applies the command, saves it over the version it loaded with its
-// events and answers the schedule; a refused command saves and appends nothing.
-func (s *ScheduleService) change(ctx context.Context, key schedule.ScheduleKey, apply func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) error) (views.ScheduleView, error) {
+// events, recomputes the coverage of the entries the command touched (the ones it returns) and answers the
+// schedule; a refused command saves and appends nothing.
+func (s *ScheduleService) change(ctx context.Context, key schedule.ScheduleKey, apply func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error)) (views.ScheduleView, error) {
 	var out views.ScheduleView
 	err := s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
 		sc, err := s.d.Schedules.GetForUpdate(ctx, key)
@@ -191,10 +206,14 @@ func (s *ScheduleService) change(ctx context.Context, key schedule.ScheduleKey, 
 			return scheduleNotFound(err, key)
 		}
 		loaded := int64(sc.Version())
-		if err := apply(ctx, sc, now); err != nil {
+		touched, err := apply(ctx, sc, now)
+		if err != nil {
 			return err
 		}
 		if err := s.save(ctx, sc, loaded); err != nil {
+			return err
+		}
+		if err := s.project(ctx, key.Site, now, touched...); err != nil {
 			return err
 		}
 		cancelled, err := s.d.Roster.CancelledAssignments(ctx, []schedule.ScheduleKey{key})

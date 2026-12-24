@@ -117,7 +117,7 @@ func TestAFailingPortFailsTheCommandWithItsOwnError(t *testing.T) {
 			down = true
 			broken := newSchedEnvWith(t, func(d *usecases.ScheduleDeps) {
 				s := e.store
-				*d = usecases.ScheduleDeps{Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: e.avail, UoW: s, Clock: e.clock, Events: s}
+				*d = usecases.ScheduleDeps{Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: e.avail, UoW: s, Clock: e.clock, Events: s, Coverage: s.Coverage()}
 				tc.adjust(d)
 			})
 			before := e.fingerprint()

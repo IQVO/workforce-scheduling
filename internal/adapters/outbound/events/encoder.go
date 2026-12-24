@@ -12,6 +12,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
@@ -19,7 +20,7 @@ import (
 
 // The entity segment of the `type` of an event: the shift events say "shift", the qualification events,
 // which belong to the work profile of one associate, say "associate", and the work rule event of a site
-// says "work-rule-policy" and those of a roster say "schedule".
+// says "work-rule-policy", those of a roster say "schedule" and those of the coverage of a roster say "coverage".
 const (
 	EntityShift          = "shift"
 	EntityAssociate      = "associate"
@@ -129,7 +130,7 @@ func EncodedEventNames() []string {
 		calendar.ShiftScheduled{}.EventName(), calendar.ShiftCancelled{}.EventName(),
 		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
 		rules.WorkRulePolicyChanged{}.EventName(), schedule.SchedulePublished{}.EventName(),
-		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(),
+		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(),
 	}
 	sort.Strings(names)
 	return names

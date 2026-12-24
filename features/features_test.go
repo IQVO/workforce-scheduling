@@ -59,6 +59,8 @@ type world struct {
 	profile  views.WorkProfileView
 	// roster is the state of the roster scenarios, made on first use.
 	roster *roster
+	// plans is the state of the coverage scenarios, made on first use.
+	plans *plans
 }
 
 func newWorld() *world {
@@ -69,9 +71,9 @@ func newWorld() *world {
 	ruleSvc := usecases.NewRulesService(usecases.RulesDeps{Rules: store.RulePolicies(), UoW: store, Clock: clock, Events: store})
 	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(), Availability: availability.NoTimeOff{},
-		UoW: store, Clock: clock, Events: store,
+		UoW: store, Clock: clock, Events: store, Coverage: store.Coverage(),
 	})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
 }
 
@@ -124,6 +126,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerProfileEventSteps(sc, w)
 	registerWorkRules(sc, w)
 	registerRoster(sc, w)
+	registerCoverage(sc, w)
 }
 
 func jsonBody(v any) string {

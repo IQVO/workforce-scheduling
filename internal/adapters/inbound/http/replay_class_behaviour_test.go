@@ -25,7 +25,7 @@ var retryableSlugs = map[string]bool{
 	"not-found": true, "concurrent-update": true, "no-change": true, "pattern-does-not-run": true,
 	"profile-not-found": true, "qualification-not-held": true, "too-many-qualifications": true,
 	"work-rules-not-found": true, "shift-exceeds-site-maximum": true,
-	"work-schedule-not-found": true, "already-assigned": true, "not-assigned": true, "too-many-assignments": true, "associate-double-booked": true,
+	"work-schedule-not-found": true, "coverage-not-found": true, "already-assigned": true, "not-assigned": true, "too-many-assignments": true, "associate-double-booked": true,
 	"schedule-not-publishable": true, "no-work-profile": true, "shift-not-schedulable": true, "home-site-mismatch": true, "qualification-missing": true,
 	"associate-unavailable": true, "rest-rule-broken": true, "weekly-minutes-exceeded": true, "consecutive-days-exceeded": true,
 }

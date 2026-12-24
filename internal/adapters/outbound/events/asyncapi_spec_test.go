@@ -19,8 +19,18 @@ type asyncSpec struct {
 		Address  string                       `yaml:"address"`
 		Messages map[string]map[string]string `yaml:"messages"`
 	} `yaml:"channels"`
+	Operations map[string]struct {
+		Action string `yaml:"action"`
+		Tags   []struct {
+			Name string `yaml:"name"`
+		} `yaml:"tags"`
+		Channel map[string]string `yaml:"channel"`
+	} `yaml:"operations"`
 	Components struct {
 		Messages map[string]struct {
+			Tags []struct {
+				Name string `yaml:"name"`
+			} `yaml:"tags"`
 			Headers  map[string]string `yaml:"headers"`
 			Payload  map[string]string `yaml:"payload"`
 			Examples []struct {
@@ -84,14 +94,56 @@ func asJSONValue(t *testing.T, raw []byte) any {
 	return v
 }
 
-// The spec's message names, in the order of the domain's event names.
+// consumedMessage tells a message another context owns (tag `consumed`, the spec-breaking kit's own marker) from one
+// this service raises.
+func consumedMessage(spec asyncSpec, name string) bool {
+	for _, tag := range spec.Components.Messages[name].Tags {
+		if tag.Name == "consumed" {
+			return true
+		}
+	}
+	return false
+}
+
+// specMessages is the names of the messages this service RAISES, in the order of the domain's event names: the ones not
+// tagged `consumed`.
 func specMessages(spec asyncSpec) []string {
 	var names []string
 	for name := range spec.Components.Messages {
-		names = append(names, name)
+		if !consumedMessage(spec, name) {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	return names
+}
+
+// consumedMessages is the names of the messages tagged `consumed`.
+func consumedMessages(spec asyncSpec) []string {
+	var names []string
+	for name := range spec.Components.Messages {
+		if consumedMessage(spec, name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ownChannels is the channels that carry at least one message this service raises: a channel whose messages are all
+// consumed documents another context's topic.
+func ownChannels(spec asyncSpec) []string {
+	var out []string
+	for id, ch := range spec.Channels {
+		for name := range ch.Messages {
+			if !consumedMessage(spec, name) {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // schemaOf resolves a `#/components/schemas/<name>` reference (or a bare schema name) to its schema.

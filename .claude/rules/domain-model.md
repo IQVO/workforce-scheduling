@@ -101,3 +101,11 @@
   overlapping periods are enforced by two EXCLUDE constraints (`btree_gist`) and writers take advisory locks so a race is a
   refusal and never a deadlock. `ScheduleService` has `OpenSchedule`, `AssignAssociate`, `UnassignAssociate`,
   `PublishSchedule`, `GetSchedule` and `ListSchedules`; time off is the `AvailabilityPort`, whose only adapter blocks nobody.
+- The coverage (ADR 0014, package `internal/domain/coverage`) is a projection beside the schedule, not part of its aggregate: the
+  heads a labour plan of warehouse-planning requires for a scheduled shift and a path (`Requirement`, kept in a local copy,
+  replaced only by a strictly higher version) against the heads of the PUBLISHED schedules (`Row`; drafts are counted
+  beside and never count). `gap = max(0, required - published)`; the decision raises `CoverageGapDetected` only when the gap
+  differs from the one last announced (a first computation with no gap raises nothing; a gap that closes is announced as
+  zero). The schedule use cases call the `CoverageProjector` port in the unit of work of their write; the consumer calls it
+  in the unit of work of its apply. A plan that names no scheduled shift is kept and unmatched; a plan of another site than
+  the shift is flagged and never announced. The domain reads nothing and has no clock.

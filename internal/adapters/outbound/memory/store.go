@@ -14,6 +14,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
+	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 )
 
 type patternKey struct{ site, code string }
@@ -27,10 +28,15 @@ type state struct {
 	events    []calendar.Event
 	outbox    []events.Message
 	keys      map[string]repository.IdempotencyRecord
+
+	requirements map[coverage.PlanKey]requirementRow
+	coverage     map[coverage.Key]coverage.Row
+	claims       map[string]bool
 }
 
 func newState() state {
-	return state{patterns: map[patternKey]calendar.PatternSnapshot{}, shifts: map[string]shiftRow{}, profiles: map[string]profileRow{}, rules: map[string]rulesRow{}, schedules: map[schedKey]scheduleRow{}, keys: map[string]repository.IdempotencyRecord{}}
+	return state{patterns: map[patternKey]calendar.PatternSnapshot{}, shifts: map[string]shiftRow{}, profiles: map[string]profileRow{}, rules: map[string]rulesRow{}, schedules: map[schedKey]scheduleRow{}, keys: map[string]repository.IdempotencyRecord{},
+		requirements: map[coverage.PlanKey]requirementRow{}, coverage: map[coverage.Key]coverage.Row{}, claims: map[string]bool{}}
 }
 
 // clone copies the maps; the rows are values whose slices are never mutated in place.
@@ -53,6 +59,15 @@ func (s state) clone() state {
 	}
 	for k, v := range s.keys {
 		c.keys[k] = v
+	}
+	for k, v := range s.requirements {
+		c.requirements[k] = v
+	}
+	for k, v := range s.coverage {
+		c.coverage[k] = v
+	}
+	for k, v := range s.claims {
+		c.claims[k] = v
 	}
 	c.events = append([]calendar.Event(nil), s.events...)
 	c.outbox = append([]events.Message(nil), s.outbox...)
