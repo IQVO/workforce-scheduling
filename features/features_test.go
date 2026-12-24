@@ -76,7 +76,7 @@ func newWorld() *world {
 		UoW: store, Clock: clock, Events: store, Coverage: store.Coverage(),
 		Adherence: usecases.NewAdherenceProjector(store.Adherence(), store, adherence.DefaultConfig()),
 	})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
 }
 

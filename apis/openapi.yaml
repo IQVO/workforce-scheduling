@@ -40,11 +40,17 @@ info:
     plan requires against the heads of the published schedules, read-only. The plans arrive as events and are kept in a local
     copy; a plan that names no scheduled shift is only listed (`/coverage/unmatched`) until the shift key is adopted fleet-wide.
 
+    The **adherence** (ADR 0016): for each assignment of a PUBLISHED schedule, whether the associate came on time, late, not at all
+    or left early, read-only. The facts arrive as events of workforce-management (a shift started, a shift ended) and are kept in
+    a local copy; the row is recomputed from the roster and those facts, never patched, and a late start or a no show is announced
+    once as `ScheduleAdherenceMissed`. A fact that names no site is only listed (`/adherence/unmatched`). Adherence is a report: it
+    is never an input of the schedule.
+
     Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
-    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
+    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `adherence-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
     database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
@@ -71,6 +77,8 @@ tags:
     description: The roster of a site for a period of up to 42 days, drafted in private and published all or nothing, then amended.
   - name: Coverage
     description: The heads a labour plan requires per scheduled shift and process path against the heads of the published schedules, and the plans that name no scheduled shift.
+  - name: Adherence
+    description: Whether each assignment of a published schedule was met on the floor (on time, late, no show, early leave), judged from the attendance facts of workforce-management, and the facts that name no site.
   - name: Work rules
     description: "The work rule policy of a site. max_shift_minutes is enforced by the shift calendar; the rest, weekly minutes and days in a row by the work schedules, when an associate is assigned and when a schedule is published; publish_notice_days decides which amendments of a published schedule are late."
   - name: Health
@@ -1519,6 +1527,179 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /adherence:
+    get:
+      operationId: listAdherence
+      summary: List the adherence of the published rosters
+      description: |
+        The adherence read model (ADR 0016): one row per assignment of a PUBLISHED schedule, with the status `pending` (the
+        shift has not started, or the grace has not run out), `on_time`, `late`, `no_show`, `early_leave` or `cancelled` (the
+        assignment was removed, or the shift was cancelled before anyone was judged). Rows are ordered by the bytes of
+        (`site`, `scheduled_shift_id`, `associate_id`), one page at a time (`limit`, `cursor`; keyset). The default page is
+        100 rows and the largest 500. `from` and `to` are the local days of the shifts in the zone of their site, both
+        inclusive. An empty result is `200` with `{"items": []}`. Every filter must be repeated on every page request.
+        Nothing here changes the roster: it is a read of a projection that lags the roster by nothing (it is rewritten in the
+        transaction of the cause) and the floor by the delivery of the event.
+      tags: [Adherence]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Narrow to one site.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: associate_id
+          in: query
+          required: false
+          description: Narrow to one associate.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: scheduled_shift_id
+          in: query
+          required: false
+          description: Narrow to one scheduled shift.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: status
+          in: query
+          required: false
+          description: Narrow to one status.
+          schema: { $ref: "#/components/schemas/AdherenceStatus" }
+        - name: from
+          in: query
+          required: false
+          description: The first local day of the shifts, YYYY-MM-DD, inclusive.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: The last local day of the shifts, YYYY-MM-DD, inclusive; not before `from`.
+          schema: { type: string, format: date }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of adherence rows.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdherencePage"
+              example:
+                items:
+                  - site: WH1
+                    scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                    associate_id: A100
+                    schedule_from: "2026-12-21"
+                    schedule_to: "2027-01-17"
+                    shift_date: "2026-12-28"
+                    scheduled_start: "2026-12-28T06:00:00Z"
+                    scheduled_end: "2026-12-28T14:00:00Z"
+                    status: late
+                    started_at: "2026-12-28T06:25:00Z"
+                    minutes_late: 25
+                    minutes_early: 0
+                    shift_cancelled: false
+                    version: 2
+                    evaluated_at: "2026-12-28T06:25:00Z"
+                nextCursor: eyJzIj...IifQ
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /adherence/unmatched:
+    get:
+      operationId: listUnmatchedAttendance
+      summary: List the attendance facts that name no site
+      description: |
+        The facts of workforce-management that arrived without a `site_code` (rows of the producer from before it knew the
+        site). They are kept in the local copy and counted, and they feed no adherence row, since a start is matched to an
+        assignment by associate and site (ADR 0016). `count` is the number of ALL of them, whatever the page. Facts are
+        ordered by the bytes of their CloudEvents id, one page at a time (`limit`, `cursor`; keyset); the default page is 100
+        and the largest 500.
+      tags: [Adherence]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of facts, with the count of all of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnmatchedAttendancePage"
+              example:
+                count: 1
+                items:
+                  - event_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                    associate_id: A100
+                    kind: started
+                    occurred_at: "2026-12-28T06:02:00Z"
+                    received_at: "2026-12-28T06:02:01Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /adherence/{scheduled_shift_id}/{associate_id}:
+    get:
+      operationId: getAdherence
+      summary: Get the adherence of one assignment
+      description: |
+        The row of one (scheduled shift, associate), or `404 adherence-not-found` (RETRYABLE: the row appears when a schedule
+        that assigns the associate to the shift is published). `associate_id` is percent-decoded before it is checked and
+        compared exactly, case included.
+      tags: [Adherence]
+      parameters:
+        - name: scheduled_shift_id
+          in: path
+          required: true
+          description: The `scheduled_shift_id`, a canonical lower-case UUID version 7.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: associate_id
+          in: path
+          required: true
+          description: The associate id. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: The adherence row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Adherence"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/AdherenceNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /healthz:
     get:
       operationId: getHealth
@@ -1787,6 +1968,19 @@ components:
             status: 404
             detail: coverage of shift 0194f3c2-7b1a-7c3e-8a5d-1234567890ab and path PICK was not found
             instance: /coverage/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
+    AdherenceNotFound:
+      description: |
+        No adherence row exists for that scheduled shift and associate (`adherence-not-found`). RETRYABLE: the row appears when a
+        schedule that assigns the associate to the shift is published.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/adherence-not-found
+            title: Adherence not found
+            status: 404
+            detail: adherence of shift 0194f3c2-7b1a-7c3e-8a5d-1234567890ab for A100 was not found
+            instance: /adherence/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A100
     ScheduleConflict:
       description: |
         A conflict or an illegal state. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another
@@ -2283,4 +2477,54 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/UnmatchedPlan" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    AdherenceStatus:
+      type: string
+      enum: [pending, on_time, late, no_show, early_leave, cancelled]
+      description: "`pending` until a start is matched or the no show limit runs out; `on_time` and `late` by the grace after the scheduled start; `no_show` when no start came by the limit; `early_leave` when the end came earlier than the tolerance allows; `cancelled` when the assignment was removed or the shift was cancelled before anyone was judged."
+    Adherence:
+      type: object
+      required: [site, scheduled_shift_id, associate_id, schedule_from, schedule_to, shift_date, scheduled_start, scheduled_end, status, minutes_late, minutes_early, shift_cancelled, version, evaluated_at]
+      properties:
+        site: { type: string }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        associate_id: { type: string }
+        schedule_from: { type: string, format: date, description: The first day of the schedule the assignment belongs to. }
+        schedule_to: { type: string, format: date, description: The last day of that schedule. }
+        shift_date: { type: string, format: date, description: The local day of the shift in the zone of its site. }
+        scheduled_start: { type: string, format: date-time }
+        scheduled_end: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/AdherenceStatus" }
+        started_at: { type: string, format: date-time, description: The start fact matched to the assignment; absent until one is. }
+        ended_at: { type: string, format: date-time, description: The end fact matched to the assignment; absent until one is. }
+        minutes_late: { type: integer, minimum: 0, description: Whole minutes from the scheduled start to the matched start; 0 when none or not late. }
+        minutes_early: { type: integer, minimum: 0, description: Whole minutes from the matched end to the scheduled end when it is earlier; 0 otherwise. }
+        shift_cancelled: { type: boolean, description: "The calendar has cancelled the scheduled shift (read at the time of the request, not stored with the row)." }
+        version: { type: integer, format: int64, minimum: 1, description: "Starts at 1 and grows by one with every change of what the row says, with none skipped." }
+        evaluated_at: { type: string, format: date-time, description: The instant the row was last judged, by the clock of the service. }
+    AdherencePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Adherence" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    UnmatchedAttendance:
+      type: object
+      required: [event_id, associate_id, kind, occurred_at, received_at]
+      properties:
+        event_id: { type: string, description: The CloudEvents id of the fact. }
+        associate_id: { type: string }
+        kind: { type: string, enum: [started, ended] }
+        occurred_at: { type: string, format: date-time, description: The event time as the producer stamped it. }
+        received_at: { type: string, format: date-time }
+    UnmatchedAttendancePage:
+      type: object
+      required: [count, items]
+      properties:
+        count: { type: integer, minimum: 0, description: The number of ALL facts that name no site, whatever the page. }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/UnmatchedAttendance" }
         nextCursor: { type: string, description: Absent on the last page. }

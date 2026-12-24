@@ -65,6 +65,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
 	})
 	srv.Coverage = usecases.NewCoverageService(s.CoverageReader())
+	srv.Adherence = usecases.NewAdherenceService(s.AdherenceReader())
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}
 }
 
