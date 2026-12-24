@@ -84,6 +84,21 @@ python3 scripts/harness/spec_breaking_render.py REPO_DIR --update
 
 The diff must touch only the `spec-breaking` block of `.github/workflows/ci.yml`.
 
+## Events: before the first release a changed event type is a warning
+
+**Decision (fleet owner, 2026-12-24).** While a repo has no `v*` tag, changing the CloudEvents `type` of an event it
+publishes is a `::warning::`, not a failure. From the first tag on it fails again, and a new type ships as `.v2`.
+
+**Why.** Nothing of an unreleased service runs anywhere, so a wrong name (`work-rule-policy`, hyphens the event standard
+does not allow) can still be corrected. Under the strict rule the service would be born with a retired event.
+
+**What still fails before the first release.** Everything else: a removed channel or message, every payload change listed
+below, a `type` that stops being one fixed fleet type, and every REST rule. Consumers that already pin the file still
+turn red on their own `pinned-contracts` job, so refresh them in the same pass.
+
+**Mechanism.** The job lists `v*` tags on the **remote** (`git ls-remote`) and passes `--unreleased` only when there are
+none. A failed lookup fails the step. No file in the repo switches it, so a PR cannot weaken the gate.
+
 ## What `asyncapi_breaking.py` enforces
 
 Exit 1 with one finding per breakage:
@@ -182,7 +197,7 @@ message falls back to a generic sentence.
 ## Local use
 
 ```
-python3 scripts/harness/asyncapi_breaking.py BASE.yaml HEAD.yaml [--consumers a,b]
+python3 scripts/harness/asyncapi_breaking.py BASE.yaml HEAD.yaml [--consumers a,b] [--unreleased]
 python3 scripts/harness/asyncapi_breaking.py --check apis/asyncapi.yaml   # parse + resolve + self-compare
 python3 scripts/harness/asyncapi_breaking.py --self-check
 python3 scripts/harness/test_asyncapi_breaking.py
