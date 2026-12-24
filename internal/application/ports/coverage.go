@@ -47,11 +47,12 @@ type ConsumedEvents interface {
 
 // CoverageReader serves the coverage read model and the plans that feed none.
 type CoverageReader interface {
-	// Get returns the row, or ErrNotFound.
-	Get(ctx context.Context, key coverage.Key) (coverage.Row, error)
+	// Get returns the row with the cancelled flag of its shift, or ErrNotFound.
+	Get(ctx context.Context, key coverage.Key) (repository.CoverageEntry, error)
 	// List returns at most f.Limit rows matching the filter in the byte order of (site, scheduled shift id, path),
-	// strictly after f.After. A filter it cannot serve is repository.ErrInvalidCoverageFilter.
-	List(ctx context.Context, f repository.CoverageFilter) ([]coverage.Row, error)
+	// strictly after f.After. A gap of GapOpen leaves out the rows of cancelled shifts: a cancelled shift's gap is not
+	// actionable (the other filters keep them, flagged). A filter it cannot serve is repository.ErrInvalidCoverageFilter.
+	List(ctx context.Context, f repository.CoverageFilter) ([]repository.CoverageEntry, error)
 	// Unmatched returns at most f.Limit stored plans that name no scheduled shift, in the byte order of their key
 	// (site, shift id, path), strictly after f.After.
 	Unmatched(ctx context.Context, f repository.UnmatchedFilter) ([]coverage.Requirement, error)

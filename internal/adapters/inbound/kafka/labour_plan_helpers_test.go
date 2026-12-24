@@ -150,7 +150,7 @@ func (h *harness) row(t *testing.T, shift, path string) coverage.Row {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r
+	return r.Row
 }
 
 // --- the producer's own examples -------------------------------------------

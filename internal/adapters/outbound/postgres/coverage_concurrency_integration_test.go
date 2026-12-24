@@ -109,7 +109,7 @@ func TestAssignersAndConsumersLeaveTheCoverageAsTheTablesSay(t *testing.T) {
 		if row.Published != assigners+1 || row.Draft != 0 || row.Required != 20 || row.RequiredVersion != 3 || row.Gap != 20-(assigners+1) {
 			t.Fatalf("round %d: row = %+v, want 9 published, 0 draft, 20 required at version 3", round, row)
 		}
-		checkGapEvents(t, w.gapEvents(t), row)
+		checkGapEvents(t, w.gapEvents(t), row.Row)
 	}
 }
 

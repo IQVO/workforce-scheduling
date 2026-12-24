@@ -155,8 +155,16 @@ func seedRows(t *testing.T, e Env) []coverage.Row {
 			refresh(t, e, site, covAt, coverage.Key{Shift: r.ScheduledShift, Path: path})
 		}
 	}
-	rows, err := e.CoverageRead.List(context.Background(), repository.CoverageFilter{Limit: 100})
+	entries, err := e.CoverageRead.List(context.Background(), repository.CoverageFilter{Limit: 100})
 	must(t, err)
+	return rowsOf(entries)
+}
+
+func rowsOf(entries []repository.CoverageEntry) []coverage.Row {
+	rows := make([]coverage.Row, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, e.Row)
+	}
 	return rows
 }
 
@@ -173,11 +181,11 @@ func coverageReaderList(t *testing.T, e Env) {
 	for {
 		page, err := e.CoverageRead.List(context.Background(), repository.CoverageFilter{Limit: 4, After: after})
 		must(t, err)
-		walked = append(walked, page...)
+		walked = append(walked, rowsOf(page)...)
 		if len(page) < 4 {
 			break
 		}
-		last := page[len(page)-1]
+		last := page[len(page)-1].Row
 		after = &repository.CoveragePosition{Site: last.Site, Key: last.Key}
 	}
 	if len(walked) != len(all) {

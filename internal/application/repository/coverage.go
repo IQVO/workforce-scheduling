@@ -40,3 +40,12 @@ type UnmatchedFilter struct {
 	After *coverage.PlanKey
 	Limit int
 }
+
+// CoverageEntry is a coverage row as the reader serves it: the stored row and what is read beside it, at the moment of
+// the read, from the calendar. ShiftCancelled is true when the calendar holds the scheduled shift and has cancelled it
+// (a shift this database does not hold is not cancelled). It is not part of the row: the coverage counts the
+// assignments of a cancelled shift as they stand, because the schedule keeps them (ADR 0013).
+type CoverageEntry struct {
+	coverage.Row
+	ShiftCancelled bool
+}

@@ -23,6 +23,7 @@ func RunCoverageContract(t *testing.T, f Factory) {
 		"coverage-claims": consumedClaims, "coverage-claim-rolled-back": consumedClaimRolledBack,
 		"coverage-reader-get": coverageReaderGet, "coverage-reader-list": coverageReaderList, "coverage-reader-filters": coverageReaderFilters,
 		"coverage-reader-unmatched": coverageReaderUnmatched, "coverage-reader-invalid-filters": coverageReaderInvalid,
+		"coverage-reader-cancelled-shift": coverageReaderCancelledShift,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
@@ -79,7 +80,7 @@ func row(t *testing.T, e Env, k coverage.Key) coverage.Row {
 	t.Helper()
 	r, err := e.CoverageRead.Get(context.Background(), k)
 	must(t, err)
-	return r
+	return r.Row
 }
 
 // roster opens the schedule of WH1 over covFrom..covTo with the assignments (associate, path) on the shifts, saves

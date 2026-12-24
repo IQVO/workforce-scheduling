@@ -9,6 +9,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
+	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
@@ -141,29 +142,42 @@ func (s *Store) CoverageReader() ports.CoverageReader { return coverageReader{s}
 
 type coverageReader struct{ s *Store }
 
-func (c coverageReader) Get(ctx context.Context, key coverage.Key) (row coverage.Row, err error) {
+func (c coverageReader) Get(ctx context.Context, key coverage.Key) (entry repository.CoverageEntry, err error) {
 	c.s.locked(ctx, func() {
-		var ok bool
-		if row, ok = c.s.st.coverage[key]; !ok {
+		row, ok := c.s.st.coverage[key]
+		if !ok {
 			err = fmt.Errorf("%w: coverage of %s", ports.ErrNotFound, key.Shift)
+			return
 		}
+		entry = repository.CoverageEntry{Row: row, ShiftCancelled: c.s.cancelled(key.Shift)}
 	})
-	return row, err
+	return entry, err
 }
 
-func (c coverageReader) List(ctx context.Context, f repository.CoverageFilter) ([]coverage.Row, error) {
+// cancelled is true when the calendar holds the shift and has cancelled it. The caller holds the lock.
+func (s *Store) cancelled(shift shared.ScheduledShiftId) bool {
+	row, ok := s.st.shifts[shift.String()]
+	return ok && row.snap.Status == string(calendar.ShiftStatusCancelled)
+}
+
+func (c coverageReader) List(ctx context.Context, f repository.CoverageFilter) ([]repository.CoverageEntry, error) {
 	if f.Limit < 1 || (f.Gap != "" && f.Gap != repository.GapOpen && f.Gap != repository.GapClosed) {
 		return nil, repository.ErrInvalidCoverageFilter
 	}
-	var rows []coverage.Row
+	var rows []repository.CoverageEntry
 	c.s.locked(ctx, func() {
 		for _, row := range c.s.st.coverage {
-			if matchesCoverage(row, f) {
-				rows = append(rows, row)
+			if !matchesCoverage(row, f) {
+				continue
 			}
+			cancelled := c.s.cancelled(row.Key.Shift)
+			if f.Gap == repository.GapOpen && cancelled {
+				continue
+			}
+			rows = append(rows, repository.CoverageEntry{Row: row, ShiftCancelled: cancelled})
 		}
 	})
-	slices.SortFunc(rows, cmpRows)
+	slices.SortFunc(rows, func(a, b repository.CoverageEntry) int { return cmpRows(a.Row, b.Row) })
 	return rows[:min(f.Limit, len(rows))], nil
 }
 

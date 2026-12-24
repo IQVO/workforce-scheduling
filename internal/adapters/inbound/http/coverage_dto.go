@@ -14,6 +14,7 @@ type coverageBody struct {
 	DraftHeads       int    `json:"draft_heads"`
 	GapHeads         int    `json:"gap_heads"`
 	SiteMismatch     bool   `json:"site_mismatch"`
+	ShiftCancelled   bool   `json:"shift_cancelled"`
 	Version          int64  `json:"version"`
 	UpdatedAt        string `json:"updated_at"`
 }
@@ -46,7 +47,7 @@ type unmatchedPageBody struct {
 func toCoverageBody(v views.CoverageView) coverageBody {
 	return coverageBody{
 		Site: v.Site, ScheduledShiftID: v.ScheduledShiftId, PathID: v.PathId, RequiredHeads: v.RequiredHeads, RequiredVersion: v.RequiredVersion,
-		PublishedHeads: v.PublishedHeads, DraftHeads: v.DraftHeads, GapHeads: v.GapHeads, SiteMismatch: v.SiteMismatch, Version: v.Version, UpdatedAt: v.UpdatedAt,
+		PublishedHeads: v.PublishedHeads, DraftHeads: v.DraftHeads, GapHeads: v.GapHeads, SiteMismatch: v.SiteMismatch, ShiftCancelled: v.ShiftCancelled, Version: v.Version, UpdatedAt: v.UpdatedAt,
 	}
 }
 

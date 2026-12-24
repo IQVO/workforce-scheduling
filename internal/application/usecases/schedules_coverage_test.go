@@ -36,7 +36,7 @@ func (e *senv) coverageOf(shift, path string) coverage.Row {
 	e.t.Helper()
 	row, err := e.store.CoverageReader().Get(context.Background(), coverage.Key{Shift: shared.ScheduledShiftId(shift), Path: shared.QualificationName(path)})
 	must(e.t, err)
-	return row
+	return row.Row
 }
 
 func (e *senv) gapEvents() []coverage.CoverageGapDetected {
@@ -217,7 +217,7 @@ func (e *senv) mustAssignPath(r usecases.ScheduleRef, who, shift, path string) {
 
 func listAll() repository.CoverageFilter { return repository.CoverageFilter{Limit: 10000} }
 
-func stringify(rows []coverage.Row) string { return fmt.Sprintf("%+v", rows) }
+func stringify(rows []repository.CoverageEntry) string { return fmt.Sprintf("%+v", rows) }
 
 // refusingSave is a plan copy whose store guard refuses the write after the caller's own check passed: another writer
 // committed a higher version first.

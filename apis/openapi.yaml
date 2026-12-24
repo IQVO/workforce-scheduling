@@ -1389,7 +1389,7 @@ paths:
         - name: gap
           in: query
           required: false
-          description: "`open` keeps the rows whose gap is above zero, `closed` the others."
+          description: "`open` keeps the rows whose gap is above zero and whose shift the calendar has not cancelled (a cancelled shift's gap is not actionable; the single row still shows it, flagged), `closed` the others."
           schema: { type: string, enum: [open, closed] }
         - name: limit
           in: query
@@ -1419,6 +1419,7 @@ paths:
                     draft_heads: 2
                     gap_heads: 3
                     site_mismatch: false
+                    shift_cancelled: false
                     version: 5
                     updated_at: "2026-12-21T09:00:00Z"
                 nextCursor: eyJzIj...IifQ
@@ -2240,7 +2241,7 @@ components:
         nextCursor: { type: string, description: Absent on the last page. }
     Coverage:
       type: object
-      required: [site, scheduled_shift_id, path_id, required_heads, required_version, published_heads, draft_heads, gap_heads, site_mismatch, version, updated_at]
+      required: [site, scheduled_shift_id, path_id, required_heads, required_version, published_heads, draft_heads, gap_heads, site_mismatch, shift_cancelled, version, updated_at]
       properties:
         site: { type: string, description: The site of the plan that names the key (the site of the shift while no plan does). }
         scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
@@ -2251,7 +2252,8 @@ components:
         draft_heads: { type: integer, minimum: 0, description: The same for DRAFT schedules. Shown for the planner; never counted toward the gap. }
         gap_heads: { type: integer, minimum: 0, description: "`max(0, required_heads - published_heads)`." }
         site_mismatch: { type: boolean, description: The plan is of another site than the shift. The row is kept and no `CoverageGapDetected` is raised for it. }
-        version: { type: integer, format: int64, minimum: 1, description: Starts at 1 and grows by one with every change of what the row says. }
+        shift_cancelled: { type: boolean, description: "The calendar has cancelled the scheduled shift (read at the time of the request, not stored with the row). The heads of its roster still count, as the schedule keeps them; its gap is not one to act on, so `gap=open` leaves the row out." }
+        version: { type: integer, format: int64, minimum: 1, description: "Starts at 1 and grows by one with every change of what the row says, with none skipped: a consumer that sees a version missing has missed a change." }
         updated_at: { type: string, format: date-time }
     CoveragePage:
       type: object

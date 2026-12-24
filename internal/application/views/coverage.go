@@ -1,7 +1,7 @@
 package views
 
 // CoverageView is the coverage of one (scheduled shift, path): the heads a plan requires against the heads of the
-// published schedules, the heads of the drafts beside them. RequiredVersion is 0 while no plan names the key.
+// published schedules, the heads of the drafts beside them. RequiredVersion is 0 while no plan names the key. ShiftCancelled is true when the calendar has cancelled the shift: the heads of its roster still count, but its gap is not one to act on.
 // UpdatedAt is an RFC 3339 instant in UTC.
 type CoverageView struct {
 	Site             string
@@ -13,6 +13,7 @@ type CoverageView struct {
 	DraftHeads       int
 	GapHeads         int
 	SiteMismatch     bool
+	ShiftCancelled   bool
 	Version          int64
 	UpdatedAt        string
 }

@@ -91,7 +91,7 @@ func (s *CoverageService) ListCoverage(ctx context.Context, q CoverageQuery) (vi
 	}
 	page := views.CoveragePage{Items: make([]views.CoverageView, 0, min(n, len(rows)))}
 	if len(rows) > n {
-		page.NextCursor = encodeCoverageCursor(rows[n-1])
+		page.NextCursor = encodeCoverageCursor(rows[n-1].Row)
 		rows = rows[:n]
 	}
 	for _, r := range rows {
@@ -161,8 +161,9 @@ func decodeCoverageCursor(cursor string) (*repository.CoveragePosition, error) {
 	return &repository.CoveragePosition{Site: site, Key: key}, nil
 }
 
-func toCoverageView(r coverage.Row) views.CoverageView {
-	return views.CoverageView{
+func toCoverageView(e repository.CoverageEntry) views.CoverageView {
+	r := e.Row
+	return views.CoverageView{ShiftCancelled: e.ShiftCancelled,
 		Site: r.Site.String(), ScheduledShiftId: r.Key.Shift.String(), PathId: r.Key.Path.String(),
 		RequiredHeads: r.Required, RequiredVersion: r.RequiredVersion, PublishedHeads: r.Published, DraftHeads: r.Draft,
 		GapHeads: r.Gap, SiteMismatch: r.SiteMismatch, Version: r.Version, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
