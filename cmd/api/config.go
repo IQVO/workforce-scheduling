@@ -9,6 +9,8 @@ import (
 
 	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
+	"github.com/claudioed/workforce-scheduling/internal/composition"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
 // Environment variable names.
@@ -21,6 +23,8 @@ const (
 	envLogLevel      = "LOG_LEVEL"
 	envKafkaBrokers  = "KAFKA_BROKERS"
 	envLabourGroup   = "LABOUR_PLAN_CONSUMER_GROUP"
+	envAttendanceGrp = "ATTENDANCE_CONSUMER_GROUP"
+	envSweepInterval = "ATTENDANCE_SWEEP_INTERVAL"
 	envRelayInterval = "OUTBOX_RELAY_INTERVAL"
 	envRelayBatch    = "OUTBOX_BATCH_SIZE"
 	envMaxAttempts   = "OUTBOX_MAX_ATTEMPTS"
@@ -43,6 +47,9 @@ const (
 	maxRelayBatch        = 1000
 	defaultMaxAttempts   = 20
 	maxRetention         = 365 * 24 * time.Hour
+
+	defaultSweepInterval = time.Minute
+	maxSweepInterval     = 24 * time.Hour
 )
 
 // config is the API's boot configuration.
@@ -56,13 +63,19 @@ type config struct {
 	kafkaBrokers  []string
 	// labourPlanGroup is the consumer group of the labour plan consumer; empty means the consumer is not started.
 	labourPlanGroup string
-	relayInterval   time.Duration
-	relayBatch      int
-	maxAttempts     int
-	retention       time.Duration
-	serviceName     string
-	otlpEndpoint    string
-	serviceVersion  string
+	// attendanceGroup is the consumer group of the attendance consumer; empty means the consumer is not started.
+	attendanceGroup string
+	// sweepInterval is how often the sweeper judges the no shows; 0 means the sweeper is off.
+	sweepInterval time.Duration
+	// adherence holds the three tolerances the rows of the adherence are judged by.
+	adherence      adherence.Config
+	relayInterval  time.Duration
+	relayBatch     int
+	maxAttempts    int
+	retention      time.Duration
+	serviceName    string
+	otlpEndpoint   string
+	serviceVersion string
 }
 
 // loadConfig reads the environment. There is no in-memory mode: a missing DATABASE_URL, or a
@@ -80,6 +93,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		otlpEndpoint:    getenv(envOTLPEndpoint),
 		serviceVersion:  getenv(envVersion),
 		labourPlanGroup: strings.TrimSpace(getenv(envLabourGroup)),
+		attendanceGroup: strings.TrimSpace(getenv(envAttendanceGrp)),
 	}
 	var errs []error
 	if cfg.databaseURL == "" {
@@ -96,6 +110,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if cfg.purgeInterval, err = parsePurgeInterval(getenv(envPurgeInterval)); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, cfg.loadAdherence(getenv)...)
 	if err := errors.Join(errs...); err != nil {
 		return config{}, err
 	}
@@ -177,4 +192,24 @@ func parseIntInRange(name, raw string, fallback, lo, hi int) (int, error) {
 		return 0, fmt.Errorf("%s must be a whole number from %d to %d, got %q", name, lo, hi, raw)
 	}
 	return n, nil
+}
+
+// loadAdherence reads the three tolerances (internal/composition, shared with cmd/mcp), the interval of the sweeper
+// (default 1m, up to 24h, 0 = off) and returns every problem it finds.
+func (cfg *config) loadAdherence(getenv func(string) string) []error {
+	var errs []error
+	var err error
+	if cfg.adherence, err = composition.AdherenceConfig(getenv); err != nil {
+		errs = append(errs, err)
+	}
+	cfg.sweepInterval = defaultSweepInterval
+	if raw := getenv(envSweepInterval); raw != "" {
+		d, perr := time.ParseDuration(raw)
+		if perr != nil || d < 0 || d > maxSweepInterval {
+			errs = append(errs, fmt.Errorf("%s must be a Go duration from 0s (the sweeper is off) to %s, got %q", envSweepInterval, maxSweepInterval, raw))
+		} else {
+			cfg.sweepInterval = d
+		}
+	}
+	return errs
 }

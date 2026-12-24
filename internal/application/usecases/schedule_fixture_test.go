@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
+
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -53,6 +55,7 @@ func newSchedEnvWith(t *testing.T, adjust func(*usecases.ScheduleDeps)) *senv {
 	deps := usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: e.avail,
 		UoW: s, Clock: e.clock, Events: s, Coverage: s.Coverage(),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
 	}
 	adjust(&deps)
 	e.svc = usecases.NewScheduleService(deps)

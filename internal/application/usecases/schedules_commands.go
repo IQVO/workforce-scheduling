@@ -83,7 +83,10 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (v
 		if err := s.save(ctx, sc, loaded); err != nil {
 			return err
 		}
-		return s.project(ctx, key.Site, now, schedule.Entry{Shift: a.Shift, IntendedPath: a.IntendedPath})
+		if err := s.project(ctx, key.Site, now, schedule.Entry{Shift: a.Shift, IntendedPath: a.IntendedPath}); err != nil {
+			return err
+		}
+		return s.d.Adherence.ForSchedule(ctx, key, now)
 	})
 	if err != nil {
 		return views.AssignedView{}, err
@@ -220,6 +223,9 @@ func (s *ScheduleService) change(ctx context.Context, key schedule.ScheduleKey, 
 			return err
 		}
 		if err := s.project(ctx, key.Site, now, touched...); err != nil {
+			return err
+		}
+		if err := s.d.Adherence.ForSchedule(ctx, key, now); err != nil {
 			return err
 		}
 		cancelled, err := s.d.Roster.CancelledAssignments(ctx, []schedule.ScheduleKey{key})

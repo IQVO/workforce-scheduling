@@ -16,6 +16,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
 // t0 is "now" in the tests: Sunday 2026-12-20 at noon UTC.
@@ -61,6 +62,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 	srv.Schedules = usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: deps.UoW, Clock: clock, Events: deps.Events, Coverage: s.Coverage(),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
 	})
 	srv.Coverage = usecases.NewCoverageService(s.CoverageReader())
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}

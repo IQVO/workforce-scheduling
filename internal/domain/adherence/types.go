@@ -23,7 +23,14 @@ const (
 	startLeadMinutes     = 120
 	maxPairSpanMinutes   = 1440
 	maxFutureSkewMinutes = 5
+	horizonMinutes       = 4320
 )
+
+// Horizon is how far either way from an instant a recompute reads the windows and the facts of an associate: 72 hours.
+// A shift is at most 16 hours long, so everything that can move the verdict on an assignment the instant touches
+// (the facts from StartLead before its start to MaxPairSpan after its end, and the windows that could own them) lies
+// inside it.
+func Horizon() time.Duration { return minutes(horizonMinutes) }
 
 func minutes(n int) time.Duration { return time.Duration(n) * time.Minute }
 
@@ -155,4 +162,10 @@ type Row struct {
 	Version int64
 	// LastMissed is the status last announced through ScheduleAdherenceMissed, empty when none was.
 	LastMissed Status
+}
+
+// Influences reports whether an attendance fact at t can move the verdict on the window start..end: a start counts
+// from StartLead before the window starts, an end up to MaxPairSpan after the window ends.
+func Influences(start, end, t time.Time) bool {
+	return !t.Before(start.Add(-StartLead())) && !t.After(end.Add(MaxPairSpan()))
 }

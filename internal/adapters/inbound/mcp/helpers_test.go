@@ -17,6 +17,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -69,6 +70,7 @@ func newRigWith(t *testing.T, adjust func(*inboundmcp.Deps)) *rig {
 	r.schedules = usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: s, Clock: clock, Events: s, Coverage: s.Coverage(),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
 	})
 	r.coverage = usecases.NewCoverageService(s.CoverageReader())
 	r.deps = inboundmcp.Deps{

@@ -18,4 +18,7 @@ var (
 	_ ports.RequirementCopy   = (*RequirementRepo)(nil)
 	_ ports.ConsumedEvents    = (*ConsumedEventsRepo)(nil)
 	_ ports.CoverageReader    = (*CoverageReader)(nil)
+	_ ports.AdherenceStore    = (*AdherenceStore)(nil)
+	_ ports.AttendanceCopy    = (*AttendanceRepo)(nil)
+	_ ports.AdherenceReader   = (*AdherenceReader)(nil)
 )

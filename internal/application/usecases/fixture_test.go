@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,14 +19,18 @@ import (
 // t0 is "now" in the tests: Sunday 2026-12-20 at noon UTC. The 21st (a Monday) is ahead of it.
 var t0 = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
-// countingClock counts how many times the use cases read it.
+// countingClock counts how many times the use cases read it. The count is guarded: a test may read the clock from many
+// goroutines at once, and reads the count only after they are done.
 type countingClock struct {
 	*memory.FixedClock
+	mu    sync.Mutex
 	reads int
 }
 
 func (c *countingClock) Now() time.Time {
+	c.mu.Lock()
 	c.reads++
+	c.mu.Unlock()
 	return c.FixedClock.Now()
 }
 

@@ -198,7 +198,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		pool.Close()
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
-	uc := composition.NewUseCases(pool)
+	uc := composition.NewUseCases(pool, cfg.adherence)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})

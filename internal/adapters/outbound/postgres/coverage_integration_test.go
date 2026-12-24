@@ -30,8 +30,9 @@ func TestMigration0008StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	}
 	defer func() { _, _ = m.Close() }()
 	conn, ctx := connect(t, dsn)
-	if err := m.Steps(-1); err != nil {
-		t.Fatalf("one step down: %v", err)
+	// changed because: migration 0009 sits on top of 0008, so two steps undo 0008 (the adherence first).
+	if err := m.Steps(-2); err != nil {
+		t.Fatalf("two steps down: %v", err)
 	}
 	for _, table := range []string{"labour_plan_requirements", "coverage", "consumed_events"} {
 		if tableExists(ctx, t, conn, table) {

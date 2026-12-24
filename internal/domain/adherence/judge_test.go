@@ -155,3 +155,26 @@ func TestKey(t *testing.T) {
 		t.Fatal("order of keys")
 	}
 }
+
+func TestInfluences(t *testing.T) {
+	lead, span := adherence.StartLead(), adherence.MaxPairSpan()
+	cases := []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"inside", at(time.Hour), true},
+		{"exactly the lead before", t0.Add(-lead), true},
+		{"a nanosecond before the lead", t0.Add(-lead - 1), false},
+		{"exactly the span after the end", t0End.Add(span), true},
+		{"a nanosecond after the span", t0End.Add(span + 1), false},
+	}
+	for _, c := range cases {
+		if got := adherence.Influences(t0, t0End, c.at); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+	if adherence.Horizon() != 72*time.Hour {
+		t.Fatal("the horizon is 72 hours")
+	}
+}

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
+
 	"github.com/cucumber/godog"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
@@ -72,6 +74,7 @@ func newWorld() *world {
 	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: store, Clock: clock, Events: store, Coverage: store.Coverage(),
+		Adherence: usecases.NewAdherenceProjector(store.Adherence(), store, adherence.DefaultConfig()),
 	})
 	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
