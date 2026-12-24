@@ -44,7 +44,7 @@ func newEnvWith(t *testing.T, adjust func(*usecases.Deps)) *env {
 	t.Helper()
 	s := memory.NewStore()
 	e := &env{t: t, store: s, clock: &countingClock{FixedClock: memory.NewFixedClock(t0)}, ids: memory.NewSeqIds()}
-	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), UoW: s, Clock: e.clock, Ids: e.ids, Events: s}
+	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), Rules: s.RulePolicies(), UoW: s, Clock: e.clock, Ids: e.ids, Events: s}
 	adjust(&deps)
 	e.svc = usecases.NewService(deps)
 	return e

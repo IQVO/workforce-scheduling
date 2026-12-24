@@ -49,13 +49,14 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 	t.Helper()
 	s := memory.NewStore()
 	clock := memory.NewFixedClock(t0)
-	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), UoW: s, Clock: clock, Ids: memory.NewSeqIds(), Events: s}
+	deps := usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), Rules: s.RulePolicies(), UoW: s, Clock: clock, Ids: memory.NewSeqIds(), Events: s}
 	srv := &inboundhttp.Server{Idempotency: s.Idempotency(), UoW: s, Now: clock.Now, Observe: recordStatus}
 	if adjust != nil {
 		adjust(&deps, srv)
 	}
 	srv.Service = usecases.NewService(deps)
 	srv.Profiles = usecases.NewProfileService(usecases.ProfileDeps{Profiles: s.Profiles(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
+	srv.Rules = usecases.NewRulesService(usecases.RulesDeps{Rules: s.RulePolicies(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}
 }
 

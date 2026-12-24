@@ -13,12 +13,12 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-// changed because: migration 0004 adds the work profile tables, so the schema now holds six tables.
-var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys", "outbox_events", "work_profiles", "work_profile_qualifications"}
+// changed because: migration 0005 adds the work rule policy table, so the schema now holds seven tables.
+var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys", "outbox_events", "work_profiles", "work_profile_qualifications", "work_rule_policies"}
 
 // latestMigration is the version of the newest migration pair in migrations/.
-// changed because: migration 0004 is the newest pair now.
-const latestMigration = 4
+// changed because: migration 0005 is the newest pair now.
+const latestMigration = 5
 
 func tableExists(ctx context.Context, t *testing.T, conn *pgx.Conn, table string) bool {
 	t.Helper()

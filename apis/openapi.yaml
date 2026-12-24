@@ -19,11 +19,21 @@ info:
     resources (`/qualifications`, `/qualification-revocations`) so a name with any character never travels in a path. A
     grant and a revoke raise the events of `apis/asyncapi.yaml`. No route deletes a profile.
 
+    The **work rules** (ADR 0012): one policy per site, `PUT /sites/{site}/work-rules`, with the longest shift, the
+    shortest rest between two shifts, the most minutes in a week, the most days in a row and the notice to publish a
+    schedule. The longest shift is at most 960 minutes, the 16 hour ceiling of the shift calendar, so a policy only
+    narrows what the calendar accepts: creating a shift, scheduling a range and rescheduling a shift over the limit
+    are `422 shift-exceeds-site-maximum`. Defining or redefining a pattern is not judged (the policy can change after
+    the pattern; the check bites when a shift is scheduled), and a tighter policy never touches the shifts already
+    scheduled. A policy is replaced, never removed: there is no DELETE. Every definition and change raises
+    `WorkRulePolicyChanged`. Only the longest shift is enforced today (by the shift calendar); the other four values
+    are stored, served and published, and are enforced by no component yet.
+
     Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
-    `profile-not-found`, `no-change`, `pattern-does-not-run`, `qualification-not-held`, `too-many-qualifications`) is not stored, the key is released and the retry executes again. A `5xx` is
+    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
     database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
@@ -46,6 +56,8 @@ tags:
     description: Dated shifts, scheduled from a pattern or declared one by one.
   - name: Work profiles
     description: The work profile of an associate, its contract and the qualifications it holds with their dates.
+  - name: Work rules
+    description: "The work rule policy of a site. Today only max_shift_minutes is enforced (by the shift calendar); the other four values are stored, served and published and are enforced by no component yet."
   - name: Health
     description: Liveness, readiness and metrics probes.
 
@@ -573,6 +585,146 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /sites/{site}/work-rules:
+    put:
+      operationId: setWorkRules
+      summary: Define or replace the work rules of a site
+      description: |
+        Sets the five values of the site's policy together: `201` when the site had no policy (the `Location` is the
+        policy), `200` when it had one and the values are replaced. The body always carries all five values; one it
+        leaves out is `422 invalid-work-rules`, which names every offending field. The longest shift is 60 to 960
+        minutes (never above the 16 hour calendar ceiling), the rest 0 to 2880, the weekly cap 60 to 10080 and not
+        below the longest shift, the days in a row 1 to 31 and the publication notice 0 to 60 days. Values equal to
+        the stored ones are `409 no-change` (RETRYABLE) and raise nothing. Two first definitions racing: one is `201`
+        and the other runs after it as a change, so it is `200` (or `409 no-change` when its values equal the
+        winner's); `409 concurrent-update` (RETRYABLE) is left for the rare request that loses that second attempt
+        too. Raises `WorkRulePolicyChanged` (the first definition and every change are the same event).
+
+        Only `max_shift_minutes` is enforced today, by the shift calendar: a tighter limit does not touch the shifts
+        already scheduled and applies to the shifts created, scheduled or rescheduled after it. The other four values
+        are stored, served and published, and are enforced by no component yet.
+        Requires an `Idempotency-Key`.
+      tags: [Work rules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetWorkRulesRequest"
+            example: { max_shift_minutes: 600, min_rest_minutes: 660, max_weekly_minutes: 2880, max_consecutive_days: 6, publish_notice_days: 14 }
+      responses:
+        "201":
+          description: The site had no policy; it is defined at version 1.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRules"
+        "200":
+          description: The site had a policy and its values are replaced.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRules"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/WorkRulesConflict"
+        "422":
+          $ref: "#/components/responses/WorkRulesUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    get:
+      operationId: getWorkRules
+      summary: Get the work rules of a site
+      description: "Returns the policy of one site, or `404 work-rules-not-found` (RETRYABLE: a later request may define it). A site without a policy is limited by the calendar ceiling alone."
+      tags: [Work rules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRules"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/WorkRulesNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-rules:
+    get:
+      operationId: listWorkRules
+      summary: List the work rules of every site
+      description: |
+        Lists the policies ordered by site (byte order, so `WH1` comes before `wh1`), one page at a time (`limit`,
+        `cursor`; keyset). The default page is 100 policies and the largest 500. An empty result is `200` with
+        `{"items": []}`. There is no route that removes a policy.
+      tags: [Work rules]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of policies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRulesPage"
+              example:
+                items:
+                  - site: WH1
+                    max_shift_minutes: 600
+                    min_rest_minutes: 660
+                    max_weekly_minutes: 2880
+                    max_consecutive_days: 6
+                    publish_notice_days: 14
+                    version: 1
+                    defined_at: "2026-12-01T12:00:00Z"
+                    updated_at: "2026-12-01T12:00:00Z"
+                nextCursor: eyJzIjoi...In0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /work-profiles:
     post:
       operationId: registerProfile
@@ -1034,7 +1186,8 @@ components:
         A value the domain refuses. Problem types: `invalid-shift-request`, `pattern-does-not-run` (RETRYABLE),
         `invalid-breaks`, `invalid-window`, `invalid-name`, `invalid-zone`, `invalid-weekdays`, `invalid-pattern`,
         `invalid-range`, `invalid-site-code`, `invalid-shift-code`, `invalid-scheduled-shift-id`, `invalid-reason-code`,
-        `invalid-local-date`, `invalid-time-of-day`.
+        `invalid-local-date`, `invalid-time-of-day`, `shift-exceeds-site-maximum` (RETRYABLE: the window is longer than
+        the `max_shift_minutes` of the site's work rules, and the detail names the limit; a range is refused whole).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -1087,6 +1240,46 @@ components:
             status: 422
             detail: an agency profile needs an engagement end date
             instance: /work-profiles
+    WorkRulesNotFound:
+      description: |
+        The site has no work rule policy (`work-rules-not-found`). RETRYABLE: a later request may define it.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/work-rules-not-found
+            title: Work rules not found
+            status: 404
+            detail: "work rules of site WH1 were not found"
+            instance: /sites/WH1/work-rules
+    WorkRulesConflict:
+      description: |
+        A conflict. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another request wrote the
+        policy between this request's read and its write, twice in a row), `no-change` (RETRYABLE: the site already has
+        those values; nothing is raised).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/no-change
+            title: The site already has those work rules
+            status: 409
+            detail: the site already has those work rules
+            instance: /sites/WH1/work-rules
+    WorkRulesUnprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-work-rules` (FINAL: a value out of its range, the weekly
+        cap below the longest shift, or a value the body leaves out; the detail names every offending field) and
+        `invalid-site-code`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-work-rules
+            title: Work rules are invalid
+            status: 422
+            detail: "max_shift_minutes must be 60..960; max_weekly_minutes must be 60..10080"
+            instance: /sites/WH1/work-rules
     PayloadTooLarge:
       description: |
         The request body is over 64 KiB (`payload-too-large`), by its declared length or by what was read. Nothing is stored
@@ -1382,4 +1575,35 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/WorkProfile" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    SetWorkRulesRequest:
+      type: object
+      additionalProperties: false
+      required: [max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days]
+      properties:
+        max_shift_minutes: { type: integer, minimum: 60, maximum: 960, description: "The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar. Enforced today: the shift calendar refuses a longer window." }
+        min_rest_minutes: { type: integer, minimum: 0, maximum: 2880, description: "The shortest rest between two shifts of one associate, in minutes. Stored, served and published; enforced by no component yet." }
+        max_weekly_minutes: { type: integer, minimum: 60, maximum: 10080, description: "The most minutes one associate works in a week. Never below `max_shift_minutes`. Stored, served and published; enforced by no component yet." }
+        max_consecutive_days: { type: integer, minimum: 1, maximum: 31, description: "The most days in a row one associate works. Stored, served and published; enforced by no component yet." }
+        publish_notice_days: { type: integer, minimum: 0, maximum: 60, description: "How many days ahead a schedule must be published. Stored, served and published; enforced by no component yet." }
+    WorkRules:
+      type: object
+      required: [site, max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days, version, defined_at, updated_at]
+      properties:
+        site: { type: string }
+        max_shift_minutes: { type: integer, description: "Enforced today by the shift calendar." }
+        min_rest_minutes: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        max_weekly_minutes: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        max_consecutive_days: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        publish_notice_days: { type: integer, description: "Stored, served and published; enforced by no component yet." }
+        version: { type: integer, format: int64, description: Starts at 1 and grows by one with every effective change. }
+        defined_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WorkRulesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkRules" }
         nextCursor: { type: string, description: Absent on the last page. }

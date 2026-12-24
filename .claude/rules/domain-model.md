@@ -81,3 +81,9 @@
   the embedded migrations; the repository contract runs against it on a real database (`make integration`).
 - The work profile has all of them too (ADR 0011): the Postgres adapter and migration 0004, the `/work-profiles`
   resources, the two qualification events through the outbox, and the wiring of `cmd/api`.
+- The work rule policy of a site (ADR 0012, package `internal/domain/rules`) is the third aggregate: one policy per site,
+  five values set together, replaced and never removed, and one event type for the first definition and every change. Its
+  longest shift narrows the calendar: `Service` reads the policy with a plain read inside the unit of work and refuses a
+  window longer than it (`ErrShiftExceedsSiteMaximum`) when a shift is created, declared, scheduled in a range or
+  rescheduled; a pattern is not judged and a shift already scheduled is never touched. The domain bounds are constants of
+  the package (`MaxShiftMinutesMax` equals the calendar's ceiling, and a test pins them together).

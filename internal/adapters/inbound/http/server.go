@@ -28,6 +28,8 @@ type Server struct {
 	// Profiles runs every command and query of the work profile. It must be set: a router without it
 	// refuses to build (NewRouter panics), because its routes would fail on the first request.
 	Profiles *usecases.ProfileService
+	// Rules runs the commands and queries of the work rule policy of a site. It must be set, like Profiles.
+	Rules *usecases.RulesService
 
 	// Idempotency and UoW back the Idempotency-Key middleware of every POST and PUT. Both must be
 	// set: a router without them refuses to build (NewRouter panics), because an unwrapped command
@@ -75,6 +77,9 @@ var routes = []route{
 	{"getShift", http.MethodGet, "/scheduled-shifts/{id}", func(s *Server) http.HandlerFunc { return s.handleGetShift }, false},
 	{"rescheduleShift", http.MethodPost, "/scheduled-shifts/{id}/reschedules", func(s *Server) http.HandlerFunc { return s.handleRescheduleShift }, true},
 	{"cancelShift", http.MethodPost, "/scheduled-shifts/{id}/cancellations", func(s *Server) http.HandlerFunc { return s.handleCancelShift }, true},
+	{"setWorkRules", http.MethodPut, "/sites/{site}/work-rules", func(s *Server) http.HandlerFunc { return s.handleSetWorkRules }, true},
+	{"getWorkRules", http.MethodGet, "/sites/{site}/work-rules", func(s *Server) http.HandlerFunc { return s.handleGetWorkRules }, false},
+	{"listWorkRules", http.MethodGet, "/work-rules", func(s *Server) http.HandlerFunc { return s.handleListWorkRules }, false},
 	{"registerProfile", http.MethodPost, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleRegisterProfile }, true},
 	{"listProfiles", http.MethodGet, "/work-profiles", func(s *Server) http.HandlerFunc { return s.handleListProfiles }, false},
 	{"getProfile", http.MethodGet, "/work-profiles/{associate_id}", func(s *Server) http.HandlerFunc { return s.handleGetProfile }, false},
@@ -88,6 +93,9 @@ func NewRouter(s *Server) http.Handler {
 	keyed := s.keyed() // first: a router without a store refuses to build
 	if s.Profiles == nil {
 		panic("http: the router needs the work profile service")
+	}
+	if s.Rules == nil {
+		panic("http: the router needs the work rules service")
 	}
 	r := chi.NewRouter()
 	name := s.ServiceName

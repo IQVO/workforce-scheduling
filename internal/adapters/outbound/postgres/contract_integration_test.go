@@ -18,7 +18,7 @@ func TestPostgresSatisfiesTheRepositoryContract(t *testing.T) {
 		pool := newLeakSafePool(t)
 		sink := newRecordingSink(t, pool)
 		return repocontract.Env{
-			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Profiles: postgres.NewProfileRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
+			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
 			Recorded: func(t *testing.T) []string { return sink.names(t) },
 			Messages: sink.messages,
 		}

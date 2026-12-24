@@ -39,7 +39,7 @@ func wire(t *testing.T, pool *pgxpool.Pool) *wired {
 	t.Helper()
 	sink := newRecordingSink(t, pool)
 	svc := usecases.NewService(usecases.Deps{
-		Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), UoW: watched(t, pool),
+		Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: watched(t, pool),
 		Clock: memory.NewFixedClock(now), Ids: memory.NewSeqIds(), Events: sink,
 	})
 	return &wired{pool: pool, sink: sink, svc: svc}

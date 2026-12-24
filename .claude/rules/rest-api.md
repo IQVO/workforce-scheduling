@@ -34,6 +34,11 @@ Profile problems (ADR 0011): 404 `profile-not-found`; 409 `profile-exists`, `qua
 `DELETE`: erasure is an owner decision. `404 profile-not-found`, `qualification-not-held`, `too-many-qualifications` and
 `no-change` are RETRYABLE; `profile-exists` and the 422s are FINAL.
 
+Work rules (ADR 0012): `PUT /sites/{site}/work-rules` (201 defined, 200 replaced, keyed), `GET /sites/{site}/work-rules`,
+`GET /work-rules` (keyset by site). No `DELETE`: a policy is replaced. 404 `work-rules-not-found` and 409 `no-change` are
+RETRYABLE; 422 `invalid-work-rules` (names every offending field) is FINAL; 422 `shift-exceeds-site-maximum`, returned by
+the shift routes, is RETRYABLE.
+
 ## Conventions
 
 - Error shape: RFC 7807 `application/problem+json`, `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`.

@@ -44,7 +44,7 @@ func (s loggedSink) Append(ctx context.Context, ev ...calendar.Event) error {
 func logged(e *env, refuse bool) (*env, *stepLog) {
 	log := &stepLog{}
 	d := usecases.Deps{
-		Patterns: e.store.Patterns(), Shifts: loggedShifts{ShiftRepo: e.store.Shifts(), log: log, refuse: refuse},
+		Patterns: e.store.Patterns(), Rules: e.store.RulePolicies(), Shifts: loggedShifts{ShiftRepo: e.store.Shifts(), log: log, refuse: refuse},
 		UoW: e.store, Clock: e.clock, Ids: e.ids, Events: loggedSink{EventSink: e.store, log: log},
 	}
 	out := *e

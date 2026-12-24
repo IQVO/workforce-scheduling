@@ -217,6 +217,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	// The entity of each event is written here and not read from the encoder, so a wrong one in either fails.
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
+		"WorkRulePolicyChanged": "work-rule-policy",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)
@@ -244,6 +245,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"ShiftScheduled/scheduled": "shift_scheduled", "ShiftScheduled/rescheduled": "shift_rescheduled", "ShiftCancelled/cancelled": "shift_cancelled",
 		"QualificationGranted/granted": "qualification_granted", "QualificationGranted/no-expiry": "qualification_granted_no_expiry",
 		"QualificationGranted/renewed": "qualification_renewed", "QualificationRevoked/revoked": "qualification_revoked",
+		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed",
 	}
 	seen := 0
 	for name, msg := range spec.Components.Messages {
@@ -376,7 +378,7 @@ func TestTheKeyCheckBites(t *testing.T) {
 // pins the content type to the one the CloudEvents helper writes.
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
-	if len(spec.Components.Messages) != 4 {
+	if len(spec.Components.Messages) != 5 {
 		t.Fatalf("messages = %d", len(spec.Components.Messages))
 	}
 	for name, msg := range spec.Components.Messages {
@@ -447,8 +449,8 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	if len(seen) != 7 {
-		t.Fatalf("checked %d example ids, want 7", len(seen))
+	if len(seen) != 9 {
+		t.Fatalf("checked %d example ids, want 9", len(seen))
 	}
 }
 
@@ -517,5 +519,58 @@ func TestTheAsyncAPISchemasRefuseABrokenQualificationPayload(t *testing.T) {
 	}
 	if d := asJSONValue(t, revoke.Value).(map[string]any)["data"].(map[string]any); d["valid_from"] != nil || d["valid_until"] != nil {
 		t.Fatalf("a revoke carries a window: %v", d)
+	}
+}
+
+// The work rule schema is not vacuous either: a payload that loses a field, leaves a range, is not of the
+// right type or carries the wrong type or schema is refused, and each bound of each range is accepted.
+func TestTheAsyncAPISchemaRefusesABrokenWorkRulePayload(t *testing.T) {
+	spec := loadAsyncSpec(t)
+	m, err := events.Encoder{}.Encode(context.Background(), ruleEvents(t)[0])
+	check(t, err)
+	mutate := func(f func(env, data map[string]any)) any {
+		v := asJSONValue(t, m.Value).(map[string]any)
+		f(v, v["data"].(map[string]any))
+		return v
+	}
+	valid := validator(t, spec, "WorkRulePolicyChangedEvent")
+	if err := valid(asJSONValue(t, m.Value)); err != nil {
+		t.Fatalf("the encoded event is refused: %v", err)
+	}
+	set := func(key string, v any) any { return mutate(func(_, d map[string]any) { d[key] = v }) }
+	drop := func(key string) any { return mutate(func(_, d map[string]any) { delete(d, key) }) }
+	broken := map[string]any{
+		"no site": drop("site"), "no max_shift_minutes": drop("max_shift_minutes"), "no min_rest_minutes": drop("min_rest_minutes"),
+		"no max_weekly_minutes": drop("max_weekly_minutes"), "no max_consecutive_days": drop("max_consecutive_days"),
+		"no publish_notice_days": drop("publish_notice_days"), "no version": drop("version"), "no occurred_at": drop("occurred_at"),
+		"shift 59": set("max_shift_minutes", 59), "shift 961": set("max_shift_minutes", 961), "rest -1": set("min_rest_minutes", -1),
+		"rest 2881": set("min_rest_minutes", 2881), "weekly 59": set("max_weekly_minutes", 59), "weekly 10081": set("max_weekly_minutes", 10081),
+		"days 0": set("max_consecutive_days", 0), "days 32": set("max_consecutive_days", 32), "notice -1": set("publish_notice_days", -1),
+		"notice 61": set("publish_notice_days", 61), "version 0": set("version", 0), "version as text": set("version", "1"),
+		"shift as text": set("max_shift_minutes", "480"), "an empty site": set("site", ""), "a site of 65": set("site", strings.Repeat("s", 65)),
+		"the profile's type": mutate(func(e, _ map[string]any) {
+			e["type"] = "com.warehouse.wms.workforce-scheduling.associate.WorkRulePolicyChanged"
+		}),
+		"foreign schema": mutate(func(e, _ map[string]any) {
+			e["dataschema"] = "urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v2"
+		}),
+		"no subject": mutate(func(e, _ map[string]any) { delete(e, "subject") }),
+	}
+	for name, v := range broken {
+		if err := valid(v); err == nil {
+			t.Errorf("%s: the schema accepted a broken payload", name)
+		}
+	}
+	for _, c := range []struct {
+		key string
+		v   int
+	}{
+		{"max_shift_minutes", 60}, {"max_shift_minutes", 960}, {"min_rest_minutes", 0}, {"min_rest_minutes", 2880},
+		{"max_weekly_minutes", 60}, {"max_weekly_minutes", 10080}, {"max_consecutive_days", 1}, {"max_consecutive_days", 31},
+		{"publish_notice_days", 0}, {"publish_notice_days", 60}, {"version", 1},
+	} {
+		if err := valid(set(c.key, c.v)); err != nil {
+			t.Errorf("%s = %d is refused: %v", c.key, c.v, err)
+		}
 	}
 }

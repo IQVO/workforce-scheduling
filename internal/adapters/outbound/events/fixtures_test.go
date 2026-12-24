@@ -6,6 +6,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
+	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
@@ -87,4 +88,20 @@ func day(t *testing.T, s string) shared.LocalDate {
 	d, err := shared.ParseLocalDate(s)
 	check(t, err)
 	return d
+}
+
+// ruleSite is the site every work rule fixture is about.
+const ruleSite = "WH1"
+
+// ruleEvents drives a real work rule policy through its two kinds of command and returns what it raised,
+// in order: the first definition (version 1) and a change an hour later (version 2) that narrows the
+// longest shift.
+func ruleEvents(t *testing.T) []rules.Event {
+	t.Helper()
+	site, err := shared.NewSiteCode(ruleSite)
+	check(t, err)
+	p, err := rules.Define(site, rules.Rules{MaxShiftMinutes: 600, MinRestMinutes: 660, MaxWeeklyMinutes: 2880, MaxConsecutiveDays: 6, PublishNoticeDays: 14}, raisedAt)
+	check(t, err)
+	check(t, p.Change(rules.Rules{MaxShiftMinutes: 480, MinRestMinutes: 720, MaxWeeklyMinutes: 2400, MaxConsecutiveDays: 5, PublishNoticeDays: 7}, raisedAt.Add(time.Hour)))
+	return p.PullEvents()
 }

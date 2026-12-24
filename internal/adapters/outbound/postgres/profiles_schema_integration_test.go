@@ -50,11 +50,13 @@ func TestMigration0004StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = m.Close() }()
-	if err := m.Steps(-1); err != nil {
-		t.Fatalf("one step down: %v", err)
+	// changed because: migration 0005 is applied on top of 0004, so 0004 is two steps from the top; the step
+	// that undoes 0005 comes first and the work rule table must be gone with it.
+	if err := m.Steps(-2); err != nil {
+		t.Fatalf("two steps down: %v", err)
 	}
 	conn, ctx := connect(t, dsn)
-	for _, table := range []string{"work_profiles", "work_profile_qualifications"} {
+	for _, table := range []string{"work_profiles", "work_profile_qualifications", "work_rule_policies"} {
 		if tableExists(ctx, t, conn, table) {
 			t.Fatalf("%s survived its down migration", table)
 		}
