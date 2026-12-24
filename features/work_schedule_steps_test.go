@@ -86,6 +86,32 @@ func registerRosterWhen(sc *godog.ScenarioContext, w *world) {
 		w.freshKey("POST", w.rosterState().path+"/assignments", jsonBody(map[string]string{"associate_id": who, "scheduled_shift_id": id}))
 		return nil
 	})
+	sc.Step(`^"([^"]*)" is assigned to the "([^"]*)" shift of "([^"]*)" for the path "([^"]*)"$`, func(who, code, date, path string) error {
+		id, err := w.shiftOf(code, date)
+		if err != nil {
+			return err
+		}
+		w.freshKey("POST", w.rosterState().path+"/assignments", jsonBody(map[string]string{"associate_id": who, "scheduled_shift_id": id, "intended_path": path}))
+		return nil
+	})
+	sc.Step(`^the assignment of "([^"]*)" to the "([^"]*)" shift of "([^"]*)" is sent twice under one key$`, func(who, code, date string) error {
+		id, err := w.shiftOf(code, date)
+		if err != nil {
+			return err
+		}
+		body := jsonBody(map[string]string{"associate_id": who, "scheduled_shift_id": id})
+		first := w.send("POST", w.rosterState().path+"/assignments", "one-key", body)
+		again := w.send("POST", w.rosterState().path+"/assignments", "one-key", body)
+		if again.header.Get("Idempotency-Replayed") != "true" || string(first.body) != string(again.body) {
+			return fmt.Errorf("the second send was not a replay of the first: %d %s", again.status, again.body)
+		}
+		return nil
+	})
+	sc.Step(`^the publication is sent twice under one key$`, func() error {
+		w.send("POST", w.rosterState().path+"/publications", "pub-key", "")
+		w.send("POST", w.rosterState().path+"/publications", "pub-key", "")
+		return nil
+	})
 	sc.Step(`^"([^"]*)" is taken off the "([^"]*)" shift of "([^"]*)"$`, func(who, code, date string) error {
 		id, err := w.shiftOf(code, date)
 		if err != nil {

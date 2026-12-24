@@ -110,3 +110,29 @@ Feature: A roster is drafted in private, published all or nothing and amended in
     Given the roster is published
     When the roster is published
     Then the answer is 409 "schedule-already-published"
+
+  Scenario: An associate cannot work more minutes in a week than the site allows
+    Given site "WH1" sets the work rules to a longest shift of 600 minutes and a weekly cap of 900 minutes
+    And "A100" is assigned to the "DAY" shift of "2026-12-28"
+    When "A100" is assigned to the "DAY" shift of "2026-12-29"
+    Then the answer is 422 "weekly-minutes-exceeded"
+    And the roster is DRAFT at version 2 with 1 assignment
+
+  Scenario: The intended path needs the qualification on the day of the shift
+    Given "PICK" is granted to "A100" from "2026-12-29" with no end
+    When "A100" is assigned to the "DAY" shift of "2026-12-28" for the path "PICK"
+    Then the answer is 422 "qualification-missing"
+    When "A100" is assigned to the "DAY" shift of "2026-12-29" for the path "PICK"
+    Then the answer is 201
+    And the roster is DRAFT at version 2 with 1 assignment
+
+  Scenario: A replayed publication and a replayed assignment announce nothing more
+    Given "A100" is assigned to the "DAY" shift of "2026-12-28"
+    And the roster is published
+    And the "DAY" shift of "2027-01-12" is scheduled
+    When the assignment of "A200" to the "DAY" shift of "2027-01-12" is sent twice under one key
+    Then the answer is 201
+    And the roster announcements are "SchedulePublished, AssociateScheduled, AssociateScheduled"
+    When the publication is sent twice under one key
+    Then the answer is 409 "schedule-already-published"
+    And the roster announcements are "SchedulePublished, AssociateScheduled, AssociateScheduled"
