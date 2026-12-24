@@ -39,6 +39,8 @@ Work rules (ADR 0012): `PUT /sites/{site}/work-rules` (201 defined, 200 replaced
 RETRYABLE; 422 `invalid-work-rules` (names every offending field) is FINAL; 422 `shift-exceeds-site-maximum`, returned by
 the shift routes, is RETRYABLE.
 
+Coverage (ADR 0014), reads only: `GET /coverage` (`site`, `scheduled_shift_id`, `path_id`, `gap=open|closed`, `limit` 1 to 500, `cursor`; keyset on the bytes of site, shift, path), `GET /coverage/{scheduled_shift_id}/{path_id}` (404 `coverage-not-found`, RETRYABLE) and `GET /coverage/unmatched` (the labour plans that name no scheduled shift, with the `count` of all of them). No mutation verb: the copy is fed by events only.
+
 Work schedules (ADR 0013): `POST /sites/{site}/work-schedules` (201 a draft), `GET /sites/{site}/work-schedules/{from}/{to}`
 (with the assignments), `GET /work-schedules` (`site`, `status`, `limit`, `cursor`; keyset by site, then first day),
 `POST .../assignments` (201), `POST .../unassignments` (200) and `POST .../publications` (200 with the published schedule; a request body is not read). No `DELETE`.

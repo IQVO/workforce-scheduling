@@ -17,7 +17,7 @@ repository contract run on a real database), its REST resources (`/work-profiles
 (ADR 0011). The work rule policy of a site (ADR 0012) and the **work schedule**, the roster of a site for up to 42 days
 (ADR 0013), are built the same way: the roster is drafted in private, published all or nothing, amended in the open, stored
 in Postgres behind two exclusion constraints (`btree_gist`), served under `/sites/{site}/work-schedules` and announced as
-`SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`. No chart exists yet.
+`SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`. The **coverage** (ADR 0014) is the first thing this service reads from another: it keeps a version-guarded local copy of warehouse-planning's `LabourPlanCommitted` (on its own consumer group, `LABOUR_PLAN_CONSUMER_GROUP`, off unless set), sets the heads a plan requires against the heads of the published rosters per shift and path, serves it under `/coverage` and announces a change of the gap as `CoverageGapDetected`. No chart exists yet.
 
 ## Running the API
 
@@ -68,6 +68,7 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0011](docs/adr/0011-work-profile-persistence-rest-and-events.md) | The work profile in Postgres, over REST and as events: schema and collation, the lock and the keyset, status classes and replay classes, the two qualification events and what a consumer does with them |
 | [ADR 0012](docs/adr/0012-work-rule-policy.md) | The work rule policy of a site: the five values and their ranges, how the longest shift narrows the shift calendar, the Postgres table, `PUT /sites/{site}/work-rules`, the replay classes and the `WorkRulePolicyChanged` event |
 | [ADR 0013](docs/adr/0013-work-schedule.md) | The work schedule: the roster of a site drafted in private and published all or nothing, facts in and events out, late changes, the cancelled-shift and time-off decisions, the two exclusion constraints and why they are the database's, the locks that keep a race from becoming a deadlock, the REST resources and the three events |
+| [ADR 0014](docs/adr/0014-coverage-and-the-labour-plan-copy.md) | The coverage and the labour plan copy: the pinned producer contract and its key, the version-guarded copy and the claim in one unit of work, published-only gap, the plan that names no shift, the one-statement recompute and its locks, `CoverageGapDetected` and when it is raised, the consumer policy (DLQ, retry, hold) and the three reads |
 
 ## Architecture Decision Records
 
