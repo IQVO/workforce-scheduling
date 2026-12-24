@@ -62,9 +62,10 @@ func TestManyOpenSavesOfBigRostersDoNotExhaustTheLockTable(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	free := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(free)
 	held := make(chan error, sites)
 	var wg sync.WaitGroup
+	// one cleanup, in this order: the holders are freed, then waited for (cleanups run last first, so two would wait first)
+	t.Cleanup(func() { free(); wg.Wait() })
 	for k := range sites {
 		wg.Add(1)
 		go func() {

@@ -28,9 +28,14 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
    `internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml` and registered in `contracts/pinned.json`; the
    `pinned-contracts` job fails when it drifts from the producer's `develop`. The contract test reads the producer's own
    examples from the pin and drives them through the real decoder, so a producer change that breaks this reader fails here.
-4. **The consumed event is not declared in this service's AsyncAPI as a channel.** `TestAsyncAPIListsExactlyTheEventsTheDomainRaises`
-   pins the file to the one topic this service writes; the consumed message is described in the prose of the
-   `info.description` and here instead.
+4. **The consumed event is declared in this service's AsyncAPI, tagged `consumed`.** `LabourPlanCommitted` sits on a channel of
+   its own (`warehouse.warehouse-planning.events`) with a `receive` operation and the same tag, the producer's `type`,
+   `source` and `dataschema` as constants, and only the data fields the consumer reads (a field the producer may omit is not
+   required here). The spec-breaking gates see it and report a change to it as a warning, never a failure.
+   `TestAsyncAPIListsExactlyTheEventsTheDomainRaises` and its siblings say "every channel not tagged `consumed` is the one
+   topic this service writes", and `TestEveryConsumedMessageIsThePinnedProducers` holds every consumed message to the pinned
+   producer's contract (topic, constants, fields and their types, which are required, and every example the producer
+   publishes validates against it). A change to the declaration follows the pin, never the other way round.
 
 ### The copy
 
@@ -66,7 +71,9 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
     its row (the requirement arrived first, the shift copy may follow): there is no foreign key to the calendar. An
     assignment to a path no plan names makes a row with `required_heads` 0.
 13. **A plan of another site than the shift is kept, flagged `site_mismatch` and never announced.** The shift decides which
-    site a roster belongs to; a plan that names another is a data problem somebody has to look at, not a gap.
+    site a roster belongs to; a plan that names another is a data problem somebody has to look at, not a gap. When several plans name one `(shift, path)`, the plan with the smallest key
+    (site, shift id, path, in bytes) decides the row's heads and site; so a plan that moves to another site while it holds that
+    smallest key moves the whole row to that site, and the row version moves with it.
 14. **The recompute is one statement per refresh**, in the unit of work of its cause: the consumer applying a newer plan,
     the publication of a schedule, an assignment or an unassignment in a published schedule, and an assignment or an
     unassignment in a draft (for `draft_heads`). It creates the missing rows, takes the row locks in the byte order of the
@@ -76,6 +83,11 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
 15. **Lock footprint.** One refresh locks one coverage row per affected `(shift, path)`; a publication of a roster refreshes
     every shift and path it touches in one statement, in key order. The plan copy is serialised per plan key by one
     transaction-scoped advisory lock (a row lock cannot hold a row that is not stored yet).
+    **Cost of a publication.** The publication of the largest roster (5,000 assignments on 5,000 distinct keys) answers in
+    1.65 s without the coverage, 2.16 s with a projector that does nothing (the cost of the second statement and the unit of
+    work), 3.69 s with the real recompute and 4.0 s under load on the same machine; a load average of 40 took 13.6 s. The
+    test bound is therefore 30 s, which fails an order of magnitude and not a busy runner, and the load-independent assertion
+    is the number of relay passes the drain takes.
 16. **The schedule aggregate and its events are untouched.** The coverage is a projection beside it: the schedule use cases
     call a `CoverageProjector` port, with a twin in memory that the same contract suite covers.
 
@@ -86,9 +98,11 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
     `urn:warehouse:workforce-scheduling:events:CoverageGapDetected:v1`) is raised only when the gap after a recompute differs
     from `last_gap_announced`, as warehouse-planning's `LabourPlanDriftDetected` is raised only when the drift changes. The
     first computation of a row with no gap raises nothing; a gap that opens, changes, closes (payload `gap_heads: 0`) and
-    reopens is announced each time, and never twice for one value.
-18. **`version` is the version of the coverage row**, strictly increasing per key and **not consecutive**: the row moves
-    on every change of what it says (a draft, a change of the plan) and the event is raised only when the gap moves.
+    reopens is announced each time, and never twice for one value. Unlike the drift event, the return to zero is announced: a consumer that saw a gap must be told it
+    is gone.
+18. **`version` is the version of the coverage row**, strictly increasing per key and the row's own version is gap-free (it moves by
+    one on every change of what the row says: a draft, a change of the plan), but the events are raised only when the gap
+    moves, so the versions a consumer sees on the topic skip the changes that left the gap alone.
     Consumers keep the highest `version` per `(scheduled_shift_id, path_id)` and dedupe on the CloudEvents `id`.
 19. **Additive.** The message and its schemas are added to the AsyncAPI; `asyncapi_breaking.py` reports no breaking change.
     `x-no-consumer-reason` is set: no consumer declares the type yet.
@@ -104,7 +118,14 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
     and its offset is committed past. A failure that is the environment's is retried with a backoff from 500 ms to 30 s and
     never dead-lettered, its offset stays uncommitted. **A failure nobody classified holds the partition**, retried and
     logged, until it is fixed or the consumer is stopped: parking it would lose a plan silently. A shutdown that interrupts
-    a message leaves it uncommitted and never dead-letters it.
+    a message leaves it uncommitted and never dead-letters it. A `shift_start` that is the zero instant (any spelling of
+    `0001-01-01T00:00:00Z`) is refused as malformed and dead-lettered: the model reads that instant as "no start", so it
+    could not be stored as a value. The cause of a failure is cut once, at 512 bytes on a rune boundary, before it reaches the
+    header, the log line and the span, so a poison message of 600 KB makes a dead letter of a few KB and never of the size of
+    its payload. **A consumer that stops is not silent**: when the loop ends with an error (a commit or a dead-letter write
+    that failed) it is logged through the injected logger with a bounded text, counted in
+    `workforce_scheduling_labour_plan_consumer_stopped_total` and followed by `exit(1)`, so the pod restarts and resumes from
+    its committed offset; an end caused by the stop of the process exits nothing.
 22. **Observable.** `workforce_scheduling_labour_plan_messages_total{outcome}` (applied, unmatched, duplicate, stale, unknown,
     poison, retried, other) and `workforce_scheduling_labour_plan_last_applied_timestamp_seconds`; a span per message
     continuing the producer's trace. Log lines carry no line break an event put there.
@@ -115,6 +136,12 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
     `cursor`, keyset on the bytes of `(site, scheduled_shift_id, path_id)`), `GET /coverage/{scheduled_shift_id}/{path_id}`
     (404 `coverage-not-found`, RETRYABLE) and `GET /coverage/unmatched` (the legacy plans with the count of all of them).
     Reads only; additive for `oasdiff`.
+24. **A cancelled shift is counted as it stands and is not an open gap.** The schedule keeps the assignments of a cancelled
+    shift (ADR 0013), so the coverage keeps counting them and raises nothing new. The reader joins the calendar's status at
+    the time of the read: `GET /coverage?gap=open` leaves out the rows of cancelled shifts (a cancelled shift's gap is not
+    one to act on; `ShiftCancelled` already told its consumers), every other read keeps them, and each row carries a
+    `shift_cancelled` boolean (false for a shift this database does not hold). The flag is read, not stored: the row, its
+    version and the event do not change.
 
 ## Consequences
 
