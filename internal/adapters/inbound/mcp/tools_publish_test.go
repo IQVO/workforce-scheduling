@@ -308,16 +308,25 @@ func TestConcurrentIdenticalPublishesAreOneExecutionAndReplays(t *testing.T) {
 	}
 }
 
-func TestPublishIsUnavailableWithoutItsIdempotencyGuard(t *testing.T) {
-	r := newRigWith(t, func(d *inboundmcp.Deps) { d.Idempotency = inboundmcp.IdempotencyDeps{} })
-	res, err := r.session.ListTools(context.Background(), nil)
-	must(t, err)
-	for _, tool := range res.Tools {
-		if tool.Name == "publish_work_schedule" {
-			t.Fatal("publish_work_schedule is registered without an idempotency guard")
-		}
-	}
-	if len(res.Tools) != 13 {
-		t.Fatalf("%d tools without the guard, want the 13 reads", len(res.Tools))
+func TestPublishIsUnavailableWithoutAnyPortOfItsIdempotencyGuard(t *testing.T) {
+	for name, drop := range map[string]func(*inboundmcp.IdempotencyDeps){
+		"the whole guard":  func(g *inboundmcp.IdempotencyDeps) { *g = inboundmcp.IdempotencyDeps{} },
+		"the unit of work": func(g *inboundmcp.IdempotencyDeps) { g.UoW = nil },
+		"the store":        func(g *inboundmcp.IdempotencyDeps) { g.Store = nil },
+		"the clock":        func(g *inboundmcp.IdempotencyDeps) { g.Clock = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRigWith(t, func(d *inboundmcp.Deps) { drop(&d.Idempotency) })
+			res, err := r.session.ListTools(context.Background(), nil)
+			must(t, err)
+			for _, tool := range res.Tools {
+				if tool.Name == "publish_work_schedule" {
+					t.Fatal("publish_work_schedule is registered without a port of its idempotency guard")
+				}
+			}
+			if len(res.Tools) != 13 {
+				t.Fatalf("%d tools without the guard, want the 13 reads", len(res.Tools))
+			}
+		})
 	}
 }

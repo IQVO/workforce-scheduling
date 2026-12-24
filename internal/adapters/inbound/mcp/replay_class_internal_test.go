@@ -94,6 +94,17 @@ func readEntry(t *testing.T, entry *ast.CompositeLit, mcpShape bool) (string, tw
 	return stringOf(t, call.Args[1]), twin{types.ExprString(parts[0]), intOf(t, call.Args[0]), types.ExprString(parts[2])}, true
 }
 
+// className is the identifier the catalogue literals spell a class with.
+func className(c replayClass) string {
+	switch c {
+	case replayFinal:
+		return "replayFinal"
+	case replayRetryable:
+		return "replayRetryable"
+	}
+	return "replayUnset"
+}
+
 func restCatalogue(t *testing.T) map[string]twin {
 	t.Helper()
 	all := map[string]twin{}
@@ -125,7 +136,7 @@ func TestEveryMCPProblemDeclaresTheTargetStatusAndClassOfItsRESTTwin(t *testing.
 		switch {
 		case !has && !mcpOnly[e.slug]:
 			t.Errorf("%s has no entry in the REST catalogue: add one there, or list it in mcpOnly", e.slug)
-		case has && (got.target != twin.target || got.status != twin.status || got.class != twin.class):
+		case has && (got.target != twin.target || e.status != twin.status || className(e.class) != twin.class):
 			t.Errorf("%s is %+v here and %+v in the REST catalogue: one problem, one status and one class on both surfaces", e.slug, got, twin)
 		}
 	}

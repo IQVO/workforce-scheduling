@@ -32,10 +32,14 @@ func seeded(t *testing.T) *rig {
 
 func definePattern(t *testing.T, r *rig) {
 	t.Helper()
-	_, err := r.svc.DefinePattern(context.Background(), usecases.DefinePatternCmd{Site: "WH1", Code: "DAY", PatternSpec: usecases.PatternSpec{
-		Name: "Day", Zone: "Europe/Lisbon", Weekdays: []string{"Monday", "Tuesday"}, Start: "06:00", End: "14:00",
-		Breaks: []usecases.BreakInput{{OffsetMinutes: 240, Minutes: 30, Paid: false}},
-	}})
+	for _, code := range []string{"DAY", "OLD"} {
+		_, err := r.svc.DefinePattern(context.Background(), usecases.DefinePatternCmd{Site: "WH1", Code: code, PatternSpec: usecases.PatternSpec{
+			Name: "Day", Zone: "Europe/Lisbon", Weekdays: []string{"Monday", "Tuesday"}, Start: "06:00", End: "14:00",
+			Breaks: []usecases.BreakInput{{OffsetMinutes: 240, Minutes: 30, Paid: false}},
+		}})
+		must(t, err)
+	}
+	_, err := r.svc.RetirePattern(context.Background(), "WH1", "OLD")
 	must(t, err)
 }
 
@@ -120,6 +124,24 @@ var readCases = []readCase{
 				t.Fatalf("assignments = %v", a)
 			}
 		}},
+	{"no published schedule while the only one is a draft", "list_work_schedules",
+		func(*rig) map[string]any { return map[string]any{"site": "WH1", "status": "PUBLISHED"} },
+		func(t *testing.T, _ *rig, got map[string]any) {
+			if it := items(got); len(it) != 0 {
+				t.Fatalf("items = %v, want none", it)
+			}
+		}},
+	{"the retired patterns of a site", "list_shift_patterns",
+		func(*rig) map[string]any { return map[string]any{"site": "WH1", "include_retired": true} },
+		func(t *testing.T, _ *rig, got map[string]any) {
+			var codes []string
+			for _, it := range items(got) {
+				codes = append(codes, it["code"].(string)+"/"+it["status"].(string))
+			}
+			if len(codes) != 2 {
+				t.Fatalf("patterns with the retired ones = %v, want DAY/ACTIVE and OLD/RETIRED", codes)
+			}
+		}},
 	{"the schedules of a site by status", "list_work_schedules",
 		func(*rig) map[string]any { return map[string]any{"site": "WH1", "status": "DRAFT"} },
 		func(t *testing.T, _ *rig, got map[string]any) {
@@ -167,8 +189,12 @@ func TestEveryReadToolAnswersWhatTheUseCaseAnswers(t *testing.T) {
 			tc.check(t, r, r.ok(tc.tool, tc.args(r)))
 		})
 	}
-	if len(readCases) != 13 {
-		t.Fatalf("%d read cases, want one per read tool (13)", len(readCases))
+	covered := map[string]bool{}
+	for _, tc := range readCases {
+		covered[tc.tool] = true
+	}
+	if len(covered) != 13 {
+		t.Fatalf("%d read tools have a case, want all 13", len(covered))
 	}
 }
 

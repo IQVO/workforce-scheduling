@@ -1,7 +1,9 @@
 package http_test
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -102,5 +104,35 @@ func TestAPublicationIgnoresARequestBody(t *testing.T) {
 	}
 	if m := a.json(t); m["status"] != "PUBLISHED" || m["assignment_count"] != 1.0 {
 		t.Fatalf("schedule = %v", m)
+	}
+}
+
+// The REST publication names no agent: the SchedulePublished it raises carries no initiated_by (only a publication through
+// the MCP tool does, ADR 0015).
+func TestRESTPublishStampsNoInitiatorOnSchedulePublished(t *testing.T) {
+	f := rosterFixture(t)
+	f.mustOpen()
+	f.mustAssign("EMP-1042", f.scheduleOne("2026-12-28"))
+	if a := f.publish(); a.status != 200 {
+		t.Fatalf("publish = %d %s", a.status, a.body)
+	}
+	seen := 0
+	for _, m := range f.store.Messages() {
+		if !strings.HasSuffix(m.EventType, ".SchedulePublished") {
+			continue
+		}
+		seen++
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(m.Value, &env); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := env.Data["initiated_by"]; has {
+			t.Fatalf("a REST publication carries initiated_by: %v", env.Data)
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("%d SchedulePublished messages, want 1", seen)
 	}
 }
