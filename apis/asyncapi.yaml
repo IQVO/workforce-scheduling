@@ -667,7 +667,7 @@ components:
       name: ScheduleAdherenceMissed
       title: ScheduleAdherenceMissed
       summary: An associate of a published roster came late or did not come to a shift.
-      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed`. Raised when the adherence row of an assignment enters `late` or `no_show`, never twice for one status of one row (a no show that a late start turns into late is raised again, at a higher `version`). Dedupe on the CloudEvents `id`; keep the highest `version` per (`scheduled_shift_id`, `associate_id`). A report and an alert for the planner, never an input of a scheduling decision."
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed`. Raised when the adherence row of an assignment enters `late` or `no_show`, never twice for one status of one row (a no show that a late start turns into late is raised again, at a higher `version`: the first is true when raised and the second corrects it). A miss that is found more than 24 hours after the scheduled start is judged and not raised (a backlog after an outage must not burst into alerts). It is raised only by a deployment that collects the attendance facts. Dedupe on the CloudEvents `id`; keep the highest `version` per (`scheduled_shift_id`, `associate_id`). A report and an alert for the planner, never an input of a scheduling decision."
       contentType: application/cloudevents+json
       headers:
         $ref: '#/components/schemas/EventHeaders'
@@ -1667,7 +1667,7 @@ components:
         time:
           type: string
           format: date-time
-          description: When the roster entry was created; the instant the adherence judges. A time more than five minutes ahead of the clock of this service is dead-lettered.
+          description: When the roster entry was created; the instant the adherence judges. A time up to an hour ahead of the clock of this service is applied as of that clock (a skew between two clocks); a time further ahead is dead-lettered.
         dataschema:
           type: string
           const: urn:warehouse:workforce-management:events:AssociateShiftStarted:v1
