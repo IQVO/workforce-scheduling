@@ -18,8 +18,9 @@ const ViaMCP Via = "mcp"
 const MaxInitiatorAgentLength = 128
 
 // ErrInvalidInitiator is returned when an Initiator cannot be built: an unknown surface, or an agent id that is blank,
-// too long, not valid UTF-8 or holds a control character.
-var ErrInvalidInitiator = errors.New("initiator must name a known surface and an agent of 1..128 characters of valid UTF-8 without control characters")
+// too long, not valid UTF-8 or holds a character that is not printable (a control, a zero-width or direction character, a
+// line separator, a space other than the ASCII one).
+var ErrInvalidInitiator = errors.New("initiator must name a known surface and an agent of 1..128 printable characters of valid UTF-8")
 
 // Initiator records that an agent, and not a person at the REST API, caused a state change, and which agent. The zero
 // Initiator means "not agent-initiated" (REST, internal callers) and is never published. It is a value object: it is
@@ -43,7 +44,15 @@ func validAgent(agent string) bool {
 	if agent == "" || !utf8.ValidString(agent) || utf8.RuneCountInString(agent) > MaxInitiatorAgentLength {
 		return false
 	}
-	return !strings.ContainsFunc(agent, unicode.IsControl)
+	// The label goes onto an event other contexts read and log: only printable characters (letters, digits, marks,
+	// punctuation, symbols and the ASCII space) are allowed, so no control, format (zero-width, bidi override), line or
+	// paragraph separator or non-ASCII space can hide or reorder it. U+FFFD is what undecodable bytes become: not a label.
+	for _, r := range agent {
+		if r == utf8.RuneError || (r != ' ' && !unicode.IsPrint(r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // IsZero reports whether the change was not agent-initiated.
