@@ -57,6 +57,8 @@ type world struct {
 	profiles *usecases.ProfileService
 	err      error
 	profile  views.WorkProfileView
+	// roster is the state of the roster scenarios, made on first use.
+	roster *roster
 }
 
 func newWorld() *world {
@@ -121,6 +123,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerProfiles(sc, w)
 	registerProfileEventSteps(sc, w)
 	registerWorkRules(sc, w)
+	registerRoster(sc, w)
 }
 
 func jsonBody(v any) string {
