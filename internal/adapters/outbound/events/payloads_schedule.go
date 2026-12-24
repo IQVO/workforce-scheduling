@@ -14,6 +14,22 @@ type schedulePublishedData struct {
 	Version         int64  `json:"version"`
 	AssignmentCount int    `json:"assignment_count"`
 	OccurredAt      string `json:"occurred_at"`
+	// InitiatedBy is left out unless an agent published the schedule: REST never sets it.
+	InitiatedBy *initiatedByData `json:"initiated_by,omitempty"`
+}
+
+// initiatedByData names the agent that caused a state change and the surface it came through.
+type initiatedByData struct {
+	Agent string `json:"agent"`
+	Via   string `json:"via"`
+}
+
+// initiatedBy is the payload of an initiator, nil for none.
+func initiatedBy(by shared.Initiator) *initiatedByData {
+	if by.IsZero() {
+		return nil
+	}
+	return &initiatedByData{Agent: by.Agent(), Via: string(by.Via())}
 }
 
 // associateScheduledData is the payload of AssociateScheduled and of AssociateUnscheduled: the schedule, the assignment,
@@ -74,7 +90,7 @@ func describeSchedule(ev schedule.Event) (shape, error) {
 func publishedData(v schedule.SchedulePublished) schedulePublishedData {
 	return schedulePublishedData{
 		Site: v.Site.String(), From: v.From.String(), To: v.To.String(), Version: int64(v.Version),
-		AssignmentCount: v.AssignmentCount, OccurredAt: occurredAt(v.OccurredAt),
+		AssignmentCount: v.AssignmentCount, OccurredAt: occurredAt(v.OccurredAt), InitiatedBy: initiatedBy(v.InitiatedBy),
 	}
 }
 

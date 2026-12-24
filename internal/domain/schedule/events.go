@@ -22,6 +22,8 @@ type SchedulePublished struct {
 	Version         shared.Version
 	AssignmentCount int
 	OccurredAt      time.Time
+	// InitiatedBy is the zero Initiator unless an agent published the schedule through PublishBy.
+	InitiatedBy shared.Initiator
 }
 
 // EventName returns "SchedulePublished".

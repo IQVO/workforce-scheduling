@@ -1,0 +1,1491 @@
+[
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Return the coverage of one (scheduled shift, process path): the heads the labour plan requires, the heads of the published schedules, the heads of the drafts and gap_heads, the heads still missing. site_mismatch says the plan names another site than the shift, shift_cancelled that the calendar cancelled the shift (its gap is then not one to act on). Read-only. Fails with coverage-not-found when no row exists.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "path_id": {
+          "description": "the process path (the qualification name, e.g. PICK) the plan requires heads for",
+          "type": "string"
+        },
+        "scheduled_shift_id": {
+          "description": "the id of the scheduled shift (a lower-case version 7 UUID)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduled_shift_id",
+        "path_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_coverage",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "draft_heads": {
+          "type": "integer"
+        },
+        "gap_heads": {
+          "type": "integer"
+        },
+        "path_id": {
+          "type": "string"
+        },
+        "published_heads": {
+          "type": "integer"
+        },
+        "required_heads": {
+          "type": "integer"
+        },
+        "required_version": {
+          "type": "integer"
+        },
+        "scheduled_shift_id": {
+          "type": "string"
+        },
+        "shift_cancelled": {
+          "type": "boolean"
+        },
+        "site": {
+          "type": "string"
+        },
+        "site_mismatch": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "site",
+        "scheduled_shift_id",
+        "path_id",
+        "required_heads",
+        "required_version",
+        "published_heads",
+        "draft_heads",
+        "gap_heads",
+        "site_mismatch",
+        "shift_cancelled",
+        "version",
+        "updated_at"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Return one scheduled shift of the calendar: its site, local date, shift code, window (RFC 3339 with its zone offset), breaks, status (SCHEDULED or CANCELLED) and cancel reason. Read-only. Fails with not-found when no shift has that id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "scheduled_shift_id": {
+          "description": "the id of the scheduled shift (a lower-case version 7 UUID)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduled_shift_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_scheduled_shift",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "breaks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "minutes": {
+                "type": "integer"
+              },
+              "offset_minutes": {
+                "type": "integer"
+              },
+              "paid": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "offset_minutes",
+              "minutes",
+              "paid"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "cancel_reason": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "pattern_version": {
+          "type": "integer"
+        },
+        "scheduled_shift_id": {
+          "type": "string"
+        },
+        "site": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scheduled_shift_id",
+        "site",
+        "date",
+        "code",
+        "start",
+        "end",
+        "breaks",
+        "status",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Return one shift pattern of a site by its shift code, retired or not. Read-only. Fails with not-found when the site has no pattern with that code.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "the shift code of the pattern (e.g. DAY)",
+          "type": "string"
+        },
+        "site": {
+          "description": "the site code (e.g. WH1) the pattern belongs to",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "code"
+      ],
+      "type": "object"
+    },
+    "name": "get_shift_pattern",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "breaks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "minutes": {
+                "type": "integer"
+              },
+              "offset_minutes": {
+                "type": "integer"
+              },
+              "paid": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "offset_minutes",
+              "minutes",
+              "paid"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "crosses_midnight": {
+          "type": "boolean"
+        },
+        "end": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "site": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "weekdays": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "code",
+        "name",
+        "zone",
+        "weekdays",
+        "start",
+        "end",
+        "crosses_midnight",
+        "breaks",
+        "status",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Return the work profile of one associate: home site, employment type, contracted weekly minutes, the engagement end of an agency worker and every qualification with its validity window (expired ones included). Read-only. Fails with profile-not-found when the associate has no profile.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "associate_id": {
+          "description": "the opaque id of the associate (e.g. EMP-1042)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "associate_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_work_profile",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "associate_id": {
+          "type": "string"
+        },
+        "contracted_weekly_minutes": {
+          "type": "integer"
+        },
+        "employment": {
+          "type": "string"
+        },
+        "engagement_ends_on": {
+          "type": "string"
+        },
+        "home_site": {
+          "type": "string"
+        },
+        "qualifications": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "valid_from": {
+                "type": "string"
+              },
+              "valid_until": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "valid_from"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "registered_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "associate_id",
+        "home_site",
+        "employment",
+        "contracted_weekly_minutes",
+        "qualifications",
+        "version",
+        "registered_at",
+        "updated_at"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Return the work rules of one site: the longest shift, the shortest rest between two shifts, the most minutes of a week, the most days in a row and the notice days a published roster is changed without being late. Read-only. Fails with work-rules-not-found when the site has none (it is then limited by the calendar ceiling alone).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "site": {
+          "description": "the site code (e.g. WH1) whose work rules to read",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site"
+      ],
+      "type": "object"
+    },
+    "name": "get_work_rules",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "defined_at": {
+          "type": "string"
+        },
+        "max_consecutive_days": {
+          "type": "integer"
+        },
+        "max_shift_minutes": {
+          "type": "integer"
+        },
+        "max_weekly_minutes": {
+          "type": "integer"
+        },
+        "min_rest_minutes": {
+          "type": "integer"
+        },
+        "publish_notice_days": {
+          "type": "integer"
+        },
+        "site": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "site",
+        "max_shift_minutes",
+        "min_rest_minutes",
+        "max_weekly_minutes",
+        "max_consecutive_days",
+        "publish_notice_days",
+        "version",
+        "defined_at",
+        "updated_at"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Return one work schedule (the roster of a site over a period of 1 to 42 days) with its status (DRAFT or PUBLISHED), version, counts and every assignment: the associate, the scheduled shift, the intended path and the window of the shift. Read-only. Fails with work-schedule-not-found when the site has no schedule for exactly that period.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "the first day of the schedule period, YYYY-MM-DD",
+          "type": "string"
+        },
+        "site": {
+          "description": "the site code (e.g. WH1) of the schedule",
+          "type": "string"
+        },
+        "to": {
+          "description": "the last day of the schedule period, YYYY-MM-DD, inclusive",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "name": "get_work_schedule",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "assignment_count": {
+          "type": "integer"
+        },
+        "assignments": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "associate_id": {
+                "type": "string"
+              },
+              "intended_path": {
+                "type": "string"
+              },
+              "scheduled_shift_id": {
+                "type": "string"
+              },
+              "shift_date": {
+                "type": "string"
+              },
+              "shift_end": {
+                "type": "string"
+              },
+              "shift_start": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "associate_id",
+              "scheduled_shift_id",
+              "shift_date",
+              "shift_start",
+              "shift_end"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "cancelled_assignments": {
+          "type": "integer"
+        },
+        "from": {
+          "type": "string"
+        },
+        "late_changes": {
+          "type": "integer"
+        },
+        "opened_at": {
+          "type": "string"
+        },
+        "published_at": {
+          "type": "string"
+        },
+        "site": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "site",
+        "from",
+        "to",
+        "status",
+        "version",
+        "assignment_count",
+        "late_changes",
+        "cancelled_assignments",
+        "opened_at",
+        "updated_at",
+        "assignments"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List coverage rows in the byte order of (site, scheduled shift id, path), one keyset page at a time, optionally narrowed to a site, a scheduled shift, a path or gap=open (rows that miss heads) or gap=closed. Read-only: it states the facts of the read model and ranks nothing. The page carries nextCursor when there is more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "optional nextCursor of the previous page",
+          "type": "string"
+        },
+        "gap": {
+          "description": "optional: open lists the rows that miss heads (gap_heads above 0), closed those that do not",
+          "type": "string"
+        },
+        "limit": {
+          "description": "optional page size, 1 to 500 (omit it for 100)",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "path_id": {
+          "description": "optional process path (qualification name, e.g. PICK) to narrow to",
+          "type": "string"
+        },
+        "scheduled_shift_id": {
+          "description": "optional scheduled shift id to narrow to",
+          "type": "string"
+        },
+        "site": {
+          "description": "optional site code (e.g. WH1) to narrow to",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_coverage",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "draft_heads": {
+                "type": "integer"
+              },
+              "gap_heads": {
+                "type": "integer"
+              },
+              "path_id": {
+                "type": "string"
+              },
+              "published_heads": {
+                "type": "integer"
+              },
+              "required_heads": {
+                "type": "integer"
+              },
+              "required_version": {
+                "type": "integer"
+              },
+              "scheduled_shift_id": {
+                "type": "string"
+              },
+              "shift_cancelled": {
+                "type": "boolean"
+              },
+              "site": {
+                "type": "string"
+              },
+              "site_mismatch": {
+                "type": "boolean"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "site",
+              "scheduled_shift_id",
+              "path_id",
+              "required_heads",
+              "required_version",
+              "published_heads",
+              "draft_heads",
+              "gap_heads",
+              "site_mismatch",
+              "shift_cancelled",
+              "version",
+              "updated_at"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the scheduled shifts of a site in the order of (date, start, id), one keyset page at a time, optionally narrowed to a range of local dates, a shift code or a status. Read-only. The page carries nextCursor when there is more: send it back as cursor to read on. Fails with invalid-list-query for a bad limit, status or cursor.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "optional shift code to narrow to (e.g. DAY)",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "optional nextCursor of the previous page",
+          "type": "string"
+        },
+        "from": {
+          "description": "optional first local date of the range, YYYY-MM-DD, inclusive",
+          "type": "string"
+        },
+        "limit": {
+          "description": "optional page size, 1 to 500 (omit it for 100)",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "site": {
+          "description": "the site code (e.g. WH1) whose scheduled shifts to list",
+          "type": "string"
+        },
+        "status": {
+          "description": "optional status to narrow to: SCHEDULED or CANCELLED",
+          "type": "string"
+        },
+        "to": {
+          "description": "optional last local date of the range, YYYY-MM-DD, inclusive",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site"
+      ],
+      "type": "object"
+    },
+    "name": "list_scheduled_shifts",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "breaks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "minutes": {
+                      "type": "integer"
+                    },
+                    "offset_minutes": {
+                      "type": "integer"
+                    },
+                    "paid": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "offset_minutes",
+                    "minutes",
+                    "paid"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "cancel_reason": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string"
+              },
+              "end": {
+                "type": "string"
+              },
+              "pattern_version": {
+                "type": "integer"
+              },
+              "scheduled_shift_id": {
+                "type": "string"
+              },
+              "site": {
+                "type": "string"
+              },
+              "start": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "scheduled_shift_id",
+              "site",
+              "date",
+              "code",
+              "start",
+              "end",
+              "breaks",
+              "status",
+              "version"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the shift patterns of a site ordered by shift code: the weekdays, the clock window in the zone of the site, the breaks and the status (ACTIVE or RETIRED). Read-only. Retired patterns are left out unless include_retired is true.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_retired": {
+          "description": "optional: true also lists the retired patterns (omit it for the active ones)",
+          "type": "boolean"
+        },
+        "site": {
+          "description": "the site code (e.g. WH1) whose shift patterns to list",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site"
+      ],
+      "type": "object"
+    },
+    "name": "list_shift_patterns",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "breaks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "minutes": {
+                      "type": "integer"
+                    },
+                    "offset_minutes": {
+                      "type": "integer"
+                    },
+                    "paid": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "offset_minutes",
+                    "minutes",
+                    "paid"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "code": {
+                "type": "string"
+              },
+              "crosses_midnight": {
+                "type": "boolean"
+              },
+              "end": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "site": {
+                "type": "string"
+              },
+              "start": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "weekdays": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "zone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "code",
+              "name",
+              "zone",
+              "weekdays",
+              "start",
+              "end",
+              "crosses_midnight",
+              "breaks",
+              "status",
+              "version"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the stored labour plans that name no scheduled shift, so they feed no coverage row, with the count of all of them, in the byte order of (site, shift id, path). Read-only. The page carries nextCursor when there is more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "optional nextCursor of the previous page",
+          "type": "string"
+        },
+        "limit": {
+          "description": "optional page size, 1 to 500 (omit it for 100)",
+          "type": [
+            "null",
+            "integer"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_unmatched_plans",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "heads_source": {
+                "type": "string"
+              },
+              "hours": {
+                "type": "number"
+              },
+              "path_id": {
+                "type": "string"
+              },
+              "planned_heads": {
+                "type": "integer"
+              },
+              "shift_id": {
+                "type": "string"
+              },
+              "shift_start": {
+                "type": "string"
+              },
+              "site": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "site",
+              "shift_id",
+              "path_id",
+              "planned_heads",
+              "hours",
+              "heads_source",
+              "version"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List work profiles ordered by associate id, one keyset page at a time, optionally narrowed to a home site, an employment type, or the associates that hold a qualification on a day (qualified_for and on go together). Read-only. The page carries nextCursor when there is more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "optional nextCursor of the previous page",
+          "type": "string"
+        },
+        "employment": {
+          "description": "optional employment type to narrow to: EMPLOYEE or AGENCY",
+          "type": "string"
+        },
+        "limit": {
+          "description": "optional page size, 1 to 500 (omit it for 100)",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "on": {
+          "description": "optional day, YYYY-MM-DD, the qualification must be held on; goes together with qualified_for",
+          "type": "string"
+        },
+        "qualified_for": {
+          "description": "optional qualification (e.g. PICK) the profiles must hold; goes together with on",
+          "type": "string"
+        },
+        "site": {
+          "description": "optional home site to narrow to (e.g. WH1)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_work_profiles",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "associate_id": {
+                "type": "string"
+              },
+              "contracted_weekly_minutes": {
+                "type": "integer"
+              },
+              "employment": {
+                "type": "string"
+              },
+              "engagement_ends_on": {
+                "type": "string"
+              },
+              "home_site": {
+                "type": "string"
+              },
+              "qualifications": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "valid_from": {
+                      "type": "string"
+                    },
+                    "valid_until": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "valid_from"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "registered_at": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "associate_id",
+              "home_site",
+              "employment",
+              "contracted_weekly_minutes",
+              "qualifications",
+              "version",
+              "registered_at",
+              "updated_at"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the work rules of every site that has them, ordered by site, one keyset page at a time. Read-only. The page carries nextCursor when there is more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "optional nextCursor of the previous page",
+          "type": "string"
+        },
+        "limit": {
+          "description": "optional page size, 1 to 500 (omit it for 100)",
+          "type": [
+            "null",
+            "integer"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_work_rules",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "defined_at": {
+                "type": "string"
+              },
+              "max_consecutive_days": {
+                "type": "integer"
+              },
+              "max_shift_minutes": {
+                "type": "integer"
+              },
+              "max_weekly_minutes": {
+                "type": "integer"
+              },
+              "min_rest_minutes": {
+                "type": "integer"
+              },
+              "publish_notice_days": {
+                "type": "integer"
+              },
+              "site": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "site",
+              "max_shift_minutes",
+              "min_rest_minutes",
+              "max_weekly_minutes",
+              "max_consecutive_days",
+              "publish_notice_days",
+              "version",
+              "defined_at",
+              "updated_at"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L1"
+    },
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the work schedules ordered by site and first day, one keyset page at a time, optionally narrowed to a site or a status (DRAFT or PUBLISHED). Read-only, without the assignments: use get_work_schedule for those. The page carries nextCursor when there is more.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "description": "optional nextCursor of the previous page",
+          "type": "string"
+        },
+        "limit": {
+          "description": "optional page size, 1 to 500 (omit it for 100)",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "site": {
+          "description": "optional site code (e.g. WH1) to narrow to",
+          "type": "string"
+        },
+        "status": {
+          "description": "optional status to narrow to: DRAFT or PUBLISHED",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_work_schedules",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "assignment_count": {
+                "type": "integer"
+              },
+              "cancelled_assignments": {
+                "type": "integer"
+              },
+              "from": {
+                "type": "string"
+              },
+              "late_changes": {
+                "type": "integer"
+              },
+              "opened_at": {
+                "type": "string"
+              },
+              "published_at": {
+                "type": "string"
+              },
+              "site": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "site",
+              "from",
+              "to",
+              "status",
+              "version",
+              "assignment_count",
+              "late_changes",
+              "cancelled_assignments",
+              "opened_at",
+              "updated_at"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "nextCursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "_meta": {
+      "com.warehouse/authority": "L3"
+    },
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Publish the work schedule of a site and period, all or nothing: every assignment is judged again against the facts of this moment (profiles, qualifications, availability, the calendar, the work rules and the other schedules), and a roster that breaks a rule is refused whole with schedule-not-publishable and the violations (at most 100, with violation_count for all of them): nothing changes and the key is free to retry. A success raises SchedulePublished and one AssociateScheduled per assignment: it means the publication is committed and those events are queued in the outbox; they reach Kafka through the relay shortly after, so a success is not a delivery. Changes state (L3): call it only for a roster a human approved. idempotency_key is required: the same key and arguments return the first answer (the result is marked com.warehouse/idempotency-replayed), the same key with other arguments is idempotency-key-reused. Pass initiated_by with your agent id so the event is attributable. Fails with work-schedule-not-found, schedule-already-published, schedule-not-publishable or invalid-period.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "the first day of the schedule period, YYYY-MM-DD",
+          "type": "string"
+        },
+        "idempotency_key": {
+          "description": "required, 1 to 128 printable ASCII characters, unique per logical publication: a retry with the same key and arguments returns the first answer",
+          "type": "string"
+        },
+        "initiated_by": {
+          "additionalProperties": false,
+          "description": "optional attribution: the agent that publishes, recorded on the SchedulePublished event; it grants nothing",
+          "properties": {
+            "agent": {
+              "description": "the id of the calling agent, 1 to 128 characters",
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "site": {
+          "description": "the site code (e.g. WH1) of the schedule to publish",
+          "type": "string"
+        },
+        "to": {
+          "description": "the last day of the schedule period, YYYY-MM-DD, inclusive",
+          "type": "string"
+        }
+      },
+      "required": [
+        "site",
+        "from",
+        "to",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "name": "publish_work_schedule",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "assignment_count": {
+          "type": "integer"
+        },
+        "cancelled_assignments": {
+          "type": "integer"
+        },
+        "from": {
+          "type": "string"
+        },
+        "late_changes": {
+          "type": "integer"
+        },
+        "opened_at": {
+          "type": "string"
+        },
+        "published_at": {
+          "type": "string"
+        },
+        "site": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "site",
+        "from",
+        "to",
+        "status",
+        "version",
+        "assignment_count",
+        "late_changes",
+        "cancelled_assignments",
+        "opened_at",
+        "updated_at"
+      ],
+      "type": "object"
+    }
+  }
+]

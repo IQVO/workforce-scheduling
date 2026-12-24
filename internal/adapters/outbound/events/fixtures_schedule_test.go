@@ -51,3 +51,19 @@ func scheduleEvents(t *testing.T) []schedule.Event {
 	check(t, s.Unassign("EMP-2001", day2, facts, amended.Add(time.Hour)))
 	return s.PullEvents()
 }
+
+// initiatedPublication is the roster of a site published by an agent through MCP: the SchedulePublished event stamped with
+// who published it, as the golden of an agent's publication shows.
+func initiatedPublication(t *testing.T) schedule.SchedulePublished {
+	t.Helper()
+	site, err := shared.NewSiteCode("WH1")
+	check(t, err)
+	key := schedule.ScheduleKey{Site: site, From: day(t, "2026-12-21"), To: day(t, "2027-01-17")}
+	s, err := schedule.Open(key, raisedAt)
+	check(t, err)
+	standard := rules.Rules{MaxShiftMinutes: 600, MinRestMinutes: 660, MaxWeeklyMinutes: 2400, MaxConsecutiveDays: 6, PublishNoticeDays: 7}
+	by, err := shared.NewInitiator(shared.ViaMCP, "planner-7")
+	check(t, err)
+	check(t, s.PublishBy(schedule.Facts{Rules: &standard}, raisedAt.Add(time.Hour), by))
+	return s.PullEvents()[0].(schedule.SchedulePublished)
+}

@@ -17,7 +17,7 @@ repository contract run on a real database), its REST resources (`/work-profiles
 (ADR 0011). The work rule policy of a site (ADR 0012) and the **work schedule**, the roster of a site for up to 42 days
 (ADR 0013), are built the same way: the roster is drafted in private, published all or nothing, amended in the open, stored
 in Postgres behind two exclusion constraints (`btree_gist`), served under `/sites/{site}/work-schedules` and announced as
-`SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`. The **coverage** (ADR 0014) is the first thing this service reads from another: it keeps a version-guarded local copy of warehouse-planning's `LabourPlanCommitted` (on its own consumer group, `LABOUR_PLAN_CONSUMER_GROUP`, off unless set), sets the heads a plan requires against the heads of the published rosters per shift and path, serves it under `/coverage` and announces a change of the gap as `CoverageGapDetected`. No chart exists yet.
+`SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`. The **coverage** (ADR 0014) is the first thing this service reads from another: it keeps a version-guarded local copy of warehouse-planning's `LabourPlanCommitted` (on its own consumer group, `LABOUR_PLAN_CONSUMER_GROUP`, off unless set), sets the heads a plan requires against the heads of the published rosters per shift and path, serves it under `/coverage` and announces a change of the gap as `CoverageGapDetected`. The **MCP server** (ADR 0015, `cmd/mcp`) gives an agent the same facts through thirteen read tools and one write, `publish_work_schedule` (L3, idempotent, attributable through `initiated_by`); it is unauthenticated like the REST API and has no A2A counterpart yet. No chart exists yet.
 
 ## Running the API
 
@@ -47,6 +47,23 @@ outbox keeps the events while the broker is away), `GET /metrics` the Prometheus
 `workforce_scheduling_outbox_pending`, `workforce_scheduling_outbox_parked` (unpublished rows at the attempt cap),
 `workforce_scheduling_outbox_oldest_unpublished_age_seconds` and the published, failed and purged counters. Every `POST` and `PUT` needs an `Idempotency-Key`.
 
+## Running the MCP server
+
+`cmd/mcp` is a second binary of the same image (`/app/mcp`), on Postgres only. It serves MCP over stateless Streamable HTTP at
+`/` and `/mcp` and `GET /healthz`; [the tools](docs/mcp/tools.md) and [the governance rules](docs/mcp/governance-charter.md) are
+under `docs/mcp/`. It writes outbox rows and publishes nothing: the relay of `cmd/api` drains them, so it has no Kafka setting.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | none, required | Postgres DSN; a missing value is a boot error, before the listener binds |
+| `MIGRATIONS_DATABASE_URL` | `DATABASE_URL` | direct DSN the boot migrations run against |
+| `MCP_ADDR` | `:8090` | listen address |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `OTEL_SERVICE_NAME` | `workforce-scheduling-mcp` | `service.name` of spans and metrics |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP/gRPC Collector, `host:port` or URL |
+| `SERVICE_VERSION` | `dev` | `service.version` of spans and metrics |
+| `ENVIRONMENT` | `local` | `deployment.environment.name` of spans and metrics |
+
 ## Disclaimer
 
 This project is a domain-driven design study. It is not associated with, endorsed by or affiliated with any company, and it uses no company's code, data, logos or trademarks. All names, figures and examples are illustrative or synthetic.
@@ -69,10 +86,13 @@ This project is a domain-driven design study. It is not associated with, endorse
 | [ADR 0012](docs/adr/0012-work-rule-policy.md) | The work rule policy of a site: the five values and their ranges, how the longest shift narrows the shift calendar, the Postgres table, `PUT /sites/{site}/work-rules`, the replay classes and the `WorkRulePolicyChanged` event |
 | [ADR 0013](docs/adr/0013-work-schedule.md) | The work schedule: the roster of a site drafted in private and published all or nothing, facts in and events out, late changes, the cancelled-shift and time-off decisions, the two exclusion constraints and why they are the database's, the locks that keep a race from becoming a deadlock, the REST resources and the three events |
 | [ADR 0014](docs/adr/0014-coverage-and-the-labour-plan-copy.md) | The coverage and the labour plan copy: the pinned producer contract and its key, the version-guarded copy and the claim in one unit of work, published-only gap, the plan that names no shift, the one-statement recompute and its locks, `CoverageGapDetected` and when it is raised, the consumer policy (DLQ, retry, hold) and the three reads |
+| [ADR 0015](docs/adr/0015-mcp-inbound-adapter.md) | The MCP server: an inbound adapter over the use cases, thirteen L1 reads and one L3 write, the tool ceiling, who relays, the idempotency guard and the replay classes, `initiated_by` on `SchedulePublished`, the governance tests, and that there is no A2A yet |
+| [MCP tools](docs/mcp/tools.md) | Every tool, the resource and the prompt of `cmd/mcp`, with arguments, levels and refusals |
+| [MCP governance](docs/mcp/governance-charter.md) | The rules of the MCP surface and the test that holds each |
 
 ## Architecture Decision Records
 
-Thirteen ADRs under `docs/adr/` (indexed above).
+Fifteen ADRs under `docs/adr/` (indexed above).
 
 ## License
 

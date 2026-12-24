@@ -13,8 +13,6 @@ import (
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
 	inboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/kafka"
-	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
-	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
@@ -22,6 +20,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/composition"
 )
 
 // Limits of the HTTP server. The header and body reads are bounded in time, an idle keep-alive
@@ -180,12 +179,9 @@ func newOutboxRelay(pool *pgxpool.Pool, sink postgres.Sink, logger *slog.Logger,
 }
 
 // wire runs the migrations, opens the pool and builds the router, the relay and the purges over the
-// real adapters.
+// real adapters. The use cases are the ones cmd/mcp wires too (internal/composition).
 func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
-	if err := postgres.RunMigrations(postgres.MigrationsURL(cfg.databaseURL, cfg.migrationsURL)); err != nil {
-		return nil, fmt.Errorf("migrations: %w", err)
-	}
-	pool, err := postgres.NewPool(ctx, cfg.databaseURL)
+	pool, err := composition.OpenPool(ctx, cfg.databaseURL, cfg.migrationsURL)
 	if err != nil {
 		return nil, err
 	}
@@ -202,44 +198,20 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		pool.Close()
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
-	uow := postgres.NewUnitOfWork(pool)
-	svc := usecases.NewService(usecases.Deps{
-		Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: uow,
-		Clock: system.Clock{}, Ids: system.NewIdGenerator(),
-		// The events a command raises are encoded as CloudEvents and inserted into the outbox in the
-		// same transaction as the write; the relay publishes them afterwards.
-		Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
-	})
-	profiles := usecases.NewProfileService(usecases.ProfileDeps{
-		Profiles: postgres.NewProfileRepo(pool), UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
-	})
-	ruleSvc := usecases.NewRulesService(usecases.RulesDeps{
-		Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
-	})
-	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
-		Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
-		// Time off is not a concept of this service yet: nobody is ever blocked. A later adapter replaces this one.
-		Availability: availability.NoTimeOff{}, UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
-		Coverage: postgres.NewCoverageProjector(pool),
-	})
-	idempotency := postgres.NewIdempotencyStore(pool)
+	uc := composition.NewUseCases(pool)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})
 	handler := inboundhttp.NewRouter(&inboundhttp.Server{
-		Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(postgres.NewCoverageReader(pool)), Idempotency: idempotency, UoW: uow, Readiness: readiness,
+		Service: uc.Calendar, Profiles: uc.Profiles, Rules: uc.Rules, Schedules: uc.Schedules, Coverage: uc.Coverage, Idempotency: uc.Idempotency, UoW: uc.UoW, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
-	record := &usecases.RecordLabourRequirement{
-		Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Coverage: postgres.NewCoverageProjector(pool),
-		UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
-	}
 	return &app{
-		labourPlan:  newLabourPlanConsumer(cfg, record, metrics, logger),
+		labourPlan:  newLabourPlanConsumer(cfg, uc.RecordLabour, metrics, logger),
 		supervision: superviseConsumer(logger, metrics),
 		pool:        pool, readiness: readiness, server: newHTTPServer(handler),
-		purger:        housekeeping.NewIdempotencyPurger(idempotency, system.Clock{}, metrics),
+		purger:        housekeeping.NewIdempotencyPurger(uc.Idempotency, system.Clock{}, metrics),
 		outboxPurger:  housekeeping.NewOutboxPurger(outbox, system.Clock{}, cfg.retention, metrics),
 		relay:         newOutboxRelay(pool, sink, logger, cfg, metrics),
 		closeProducer: sink.Close,

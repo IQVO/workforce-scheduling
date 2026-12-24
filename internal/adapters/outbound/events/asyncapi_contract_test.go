@@ -52,6 +52,7 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 	for _, ev := range scheduleEvents(t) {
 		out = append(out, ev)
 	}
+	out = append(out, initiatedPublication(t))
 	for _, ev := range coverageEvents(t) {
 		out = append(out, ev)
 	}
@@ -63,9 +64,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 func TestEncodedEventsSatisfyTheAsyncAPISchemas(t *testing.T) {
 	spec := loadAsyncSpec(t)
 	evs := everyKindOfEvent(t)
-	// changed because: the coverage adds an opening and a closing event to the fixtures
-	if len(evs) != 15 {
-		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke, five roster events and two coverage events", len(evs))
+	// changed because: the publication by an agent adds one event to the fixtures
+	if len(evs) != 16 {
+		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke, five roster events, a publication by an agent and two coverage events", len(evs))
 	}
 	for _, ev := range evs {
 		m, err := events.Encoder{}.Encode(context.Background(), ev)
@@ -170,7 +171,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"QualificationGranted/granted": "qualification_granted", "QualificationGranted/no-expiry": "qualification_granted_no_expiry",
 		"QualificationGranted/renewed": "qualification_renewed", "QualificationRevoked/revoked": "qualification_revoked",
 		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed",
-		"SchedulePublished/published": "schedule_published", "AssociateScheduled/scheduled": "associate_scheduled",
+		"SchedulePublished/published": "schedule_published", "SchedulePublished/published-by-agent": "schedule_published_by_agent", "AssociateScheduled/scheduled": "associate_scheduled",
 		"AssociateScheduled/late": "associate_scheduled_late", "AssociateUnscheduled/unscheduled": "associate_unscheduled",
 		"CoverageGapDetected/opened": "coverage_gap_opened", "CoverageGapDetected/closed": "coverage_gap_closed",
 	}
@@ -291,9 +292,9 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	// changed because: the coverage adds two examples
-	if len(seen) != 15 {
-		t.Fatalf("checked %d example ids, want 15", len(seen))
+	// changed because: the publication by an agent adds one example
+	if len(seen) != 16 {
+		t.Fatalf("checked %d example ids, want 16", len(seen))
 	}
 }
 

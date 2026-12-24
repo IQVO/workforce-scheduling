@@ -9,6 +9,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
 func (e *senv) newEvents(since int) []string { return e.store.EventNames()[since:] }
@@ -231,3 +232,63 @@ func TestPublishJudgesAShiftThatTheCalendarMovedByItsNewWindow(t *testing.T) {
 }
 
 var _ calendar.Event = schedule.SchedulePublished{}
+
+func publishedEvent(t *testing.T, e *senv, since int) schedule.SchedulePublished {
+	t.Helper()
+	for _, ev := range e.store.Appended()[since:] {
+		if pub, ok := ev.(schedule.SchedulePublished); ok {
+			return pub
+		}
+	}
+	t.Fatal("no SchedulePublished was appended")
+	return schedule.SchedulePublished{}
+}
+
+func TestPublishScheduleInitiatedByStampsThePublicationAndPublishScheduleDoesNot(t *testing.T) {
+	by, err := shared.NewInitiator(shared.ViaMCP, "planner-7")
+	must(t, err)
+	e, sh := ready(t)
+	e.mustAssign(ref, "A1", sh["mon"])
+	since := len(e.store.EventNames())
+	if _, err := e.svc.PublishScheduleInitiatedBy(context.Background(), ref, by); err != nil {
+		t.Fatal(err)
+	}
+	if got := publishedEvent(t, e, since).InitiatedBy; got != by {
+		t.Fatalf("stamped %+v, want %+v", got, by)
+	}
+
+	plain, sh := ready(t)
+	plain.mustAssign(ref, "A1", sh["mon"])
+	since = len(plain.store.EventNames())
+	if _, err := plain.publish(ref); err != nil {
+		t.Fatal(err)
+	}
+	if got := publishedEvent(t, plain, since).InitiatedBy; !got.IsZero() {
+		t.Fatalf("PublishSchedule stamped %+v", got)
+	}
+
+	zero, sh := ready(t)
+	zero.mustAssign(ref, "A1", sh["mon"])
+	since = len(zero.store.EventNames())
+	if _, err := zero.svc.PublishScheduleInitiatedBy(context.Background(), ref, shared.Initiator{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := publishedEvent(t, zero, since).InitiatedBy; !got.IsZero() {
+		t.Fatalf("the zero initiator stamped %+v", got)
+	}
+}
+
+func TestARefusedPublishScheduleInitiatedByLeavesNothingBehind(t *testing.T) {
+	by, err := shared.NewInitiator(shared.ViaMCP, "planner-7")
+	must(t, err)
+	e, sh := ready(t)
+	e.mustAssign(ref, "A1", sh["mon"])
+	e.avail.blocked["A1"] = []schedule.Window{{Start: mustTime(t, "2026-12-28T00:00:00Z"), End: mustTime(t, "2026-12-31T00:00:00Z")}}
+	before := e.fingerprint()
+	if _, err := e.svc.PublishScheduleInitiatedBy(context.Background(), ref, by); !errors.Is(err, schedule.ErrNotPublishable) {
+		t.Fatalf("err = %v", err)
+	}
+	if e.fingerprint() != before {
+		t.Fatal("a refused publication changed the store or raised events")
+	}
+}

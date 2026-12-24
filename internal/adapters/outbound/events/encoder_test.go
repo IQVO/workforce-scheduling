@@ -45,6 +45,8 @@ var goldenIDs = map[string]string{
 	"associate_scheduled_late": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0c", "associate_unscheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0d",
 
 	"coverage_gap_opened": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0e", "coverage_gap_closed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0f",
+
+	"schedule_published_by_agent": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e10",
 }
 
 const fixedEventID = "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5eff"

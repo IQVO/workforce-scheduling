@@ -38,6 +38,13 @@ func (e *NotPublishableError) Is(target error) bool { return target == ErrNotPub
 // changes. A published schedule is ErrAlreadyPublished. On success the version moves once and the events are
 // SchedulePublished followed by one AssociateScheduled per assignment, none of them late, all at that version.
 func (s *WorkSchedule) Publish(f Facts, now time.Time) error {
+	return s.PublishBy(f, now, shared.Initiator{})
+}
+
+// PublishBy is Publish for a publication an agent caused: SchedulePublished carries the initiator (the zero Initiator
+// stamps nothing). Only that event carries it; the AssociateScheduled events of the publication stay as they are. A
+// refused publication stamps nothing, as it raises nothing.
+func (s *WorkSchedule) PublishBy(f Facts, now time.Time, by shared.Initiator) error {
 	if now.IsZero() {
 		return ErrInvalidInstant
 	}
@@ -51,7 +58,7 @@ func (s *WorkSchedule) Publish(f Facts, now time.Time) error {
 	now = s.touch(now)
 	s.entries, s.status, s.publishedAt = refreshed, StatusPublished, now
 	s.events = append(s.events, SchedulePublished{
-		Site: s.key.Site, From: s.key.From, To: s.key.To, Version: s.version, AssignmentCount: len(s.entries), OccurredAt: now,
+		Site: s.key.Site, From: s.key.From, To: s.key.To, Version: s.version, AssignmentCount: len(s.entries), OccurredAt: now, InitiatedBy: by,
 	})
 	for _, e := range sortedEntries(s.entries) {
 		s.events = append(s.events, s.scheduledEvent(e, false, now))

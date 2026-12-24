@@ -215,3 +215,42 @@ func TestTheAsyncAPISchemasRefuseABrokenSchedulePayload(t *testing.T) {
 		t.Error("a publication of 5001 assignments is accepted")
 	}
 }
+
+// The initiated_by object of a publication is not vacuous either: it is optional as a whole, and when it is there it
+// needs both fields, bounded, and no other.
+func TestTheAsyncAPISchemaRefusesABrokenInitiatedBy(t *testing.T) {
+	spec := loadAsyncSpec(t)
+	m, err := events.Encoder{}.Encode(context.Background(), initiatedPublication(t))
+	check(t, err)
+	valid := validator(t, spec, "SchedulePublishedEvent")
+	if err := valid(asJSONValue(t, m.Value)); err != nil {
+		t.Fatalf("the encoded publication by an agent is refused: %v", err)
+	}
+	with := func(f func(by map[string]any)) any {
+		v := asJSONValue(t, m.Value).(map[string]any)
+		f(v["data"].(map[string]any)["initiated_by"].(map[string]any))
+		return v
+	}
+	for name, v := range map[string]any{
+		"no agent":             with(func(by map[string]any) { delete(by, "agent") }),
+		"no via":               with(func(by map[string]any) { delete(by, "via") }),
+		"an empty agent":       with(func(by map[string]any) { by["agent"] = "" }),
+		"an agent of 129":      with(func(by map[string]any) { by["agent"] = strings.Repeat("a", 129) }),
+		"an empty via":         with(func(by map[string]any) { by["via"] = "" }),
+		"a via of 17":          with(func(by map[string]any) { by["via"] = strings.Repeat("v", 17) }),
+		"an agent as a number": with(func(by map[string]any) { by["agent"] = 7 }),
+		"another key":          with(func(by map[string]any) { by["approved_by"] = "someone" }),
+	} {
+		if err := valid(v); err == nil {
+			t.Errorf("%s: the schema accepted a broken initiated_by", name)
+		}
+	}
+	bare := asJSONValue(t, m.Value).(map[string]any)
+	delete(bare["data"].(map[string]any), "initiated_by")
+	if err := valid(bare); err != nil {
+		t.Errorf("a publication without initiated_by is refused: %v", err)
+	}
+	if err := valid(with(func(by map[string]any) { by["via"] = "a2a" })); err != nil {
+		t.Errorf("a surface the reader does not know is refused: %v", err)
+	}
+}
