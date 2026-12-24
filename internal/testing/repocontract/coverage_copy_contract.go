@@ -59,13 +59,15 @@ func requirementsVersionGuard(t *testing.T, e Env) {
 			t.Fatalf("version %d replaced version 3", v)
 		}
 	}
-	storePlan(t, e, plan(id(2), "PICK", 6, 4))
+	later := plan(id(2), "PICK", 6, 4)
+	later.ShiftStart = time.Date(2026, 10, 6, 5, 0, 0, 0, time.UTC)
+	storePlan(t, e, later)
 	var got coverage.Requirement
 	must(t, e.UoW.Do(ctx, func(ctx context.Context) (err error) {
 		got, _, err = e.Requirements.GetForUpdate(ctx, plan(id(1), "PICK", 0, 1).Key)
 		return err
 	}))
-	if got.PlannedHeads != 6 || got.Version != 4 || got.ScheduledShift != id(2) {
+	if got.PlannedHeads != 6 || got.Version != 4 || got.ScheduledShift != id(2) || !got.ShiftStart.Equal(later.ShiftStart) {
 		t.Fatalf("after a higher version: %+v", got)
 	}
 }

@@ -18,7 +18,7 @@ func RunCoverageContract(t *testing.T, f Factory) {
 		"coverage-counts-published-and-draft": coverageCountsPublishedAndDraft, "coverage-unchanged-changes-nothing": coverageUnchanged,
 		"coverage-gap-events-follow-the-rule": coverageGapEvents, "coverage-counts-only-the-path-and-the-shift": coverageOnlyThePathAndShift,
 		"coverage-unknown-shift-and-site-mismatch": coverageUnknownShiftAndMismatch, "coverage-repointed-plan": coverageRepointedPlan,
-		"coverage-events-in-key-order": coverageEventsInKeyOrder, "coverage-rolled-back-leaves-nothing": coverageRolledBack,
+		"coverage-events-in-key-order": coverageEventsInKeyOrder, "coverage-plans-sharing-a-shift": coveragePlansSharingAShift, "coverage-rolled-back-leaves-nothing": coverageRolledBack,
 		"coverage-requirements-round-trip": requirementsRoundTrip, "coverage-requirements-version-guard": requirementsVersionGuard,
 		"coverage-claims": consumedClaims, "coverage-claim-rolled-back": consumedClaimRolledBack,
 		"coverage-reader-get": coverageReaderGet, "coverage-reader-list": coverageReaderList, "coverage-reader-filters": coverageReaderFilters,
@@ -171,15 +171,14 @@ func expectOneGap(t *testing.T, step string, evs []coverage.CoverageGapDetected,
 func coverageOnlyThePathAndShift(t *testing.T, e Env) {
 	one := seedShift(t, e, 1, "WH1", "S1", "2027-01-12T08:00:00Z", "2027-01-12T16:00:00Z")
 	two := seedShift(t, e, 2, "WH1", "S2", "2027-01-13T08:00:00Z", "2027-01-13T16:00:00Z")
-	roster(t, e, true, seat{"A1", "PICK", one}, seat{"A2", "Pick", one}, seat{"A3", "PICK", two}, seat{"A4", "", one})
+	roster(t, e, true, seat{"A1", "PICK", one}, seat{"A2", "Pick", one}, seat{"A3", "PICK", two}, seat{"A4", "", one}, seat{"A5", "Pick", one})
 	storePlan(t, e, plan(one.Id, "PICK", 3, 1))
-	refresh(t, e, "WH1", covAt, coverage.Key{Shift: one.Id, Path: "PICK"})
+	refresh(t, e, "WH1", covAt, coverage.Key{Shift: one.Id, Path: "PICK"}, coverage.Key{Shift: one.Id, Path: "Pick"})
 	if got := row(t, e, coverage.Key{Shift: one.Id, Path: "PICK"}); got.Published != 1 || got.Gap != 2 {
 		t.Fatalf("the path is compared byte for byte, on its own shift: %+v", got)
 	}
-	refresh(t, e, "WH1", covAt, coverage.Key{Shift: one.Id, Path: "Pick"})
-	if got := row(t, e, coverage.Key{Shift: one.Id, Path: "Pick"}); got.Published != 1 || got.Required != 0 || got.Gap != 0 {
-		t.Fatalf("a path of another case has its own row and no plan: %+v", got)
+	if got := row(t, e, coverage.Key{Shift: one.Id, Path: "Pick"}); got.Published != 2 || got.Required != 0 || got.Gap != 0 {
+		t.Fatalf("a path of another case has its own row, its own count and no plan: %+v", got)
 	}
 }
 
@@ -199,7 +198,7 @@ func coverageUnknownShiftAndMismatch(t *testing.T, e Env) {
 	if evs := refresh(t, e, "WH1", covAt, coverage.Key{Shift: other.Id, Path: "PICK"}); len(evs) != 0 {
 		t.Fatalf("a plan of another site than its shift raises nothing: %+v", evs)
 	}
-	if got := row(t, e, coverage.Key{Shift: other.Id, Path: "PICK"}); !got.SiteMismatch || got.Gap != 2 || got.Site != "WH1" {
+	if got := row(t, e, coverage.Key{Shift: other.Id, Path: "PICK"}); !got.SiteMismatch || got.Gap != 2 || got.Site != "WH1" || got.Version != 1 {
 		t.Fatalf("mismatch row: %+v", got)
 	}
 }
@@ -232,5 +231,19 @@ func coverageEventsInKeyOrder(t *testing.T, e Env) {
 	evs := refresh(t, e, "WH1", covAt, coverage.Key{Shift: b.Id, Path: "PICK"}, coverage.Key{Shift: a.Id, Path: "PICK"}, coverage.Key{Shift: a.Id, Path: "PACK"}, coverage.Key{Shift: a.Id, Path: "PICK"})
 	if len(evs) != 3 || evs[0].Path != "PACK" || evs[1].Path != "PICK" || evs[1].ScheduledShiftId != a.Id || evs[2].ScheduledShiftId != b.Id {
 		t.Fatalf("events are in the byte order of the keys, one per key: %+v", evs)
+	}
+}
+
+// Two plans that name one shift and path (the planner's own shift keys differ): the plan with the smallest key in
+// byte order is the one the row counts, whichever was stored first.
+func coveragePlansSharingAShift(t *testing.T, e Env) {
+	shift := seedShift(t, e, 1, "WH1", "S1", "2027-01-12T08:00:00Z", "2027-01-12T16:00:00Z")
+	late, early := plan(shift.Id, "PICK", 9, 1), plan(shift.Id, "PICK", 4, 1)
+	late.Key.ShiftId, early.Key.ShiftId = "SHIFT-B", "SHIFT-A"
+	storePlan(t, e, late)
+	storePlan(t, e, early)
+	refresh(t, e, "WH1", covAt, coverage.Key{Shift: shift.Id, Path: "PICK"})
+	if got := row(t, e, coverage.Key{Shift: shift.Id, Path: "PICK"}); got.Required != 4 {
+		t.Fatalf("the row counts the plan of the smallest key, SHIFT-A with 4 heads: %+v", got)
 	}
 }

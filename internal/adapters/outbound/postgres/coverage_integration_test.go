@@ -4,12 +4,14 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
@@ -161,5 +163,35 @@ func TestTwoRefreshesOfOneRowDoNotOverlap(t *testing.T) {
 	case <-second:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the second refresh never ended after the first did")
+	}
+}
+
+// A write the data itself makes impossible is the store's refusal (a consumer parks the message at once); a store that
+// cannot be reached is not, and the message is retried instead.
+func TestTheStoreSaysWhichFailuresAreTheDatas(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	repo := postgres.NewRequirementRepo(pool)
+	req := coverage.Requirement{
+		Key:            coverage.PlanKey{Site: "WH1", ShiftId: "AM", Path: "PICK"},
+		ScheduledShift: coverageShift, PlannedHeads: 1, Hours: 8, HeadsSource: coverage.SourceRequest, Version: 1,
+	}
+	if _, err := repo.Save(ctx, req, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	req.Version, req.Hours = 2, -1 // the check of the hours refuses it: class 23
+	if _, err := repo.Save(ctx, req, time.Now()); !errors.Is(err, ports.ErrStoreRejected) {
+		t.Fatalf("a value the table refuses = %v, want ErrStoreRejected", err)
+	}
+	req.Hours = 8
+	req.Key.ShiftId = "A\x00B" // a NUL byte in a text value: class 22 (data exception)
+	if _, err := repo.Save(ctx, req, time.Now()); !errors.Is(err, ports.ErrStoreRejected) {
+		t.Fatalf("a value the database cannot hold = %v, want ErrStoreRejected", err)
+	}
+	req.Key.ShiftId = "AM"
+	pool.Close()
+	req.PlannedHeads = 1
+	if _, err := repo.Save(ctx, req, time.Now()); err == nil || errors.Is(err, ports.ErrStoreRejected) {
+		t.Fatalf("a closed pool = %v: it is the environment's failure, not the data's", err)
 	}
 }

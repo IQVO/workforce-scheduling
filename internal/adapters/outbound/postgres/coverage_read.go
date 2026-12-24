@@ -36,7 +36,8 @@ func (c *CoverageReader) Get(ctx context.Context, key coverage.Key) (coverage.Ro
 // List implements ports.CoverageReader. The statement is built from constant predicates, one per field the filter
 // sets, each a plain comparison on an indexed column, with every value bound as a parameter (an `$1 IS NULL OR`
 // form would not survive a generic plan): the keyset comparison is a row comparison on the (site, scheduled shift,
-// path) index.
+// path) index. The ORDER BY names the table's columns: the shift is selected as text, and a bare name in an ORDER BY
+// means the output column, which would sort the text and give up the order of the index.
 func (c *CoverageReader) List(ctx context.Context, f repository.CoverageFilter) ([]coverage.Row, error) {
 	if f.Limit < 1 || (f.Gap != "" && f.Gap != repository.GapOpen && f.Gap != repository.GapClosed) {
 		return nil, repository.ErrInvalidCoverageFilter
@@ -68,7 +69,7 @@ func (c *CoverageReader) List(ctx context.Context, f repository.CoverageFilter) 
 		where = append(where, fmt.Sprintf("(site, scheduled_shift_id, path_id) > ($%d, $%d::uuid, $%d)", n-2, n-1, n))
 	}
 	args = append(args, f.Limit)
-	sql := `SELECT ` + coverageColumns + ` FROM coverage` + whereClause(where) + ` ORDER BY site, scheduled_shift_id, path_id LIMIT $` + strconv.Itoa(len(args))
+	sql := `SELECT ` + coverageColumns + ` FROM coverage` + whereClause(where) + ` ORDER BY coverage.site, coverage.scheduled_shift_id, coverage.path_id LIMIT $` + strconv.Itoa(len(args))
 	return queryRows(ctx, queryFor(ctx, c.pool), sql, args...)
 }
 
