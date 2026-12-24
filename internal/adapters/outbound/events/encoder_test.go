@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
@@ -46,6 +47,8 @@ var goldenIDs = map[string]string{
 	"associate_scheduled_late": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0c", "associate_unscheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0d",
 
 	"coverage_gap_opened": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0e", "coverage_gap_closed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0f",
+
+	"adherence_missed_late": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e11", "adherence_missed_no_show": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e12",
 
 	"schedule_published_by_agent": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e10",
 }
@@ -207,7 +210,7 @@ func TestAnInvalidEventFailsLoudly(t *testing.T) {
 	for name, ev := range map[string]calendar.Event{
 		"shift": calendar.ShiftScheduled{}, "grant": profile.QualificationGranted{}, "revoke": profile.QualificationRevoked{},
 		"rules": rules.WorkRulePolicyChanged{}, "published": schedule.SchedulePublished{}, "scheduled": schedule.AssociateScheduled{},
-		"unscheduled": schedule.AssociateUnscheduled{}, "coverage": coverage.CoverageGapDetected{},
+		"unscheduled": schedule.AssociateUnscheduled{}, "coverage": coverage.CoverageGapDetected{}, "adherence": adherence.ScheduleAdherenceMissed{},
 	} {
 		if _, err := (events.Encoder{}).Encode(context.Background(), ev); err == nil || errors.Is(err, events.ErrNoEncoder) {
 			t.Fatalf("Encode(empty %s event) = %v, want an encoding error", name, err)
@@ -230,7 +233,7 @@ func domainPackages(t *testing.T) []string {
 	}
 	// The directories are named, not counted: a lost directory fails, and so does a new one, whose events
 	// then need an encoder (encoder.go), an AsyncAPI message and the count in TestEveryDomainEventHasAnEncoder.
-	if want := []string{"calendar", "coverage", "profile", "rules", "schedule", "shared"}; !reflect.DeepEqual(out, want) {
+	if want := []string{"adherence", "calendar", "coverage", "profile", "rules", "schedule", "shared"}; !reflect.DeepEqual(out, want) {
 		t.Fatalf("the domain packages read from disk are %v, want %v: a new aggregate package needs its events encoded and named here", out, want)
 	}
 	return out
@@ -271,9 +274,9 @@ func receiverName(e ast.Expr) string {
 // Every event the domain declares has an encoder, and every encoder is for a declared event.
 func TestEveryDomainEventHasAnEncoder(t *testing.T) {
 	declared := domainEventNames(t)
-	// changed because: the coverage adds CoverageGapDetected
-	if len(declared) != 9 {
-		t.Fatalf("found %v, the test pins 9 events: a new event needs an encoder (encoder.go), an AsyncAPI message and this count", declared)
+	// changed because: the adherence adds ScheduleAdherenceMissed
+	if len(declared) != 10 {
+		t.Fatalf("found %v, the test pins 10 events: a new event needs an encoder (encoder.go), an AsyncAPI message and this count", declared)
 	}
 	if got := events.EncodedEventNames(); !reflect.DeepEqual(got, declared) {
 		t.Fatalf("encoders for %v, domain declares %v", got, declared)

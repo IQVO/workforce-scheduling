@@ -11,6 +11,7 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
@@ -130,7 +131,7 @@ func EncodedEventNames() []string {
 		calendar.ShiftScheduled{}.EventName(), calendar.ShiftCancelled{}.EventName(),
 		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
 		rules.WorkRulePolicyChanged{}.EventName(), schedule.SchedulePublished{}.EventName(),
-		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(),
+		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(), adherence.ScheduleAdherenceMissed{}.EventName(),
 	}
 	sort.Strings(names)
 	return names

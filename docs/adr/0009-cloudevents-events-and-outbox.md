@@ -17,10 +17,10 @@ event id, and no write to Kafka from a handler.
 
 ### Events and topic
 
-1. **Nine types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`), since ADR 0011
+1. **Ten types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`), since ADR 0011
    `QualificationGranted` and `QualificationRevoked` (entity `associate`), since ADR 0012 `WorkRulePolicyChanged`
    (entity `workrulepolicy`), since ADR 0013 `SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`
-   (entity `schedule`) and since ADR 0014 `CoverageGapDetected` (entity `coverage`), go to `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
+   (entity `schedule`) since ADR 0014 `CoverageGapDetected` (entity `coverage`) and since ADR 0016 `ScheduleAdherenceMissed` (entity `adherence`), go to `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
 
    | Type | Raised when |
    |---|---|
@@ -33,6 +33,7 @@ event id, and no write to Kafka from a handler.
    | `com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled` | an associate is scheduled on a shift: for every assignment of a publication and for every assignment added after it (ADR 0013) |
    | `com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled` | an assignment of a published schedule is removed (ADR 0013) |
    | `com.warehouse.wms.workforce-scheduling.coverage.CoverageGapDetected` | the gap between the heads a plan requires and the heads of the published roster changes, and when it falls back to 0 (ADR 0014) |
+   | `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed` | an assignment of a published schedule enters late or no show (ADR 0016) |
 
    The two `associate` types belong to the work profile (ADR 0010) and travel through this same outbox, topic and
    envelope; their payload and their consumer obligations are written in ADR 0011. Everything below that says
