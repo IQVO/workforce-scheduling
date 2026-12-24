@@ -39,6 +39,7 @@ func TestAdherenceConfigRefusesWhatBreaksTheLimitsNamingTheVariable(t *testing.T
 		{"over eight hours", map[string]string{composition.EnvLateGrace: "8h1s"}, []string{composition.EnvLateGrace}},
 		{"no show over eight hours", map[string]string{composition.EnvNoShowAfter: "9h"}, []string{composition.EnvNoShowAfter}},
 		{"no show zero", map[string]string{composition.EnvNoShowAfter: "0s"}, []string{composition.EnvNoShowAfter}},
+		{"no show zero beside a grace of zero", map[string]string{composition.EnvLateGrace: "0s", composition.EnvNoShowAfter: "0s"}, []string{composition.EnvNoShowAfter}},
 		{"no show before the grace", map[string]string{composition.EnvLateGrace: "30m", composition.EnvNoShowAfter: "29m"}, []string{composition.EnvNoShowAfter, composition.EnvLateGrace}},
 		{"default no show below a long grace", map[string]string{composition.EnvLateGrace: "2h"}, []string{composition.EnvNoShowAfter}},
 		{"every problem at once", map[string]string{composition.EnvLateGrace: "x", composition.EnvNoShowAfter: "y", composition.EnvEarlyLeaveTolerance: "z"},
