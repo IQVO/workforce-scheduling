@@ -86,3 +86,18 @@ func TestAnAmendmentOfAPublishedScheduleRaisesOneEventAndTheListingCountsIt(t *t
 		t.Fatalf("listing = %d %s", list.status, list.body)
 	}
 }
+
+// A publication takes no request body: one that is sent is not read, the schedule is published as without it, and the
+// answer is the published schedule (the body of the answer is the schedule, whatever the request carried).
+func TestAPublicationIgnoresARequestBody(t *testing.T) {
+	f := rosterFixture(t)
+	f.mustOpen()
+	f.mustAssign("EMP-1042", f.scheduleOne("2026-12-28"))
+	a := f.post(scheduleBase+"/publications", `{"status":"DRAFT","violations":["ignored"]}`)
+	if a.status != 200 {
+		t.Fatalf("publication with a body = %d %s", a.status, a.body)
+	}
+	if m := a.json(t); m["status"] != "PUBLISHED" || m["assignment_count"] != 1.0 {
+		t.Fatalf("schedule = %v", m)
+	}
+}

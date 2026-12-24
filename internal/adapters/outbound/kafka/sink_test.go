@@ -97,7 +97,7 @@ func TestTheProducerIsAcknowledgedByAllHashedAndTopicFree(t *testing.T) {
 	if _, ok := w.Balancer.(*kafkago.Hash); !ok {
 		t.Fatalf("Balancer = %T, want the hash of the key", w.Balancer)
 	}
-	if w.Topic != "" || w.Async || w.BatchTimeout != 10*time.Millisecond || w.MaxAttempts != 2 {
+	if w.Topic != "" || w.Async || w.BatchTimeout != time.Millisecond || w.MaxAttempts != 2 {
 		t.Fatalf("topic %q async %v batch timeout %v attempts %d", w.Topic, w.Async, w.BatchTimeout, w.MaxAttempts)
 	}
 	if w.Addr.String() != "a:9092,b:9092" {

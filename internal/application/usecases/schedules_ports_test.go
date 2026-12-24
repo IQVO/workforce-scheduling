@@ -42,7 +42,7 @@ func (r downRoster) CancelledAssignments(ctx context.Context, k []schedule.Sched
 
 type downProfiles struct{ ports.ProfileRepo }
 
-func (downProfiles) Get(context.Context, shared.AssociateId) (*profile.WorkProfile, error) {
+func (downProfiles) GetMany(context.Context, []shared.AssociateId) (map[shared.AssociateId]*profile.WorkProfile, error) {
 	return nil, errBoom
 }
 

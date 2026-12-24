@@ -41,7 +41,7 @@ the shift routes, is RETRYABLE.
 
 Work schedules (ADR 0013): `POST /sites/{site}/work-schedules` (201 a draft), `GET /sites/{site}/work-schedules/{from}/{to}`
 (with the assignments), `GET /work-schedules` (`site`, `status`, `limit`, `cursor`; keyset by site, then first day),
-`POST .../assignments` (201), `POST .../unassignments` (200) and `POST .../publications` (200, no body). No `DELETE`.
+`POST .../assignments` (201), `POST .../unassignments` (200) and `POST .../publications` (200 with the published schedule; a request body is not read). No `DELETE`.
 `schedule-exists`, `schedule-period-overlaps`, `schedule-already-published`, `shift-outside-site`, `shift-outside-period`
 and `invalid-period` are FINAL; `work-schedule-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`,
 `associate-double-booked` and every rule an assignment can break (`no-work-profile`, `shift-not-schedulable`,

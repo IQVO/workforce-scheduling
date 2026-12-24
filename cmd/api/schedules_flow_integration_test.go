@@ -73,7 +73,7 @@ func (r *roster) assign(t *testing.T, key, who, shift string, want int) []byte {
 
 // A flow through HTTP over real Postgres and Kafka: a draft is built and refused for a double booking and a short rest
 // without a trace on the topic, published all at once, amended inside the notice days, and the topic carries exactly the
-// publication, one event per assignment and one per amendment, keyed and subjected by the schedule key, at the version
+// publication, one event per assignment and one per amendment, keyed and subjected by the schedule key (an assignment event by the schedule key and the associate), at the version
 // each command produced, in order.
 func TestTheRosterFlowIsAnnouncedOnceAndInOrder(t *testing.T) {
 	r := newRoster(t, nil)
@@ -122,9 +122,13 @@ func assertRosterEvents(t *testing.T, got []wireEvent, shift string) {
 		{schedulePublishedType, 3, "", nil}, {associateScheduledType, 3, "EMP-1", false}, {associateScheduledType, 4, "EMP-2", true}, {associateUnscheduledTyp, 5, "EMP-1", true},
 	} {
 		e := got[i]
-		if e.Type != w.typ || e.Key != key || e.Subject != key || e.Data["version"] != w.version || e.Data["site"] != "WH1" || e.Source != "/warehouse/workforce-scheduling" ||
+		wantKey := key // the publication is keyed by the schedule, an assignment event by the schedule and the associate
+		if w.who != "" {
+			wantKey = key + "/" + w.who
+		}
+		if e.Type != w.typ || e.Key != wantKey || e.Subject != wantKey || e.Data["version"] != w.version || e.Data["site"] != "WH1" || e.Source != "/warehouse/workforce-scheduling" ||
 			e.Data["occurred_at"] != e.Time || e.SpecVersion != "1.0" {
-			t.Errorf("message %d = %+v, want %s at version %v keyed %s", i, e, w.typ, w.version, key)
+			t.Errorf("message %d = %+v, want %s at version %v keyed %s", i, e, w.typ, w.version, wantKey)
 		}
 		if w.who == "" {
 			continue

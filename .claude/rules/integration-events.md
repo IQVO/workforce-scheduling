@@ -66,7 +66,7 @@ event envelope" under docs/docs/adr/.
 
 `warehouse.workforce-scheduling.events` (integration), built and golden-tested (ADR 0009). One message per event; the
 Kafka key and the CloudEvents `subject` are the id of the aggregate (the `scheduled_shift_id` of a shift, the
-`associate_id` of a work profile, the `site` of a work rule policy, the `site/from/to` of a work schedule); `dataschema` is
+`associate_id` of a work profile, the `site` of a work rule policy, the `site/from/to` of a work schedule's publication, `site/from/to/associate_id` for its assignment events); `dataschema` is
 `urn:warehouse:workforce-scheduling:events:<EventName>:v1`. The analytics topic carries no calendar fact (ADR 0003).
 
 | `type` | raised when |

@@ -52,7 +52,7 @@ func (sp span) widen(w schedule.Window, day shared.LocalDate) span {
 	return sp
 }
 
-// associateFacts reads, for each associate and the span it is judged over, the profile (an associate with none is
+// associateFacts reads, for each associate and the span it is judged over, the profile (all of them in one read; an associate with none is
 // left out, which the domain reads as ErrNoProfile), the bookings in the other schedules and the windows it
 // cannot work.
 func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.ScheduleKey, spans map[shared.AssociateId]span) (map[shared.AssociateId]schedule.AssociateFact, error) {
@@ -76,13 +76,14 @@ func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.Sched
 	if err != nil {
 		return nil, err
 	}
+	profiles, err := s.d.Profiles.GetMany(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range ids {
-		p, err := s.d.Profiles.Get(ctx, a)
-		if errors.Is(err, ports.ErrNotFound) {
+		p, ok := profiles[a]
+		if !ok {
 			continue
-		}
-		if err != nil {
-			return nil, err
 		}
 		blocked, err := s.d.Availability.Blocked(ctx, a, spans[a].window.Start, spans[a].window.End)
 		if err != nil {

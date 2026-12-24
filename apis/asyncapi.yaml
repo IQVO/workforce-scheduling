@@ -28,7 +28,7 @@ info:
 
     **Published, work rules.** The `WorkRulePolicy` aggregate of a site raises ONE event on the same topic, `WorkRulePolicyChanged`: the first definition of the policy and every later change are the same event, carrying the whole policy (`max_shift_minutes`, `min_rest_minutes`, `max_weekly_minutes`, `max_consecutive_days`, `publish_notice_days`) and the `version` the command produced (1 for the definition, then +1 per effective change; a change that leaves the values as they were raises nothing). A policy is replaced, never removed, so there is no removal event. Kafka key = the site code, so one site's events stay ordered on one partition. `max_shift_minutes` is at most 960, the ceiling of the shift calendar: a site can only narrow it. A tighter policy does not touch the shifts already scheduled and raises no event for them (ADR 0012).
 
-    **Published, the roster.** The `WorkSchedule` aggregate, the plan of who works which scheduled shift at a site over a period of 1 to 42 days, raises three events on the same topic. `SchedulePublished` is raised once, when the schedule is published; it is followed by one `AssociateScheduled` per assignment, ALL AT THE SAME `version`. After the publication every amendment raises `AssociateScheduled` (an assignment was added) or `AssociateUnscheduled` (one was removed) at the next `version`, with `late` true when the shift starts before the moment of the change plus the `publish_notice_days` of the policy of the site. A DRAFT is private working state: nothing is announced until it is published. Kafka key and CloudEvents subject = `<site>/<from>/<to>`, so the publication and the amendments of one schedule stay in order on one partition. Instants of the shift are UTC; `from` and `to` are the days of the schedule in the zone of the site (ADR 0013).
+    **Published, the roster.** The `WorkSchedule` aggregate, the plan of who works which scheduled shift at a site over a period of 1 to 42 days, raises three events on the same topic. `SchedulePublished` is raised once, when the schedule is published; it is followed by one `AssociateScheduled` per assignment, ALL AT THE SAME `version`. After the publication every amendment raises `AssociateScheduled` (an assignment was added) or `AssociateUnscheduled` (one was removed) at the next `version`, with `late` true when the shift starts before the moment of the change plus the `publish_notice_days` of the policy of the site. A DRAFT is private working state: nothing is announced until it is published. Kafka key and CloudEvents subject: `<site>/<from>/<to>` for `SchedulePublished` and `<site>/<from>/<to>/<associate_id>` for `AssociateScheduled` and `AssociateUnscheduled`, so the events about one associate of one schedule (an assignment, its removal, the assignment again) stay in order on one partition, while the assignments of a roster, which a publication raises all at once and which no consumer needs in an order among themselves, do not queue behind one another in the outbox relay (it sends one row of a key per pass). The key is a partition key, not a reference to parse: read the fields from `data`. Instants of the shift are UTC; `from` and `to` are the days of the schedule in the zone of the site (ADR 0013).
 
     **Consumed.** None yet. ADR 0003 plans `LabourPlanCommitted`, the two attendance events and the process-path catalogue; each is added here when its consumer ships, copied from its producer's own contract.
 
@@ -40,7 +40,7 @@ info:
 
     **What a consumer of the work rule event must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per `site`**: apply an event only when its `version` is higher than the one held for that site, never by receive order, because a parked event that an operator re-arms can arrive after a newer one. The event is the whole policy, so there is nothing to merge. (3) A site that never received an event has no policy here: a consumer keeps its own default for it (workforce-management keeps its environment limit as the fallback, ADR 0012). (4) Never infer a removal from silence: a policy is replaced, never removed.
 
-    **What a consumer of the roster events must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (schedule, `associate_id`, `scheduled_shift_id`)**: apply an event about an assignment only when its `version` is higher than the one held for that assignment, never by receive order. (3) **An `AssociateUnscheduled` that arrives before its `AssociateScheduled` is a tombstone**: record the assignment as removed at that `version` and refuse a later `AssociateScheduled` of a lower one. (4) **Tie-break at publication**: `SchedulePublished` is raised first and then the per-assignment events at the SAME `version`; `SchedulePublished` has no assignee key and each per-assignment event is independent of it and of the others, so a consumer must not wait for the count or assume an order among them: `assignment_count` says how many `AssociateScheduled` events of that `version` exist. (5) A schedule that was never announced is a draft: there is nothing to infer from silence.
+    **What a consumer of the roster events must do.** The same delivery rules hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest `version` per (schedule, `associate_id`, `scheduled_shift_id`)**: apply an event about an assignment only when its `version` is higher than the one held for that assignment, never by receive order. (3) **An `AssociateUnscheduled` that arrives before its `AssociateScheduled` is a tombstone**: record the assignment as removed at that `version` and refuse a later `AssociateScheduled` of a lower one. (4) **Tie-break at publication**: `SchedulePublished` and the per-assignment events are raised at the SAME `version` and sit on different keys (the schedule's for the publication, the associate's for each assignment), so they are independent of one another and may arrive in any order: a consumer must not wait for the count or assume an order among them, and order is promised only per (schedule, `associate_id`): `assignment_count` says how many `AssociateScheduled` events of that `version` exist. (5) A schedule that was never announced is a draft: there is nothing to infer from silence.
 
     **Conventions.** `data` is snake_case; the date of a shift is the site's local date (`YYYY-MM-DD`) and so are the days of a qualification window and the `from` and `to` of a schedule; instants are RFC 3339 (a shift's with the offset it stores, except the shift window of a roster event and `occurred_at`, which are UTC); codes are opaque; an associate is an opaque id and no name, contact detail or pay travels in these events.
 servers:
@@ -56,7 +56,7 @@ channels:
   workforceSchedulingEvents:
     address: warehouse.workforce-scheduling.events
     title: workforce-scheduling integration topic
-    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code, the schedule key site/from/to). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
+    description: This service's integration topic. Written by the outbox relay; key = the id of the aggregate (the scheduled shift id, the associate id, the site code, the schedule key site/from/to for a publication, site/from/to/associate_id for an assignment event). Every message carries the CloudEvents content-type header and the trace context of the request that raised it.
     messages:
       ShiftScheduled:
         $ref: '#/components/messages/ShiftScheduled'
@@ -395,7 +395,7 @@ components:
         kafka:
           key:
             type: string
-            description: "The schedule key, site/from/to (the CloudEvents subject): every event of one schedule, its amendments in order, stays on one partition."
+            description: "The schedule key and the associate, site/from/to/associate_id (the CloudEvents subject): the events about one associate of one schedule, in order, stay on one partition; the assignments of a roster do not share a key."
       examples:
       - name: scheduled
         payload:
@@ -403,7 +403,7 @@ components:
           id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0b
           source: /warehouse/workforce-scheduling
           type: com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled
-          subject: WH1/2026-12-21/2027-01-17
+          subject: WH1/2026-12-21/2027-01-17/EMP-1042
           datacontenttype: application/json
           dataschema: urn:warehouse:workforce-scheduling:events:AssociateScheduled:v1
           time: '2026-12-01T13:00:00Z'
@@ -425,7 +425,7 @@ components:
           id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0c
           source: /warehouse/workforce-scheduling
           type: com.warehouse.wms.workforce-scheduling.schedule.AssociateScheduled
-          subject: WH1/2026-12-21/2027-01-17
+          subject: WH1/2026-12-21/2027-01-17/EMP-2001
           datacontenttype: application/json
           dataschema: urn:warehouse:workforce-scheduling:events:AssociateScheduled:v1
           time: '2026-12-20T12:00:00Z'
@@ -455,7 +455,7 @@ components:
         kafka:
           key:
             type: string
-            description: "The schedule key, site/from/to (the CloudEvents subject): every event of one schedule, its amendments in order, stays on one partition."
+            description: "The schedule key and the associate, site/from/to/associate_id (the CloudEvents subject): the events about one associate of one schedule, in order, stay on one partition; the assignments of a roster do not share a key."
       examples:
       - name: unscheduled
         payload:
@@ -463,7 +463,7 @@ components:
           id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0d
           source: /warehouse/workforce-scheduling
           type: com.warehouse.wms.workforce-scheduling.schedule.AssociateUnscheduled
-          subject: WH1/2026-12-21/2027-01-17
+          subject: WH1/2026-12-21/2027-01-17/EMP-2001
           datacontenttype: application/json
           dataschema: urn:warehouse:workforce-scheduling:events:AssociateUnscheduled:v1
           time: '2026-12-20T13:00:00Z'
@@ -1142,7 +1142,7 @@ components:
         subject:
           type: string
           minLength: 1
-          description: The schedule key, site/from/to; also the Kafka message key.
+          description: The schedule key and the associate, site/from/to/associate_id; also the Kafka message key.
         time:
           type: string
           format: date-time
@@ -1185,7 +1185,7 @@ components:
         subject:
           type: string
           minLength: 1
-          description: The schedule key, site/from/to; also the Kafka message key.
+          description: The schedule key and the associate, site/from/to/associate_id; also the Kafka message key.
         time:
           type: string
           format: date-time

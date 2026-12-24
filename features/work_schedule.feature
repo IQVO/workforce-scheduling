@@ -33,7 +33,8 @@ Feature: A roster is drafted in private, published all or nothing and amended in
     And the roster is PUBLISHED at version 4 with 2 assignments
     And the roster announcements are "SchedulePublished, AssociateScheduled, AssociateScheduled"
     And every roster announcement is at version 4 and none is late
-    And the last roster announcement is about the roster "WH1/2026-12-21/2027-01-17"
+    And the first roster announcement is about the roster "WH1/2026-12-21/2027-01-17"
+    And the last roster announcement is about the roster "WH1/2026-12-21/2027-01-17" and the associate "A200"
 
   Scenario: A roster that breaks a rule when it is published is refused whole
     Given "A100" is assigned to the "DAY" shift of "2026-12-28"

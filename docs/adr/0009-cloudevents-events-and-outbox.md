@@ -37,8 +37,10 @@ event id, and no write to Kafka from a handler.
    envelope; their payload and their consumer obligations are written in ADR 0011. Everything below that says
    "shift" holds for the shift events; the key and the subject of a qualification event are the associate id.
    `WorkRulePolicyChanged` belongs to the work rule policy of a site (ADR 0012), travels the same way and is keyed by
-   the site code. The three `schedule` types belong to the roster (ADR 0013), travel the same way and are keyed by the
-   schedule key `<site>/<from>/<to>`, which is also their subject.
+   the site code. The three `schedule` types belong to the roster (ADR 0013), travel the same way and are keyed, and
+   subjected, by the schedule key `<site>/<from>/<to>` for `SchedulePublished` and by that key and the associate,
+   `<site>/<from>/<to>/<associate_id>`, for the two assignment events: the relay sends one row of a key per pass, so a
+   roster of thousands of assignments must not share one key.
 
 2. **No analytics twin.** ADR 0003 lists the shift events as integration events only; the analytics topic is for the
    time-off facts that nobody else needs. The calendar publishes nothing on `warehouse.workforce-scheduling.analytics`.

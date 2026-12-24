@@ -195,15 +195,22 @@ func registerRosterAnnouncements(sc *godog.ScenarioContext, w *world) {
 		}
 		return nil
 	})
-	sc.Step(`^the last roster announcement is about the roster "([^"]*)"$`, func(key string) error {
+	subjectIs := func(pick func([]map[string]any) map[string]any, want string) error {
 		evs, err := w.rosterEvents()
 		if err != nil || len(evs) == 0 {
 			return fmt.Errorf("no roster announcement (%v)", err)
 		}
-		if last := evs[len(evs)-1]; last["subject"] != key {
-			return fmt.Errorf("subject = %v, want %s", last["subject"], key)
+		if got := pick(evs)["subject"]; got != want {
+			return fmt.Errorf("subject = %v, want %s", got, want)
 		}
 		return nil
+	}
+	// the publication is subjected by the roster, an assignment event by the roster and the associate
+	sc.Step(`^the first roster announcement is about the roster "([^"]*)"$`, func(key string) error {
+		return subjectIs(func(evs []map[string]any) map[string]any { return evs[0] }, key)
+	})
+	sc.Step(`^the last roster announcement is about the roster "([^"]*)" and the associate "([^"]*)"$`, func(key, who string) error {
+		return subjectIs(func(evs []map[string]any) map[string]any { return evs[len(evs)-1] }, key+"/"+who)
 	})
 	sc.Step(`^the last roster announcement is at version (\d+) and (late|not late)$`, func(version int, late string) error {
 		evs, err := w.rosterEvents()

@@ -17,9 +17,10 @@ import (
 
 const (
 	// writerBatchTimeout is how long the writer waits for a batch to fill. The relay sends one row per
-	// call, so kafka-go's default of one second would be paid per row and cap the relay at about one
-	// event a second.
-	writerBatchTimeout = 10 * time.Millisecond
+	// call, so a batch never fills and the wait is paid per row: kafka-go's default of one second would cap the
+	// relay at about one event a second, and the 10ms this was set to at about 60 (measured against a real
+	// broker: 5001 events in 85 s, against 14 s at 1ms, which is what a publication of the largest roster is).
+	writerBatchTimeout = time.Millisecond
 	// writerMaxAttempts is the writer's own retry count of one call; the relay retries across passes.
 	writerMaxAttempts = 2
 	// SendTimeout bounds one send. kafka-go's dial, resolve and partition lookup carry no deadline of

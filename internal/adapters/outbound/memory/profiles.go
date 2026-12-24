@@ -71,6 +71,24 @@ func (r profiles) GetForUpdate(ctx context.Context, id shared.AssociateId) (*pro
 	return r.Get(ctx, id)
 }
 
+// GetMany returns the stored profiles among the ids; an id with no profile adds nothing.
+func (r profiles) GetMany(ctx context.Context, ids []shared.AssociateId) (map[shared.AssociateId]*profile.WorkProfile, error) {
+	out := make(map[shared.AssociateId]*profile.WorkProfile, len(ids))
+	var err error
+	r.s.locked(ctx, func() {
+		for _, id := range ids {
+			row, ok := r.s.st.profiles[id.String()]
+			if !ok || out[id] != nil {
+				continue
+			}
+			if out[id], err = row.restore(); err != nil {
+				return
+			}
+		}
+	})
+	return out, err
+}
+
 func (r profiles) List(ctx context.Context, f repository.ProfileFilter) ([]*profile.WorkProfile, error) {
 	if f.Limit < 1 || (f.QualifiedFor == "") != f.On.IsZero() {
 		return nil, repository.ErrInvalidProfileFilter

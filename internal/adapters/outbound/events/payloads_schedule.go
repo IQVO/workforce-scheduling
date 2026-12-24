@@ -35,9 +35,8 @@ type associateScheduledData struct {
 	OccurredAt       string `json:"occurred_at"`
 }
 
-// scheduleSubject is the CloudEvents subject and the Kafka key of every event of a schedule: site/from/to, so
-// the events of one schedule, its amendments in order, stay on one partition. A key that is not one is the empty
-// subject, which the envelope refuses: an event of no schedule fails loudly.
+// scheduleSubject is the CloudEvents subject and the Kafka key of SchedulePublished: site/from/to. A key that is not
+// one is the empty subject, which the envelope refuses: an event of no schedule fails loudly.
 func scheduleSubject(site shared.SiteCode, from, to shared.LocalDate) string {
 	key := schedule.ScheduleKey{Site: site, From: from, To: to}
 	if key.Validate() != nil {
@@ -46,15 +45,30 @@ func scheduleSubject(site shared.SiteCode, from, to shared.LocalDate) string {
 	return key.String()
 }
 
+// assigneeSubject is the CloudEvents subject and the Kafka key of an assignment event: site/from/to/associate_id.
+// The relay sends one row of a key per pass and keeps the order of a key, so the assignments of a roster, which a
+// publication raises all at once and which no consumer needs in an order among themselves, must not share one key:
+// they would leave the outbox one pass each. The events of one associate of one schedule (an assignment, its removal,
+// the assignment again) share a key and stay in order, which is the order a consumer needs. The key is a partition key
+// and a subject, not a reference to parse: a site code or an associate id may itself hold a slash, and a consumer reads
+// the fields from the data.
+func assigneeSubject(site shared.SiteCode, from, to shared.LocalDate, associate shared.AssociateId) string {
+	prefix := scheduleSubject(site, from, to)
+	if prefix == "" || !associate.Valid() {
+		return ""
+	}
+	return prefix + "/" + associate.String()
+}
+
 // describeSchedule maps the events of the roster; any other event has no encoder.
 func describeSchedule(ev schedule.Event) (shape, error) {
 	switch v := ev.(type) {
 	case schedule.SchedulePublished:
 		return shape{entity: EntitySchedule, name: v.EventName(), subject: scheduleSubject(v.Site, v.From, v.To), at: v.OccurredAt, data: publishedData(v)}, nil
 	case schedule.AssociateScheduled:
-		return shape{entity: EntitySchedule, name: v.EventName(), subject: scheduleSubject(v.Site, v.From, v.To), at: v.OccurredAt, data: assigneeData(v)}, nil
+		return shape{entity: EntitySchedule, name: v.EventName(), subject: assigneeSubject(v.Site, v.From, v.To, v.AssociateId), at: v.OccurredAt, data: assigneeData(v)}, nil
 	case schedule.AssociateUnscheduled:
-		return shape{entity: EntitySchedule, name: v.EventName(), subject: scheduleSubject(v.Site, v.From, v.To), at: v.OccurredAt, data: assigneeData(schedule.AssociateScheduled(v))}, nil
+		return shape{entity: EntitySchedule, name: v.EventName(), subject: assigneeSubject(v.Site, v.From, v.To, v.AssociateId), at: v.OccurredAt, data: assigneeData(schedule.AssociateScheduled(v))}, nil
 	}
 	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
 }

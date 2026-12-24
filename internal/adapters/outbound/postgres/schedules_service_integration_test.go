@@ -66,7 +66,7 @@ func (w *rosterWired) prepare(t *testing.T) (monday string) {
 }
 
 // The whole roster over real storage: a draft is silent, a publication raises the publication and one event per
-// assignment in one unit of work with the write, each keyed and subjected by the schedule key, and an amendment raises one.
+// assignment in one unit of work with the write, each keyed by the schedule (the publication) or by the schedule and the associate (an assignment event), and an amendment raises one.
 func TestARosterFlowsThroughPostgresAndTheOutbox(t *testing.T) {
 	ctx := context.Background()
 	w := newRosterWired(t, nil)
@@ -91,9 +91,10 @@ func TestARosterFlowsThroughPostgresAndTheOutbox(t *testing.T) {
 	if got := w.sink.names(t)[before:]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
-	for _, m := range w.sink.messages(t)[before:] {
-		if string(m.Key) != "WH1/2026-12-21/2027-01-17" {
-			t.Fatalf("outbox key = %q, want the schedule key", m.Key)
+	// the publication is keyed by the schedule, an assignment event by the schedule and the associate
+	for i, key := range []string{"WH1/2026-12-21/2027-01-17", "WH1/2026-12-21/2027-01-17/EMP-1", "WH1/2026-12-21/2027-01-17/EMP-2", "WH1/2026-12-21/2027-01-17/EMP-2"} {
+		if got := string(w.sink.messages(t)[before+i].Key); got != key {
+			t.Fatalf("outbox key of event %d = %q, want %q", i, got, key)
 		}
 	}
 	got, err := w.schedules.GetSchedule(ctx, period)
