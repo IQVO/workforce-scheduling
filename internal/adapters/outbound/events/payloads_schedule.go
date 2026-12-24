@@ -1,8 +1,6 @@
 package events
 
 import (
-	"fmt"
-
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -70,7 +68,7 @@ func describeSchedule(ev schedule.Event) (shape, error) {
 	case schedule.AssociateUnscheduled:
 		return shape{entity: EntitySchedule, name: v.EventName(), subject: assigneeSubject(v.Site, v.From, v.To, v.AssociateId), at: v.OccurredAt, data: assigneeData(schedule.AssociateScheduled(v))}, nil
 	}
-	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
+	return describeCoverage(ev)
 }
 
 func publishedData(v schedule.SchedulePublished) schedulePublishedData {

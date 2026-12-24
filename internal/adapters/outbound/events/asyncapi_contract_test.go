@@ -52,6 +52,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 	for _, ev := range scheduleEvents(t) {
 		out = append(out, ev)
 	}
+	for _, ev := range coverageEvents(t) {
+		out = append(out, ev)
+	}
 	return out
 }
 
@@ -60,9 +63,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 func TestEncodedEventsSatisfyTheAsyncAPISchemas(t *testing.T) {
 	spec := loadAsyncSpec(t)
 	evs := everyKindOfEvent(t)
-	// changed because: the roster adds a publication, two scheduled, a late one and an unscheduled event to the fixtures
-	if len(evs) != 13 {
-		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke and five roster events", len(evs))
+	// changed because: the coverage adds an opening and a closing event to the fixtures
+	if len(evs) != 15 {
+		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke, five roster events and two coverage events", len(evs))
 	}
 	for _, ev := range evs {
 		m, err := events.Encoder{}.Encode(context.Background(), ev)
@@ -136,7 +139,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	// The entity of each event is written here and not read from the encoder, so a wrong one in either fails.
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
-		"WorkRulePolicyChanged": "work-rule-policy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule",
+		"WorkRulePolicyChanged": "work-rule-policy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)
@@ -167,6 +170,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed",
 		"SchedulePublished/published": "schedule_published", "AssociateScheduled/scheduled": "associate_scheduled",
 		"AssociateScheduled/late": "associate_scheduled_late", "AssociateUnscheduled/unscheduled": "associate_unscheduled",
+		"CoverageGapDetected/opened": "coverage_gap_opened", "CoverageGapDetected/closed": "coverage_gap_closed",
 	}
 	seen := 0
 	for name, msg := range spec.Components.Messages {
@@ -217,8 +221,8 @@ func TestEveryKeyTheEncoderEmitsIsDeclaredInTheSchemas(t *testing.T) {
 // pins the content type to the one the CloudEvents helper writes.
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
-	// changed because: the roster adds three messages
-	if len(spec.Components.Messages) != 8 {
+	// changed because: the coverage adds one message
+	if len(spec.Components.Messages) != 9 {
 		t.Fatalf("messages = %d", len(spec.Components.Messages))
 	}
 	for name, msg := range spec.Components.Messages {
@@ -289,8 +293,8 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	// changed because: the roster adds four examples
-	if len(seen) != 13 {
-		t.Fatalf("checked %d example ids, want 13", len(seen))
+	// changed because: the coverage adds two examples
+	if len(seen) != 15 {
+		t.Fatalf("checked %d example ids, want 15", len(seen))
 	}
 }
