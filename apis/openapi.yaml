@@ -36,11 +36,15 @@ info:
     when an associate is assigned and again when the schedule is published; a shift the calendar cancels afterwards leaves its
     assignments in the roster, counted, for the planner to remove. Time off is not a concept of the service yet.
 
+    The **coverage** (ADR 0014): for each scheduled shift and process path a labour plan of warehouse-planning names, the heads the
+    plan requires against the heads of the published schedules, read-only. The plans arrive as events and are kept in a local
+    copy; a plan that names no scheduled shift is only listed (`/coverage/unmatched`) until the shift key is adopted fleet-wide.
+
     Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
-    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
+    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
     database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
@@ -65,6 +69,8 @@ tags:
     description: The work profile of an associate, its contract and the qualifications it holds with their dates.
   - name: Work schedules
     description: The roster of a site for a period of up to 42 days, drafted in private and published all or nothing, then amended.
+  - name: Coverage
+    description: The heads a labour plan requires per scheduled shift and process path against the heads of the published schedules, and the plans that name no scheduled shift.
   - name: Work rules
     description: "The work rule policy of a site. max_shift_minutes is enforced by the shift calendar; the rest, weekly minutes and days in a row by the work schedules, when an associate is assigned and when a schedule is published; publish_notice_days decides which amendments of a published schedule are late."
   - name: Health
@@ -1348,6 +1354,170 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /coverage:
+    get:
+      operationId: listCoverage
+      summary: List the coverage of the roster
+      description: |
+        The coverage read model (ADR 0014): for each (scheduled shift, process path) a labour plan names, the heads the plan
+        requires against the heads of the PUBLISHED schedules (`gap_heads = max(0, required_heads - published_heads)`),
+        the heads of the drafts beside them (they never count toward the gap) and the version of the plan the row was
+        computed from. A row exists as soon as a plan names its key, whether or not this service holds the shift, and as
+        soon as a schedule assigns someone to a path no plan names (then `required_version` is 0). Rows are ordered by the
+        bytes of (`site`, `scheduled_shift_id`, `path_id`), one page at a time (`limit`, `cursor`; keyset). The default
+        page is 100 rows and the largest 500. `gap=open` keeps the rows with a gap, `gap=closed` the rest. An empty result is
+        `200` with `{"items": []}`. Every filter must be repeated on every page request. Nothing here changes the roster:
+        it is a read of a projection that lags the roster by nothing (it is rewritten in the transaction of the cause) and
+        the plan by the delivery of its event.
+      tags: [Coverage]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Narrow to one site.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: scheduled_shift_id
+          in: query
+          required: false
+          description: Narrow to one scheduled shift.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: path_id
+          in: query
+          required: false
+          description: Narrow to one process path. Compared exactly, case included.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: gap
+          in: query
+          required: false
+          description: "`open` keeps the rows whose gap is above zero, `closed` the others."
+          schema: { type: string, enum: [open, closed] }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of coverage rows.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoveragePage"
+              example:
+                items:
+                  - site: WH1
+                    scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                    path_id: PICK
+                    required_heads: 15
+                    required_version: 3
+                    published_heads: 12
+                    draft_heads: 2
+                    gap_heads: 3
+                    site_mismatch: false
+                    version: 5
+                    updated_at: "2026-12-21T09:00:00Z"
+                nextCursor: eyJzIj...IifQ
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /coverage/unmatched:
+    get:
+      operationId: listUnmatchedPlans
+      summary: List the labour plans that name no scheduled shift
+      description: |
+        The labour plans of warehouse-planning that arrived without a `scheduled_shift_id` (the plan names its shift only
+        by the planner's own `shift_id`). They are kept in the local copy and counted, and they feed no coverage row until
+        the shift key is adopted fleet-wide (ADR 0014). `count` is the number of ALL of them, whatever the page. Plans are
+        ordered by the bytes of (`site`, `shift_id`, `path_id`), one page at a time (`limit`, `cursor`; keyset); the default
+        page is 100 and the largest 500.
+      tags: [Coverage]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of plans, with the count of all of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnmatchedPlanPage"
+              example:
+                count: 1
+                items:
+                  - site: WH1
+                    shift_id: SHIFT-AM
+                    path_id: PICK
+                    planned_heads: 15
+                    hours: 8
+                    shift_start: "2026-12-22T06:00:00Z"
+                    heads_source: forecast
+                    version: 2
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /coverage/{scheduled_shift_id}/{path_id}:
+    get:
+      operationId: getCoverage
+      summary: Get the coverage of one shift and path
+      description: |
+        The row of one (scheduled shift, process path), or `404 coverage-not-found` (RETRYABLE: the row appears when a plan
+        names the key or a schedule assigns someone to the path). `path_id` is percent-decoded before it is checked and
+        compared exactly, case included.
+      tags: [Coverage]
+      parameters:
+        - name: scheduled_shift_id
+          in: path
+          required: true
+          description: The `scheduled_shift_id`, a canonical lower-case UUID version 7.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: path_id
+          in: path
+          required: true
+          description: The process path id. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: The coverage row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Coverage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/CoverageNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /healthz:
     get:
       operationId: getHealth
@@ -1603,6 +1773,19 @@ components:
             status: 404
             detail: work schedule WH1/2026-12-21/2027-01-17 was not found
             instance: /sites/WH1/work-schedules/2026-12-21/2027-01-17
+    CoverageNotFound:
+      description: |
+        No coverage row exists for that scheduled shift and path (`coverage-not-found`). RETRYABLE: the row appears when a labour
+        plan names the key or a schedule assigns someone to the path.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/coverage-not-found
+            title: Coverage not found
+            status: 404
+            detail: coverage of shift 0194f3c2-7b1a-7c3e-8a5d-1234567890ab and path PICK was not found
+            instance: /coverage/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
     ScheduleConflict:
       description: |
         A conflict or an illegal state. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another
@@ -2054,4 +2237,48 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/WorkSchedule" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    Coverage:
+      type: object
+      required: [site, scheduled_shift_id, path_id, required_heads, required_version, published_heads, draft_heads, gap_heads, site_mismatch, version, updated_at]
+      properties:
+        site: { type: string, description: The site of the plan that names the key (the site of the shift while no plan does). }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        path_id: { type: string }
+        required_heads: { type: integer, minimum: 0, description: The heads the plan requires (0 while no plan names the key). }
+        required_version: { type: integer, format: int64, minimum: 0, description: The version of the plan the required heads were read from; 0 while no plan names the key. }
+        published_heads: { type: integer, minimum: 0, description: Assignments of PUBLISHED schedules to that shift whose intended path is `path_id`. }
+        draft_heads: { type: integer, minimum: 0, description: The same for DRAFT schedules. Shown for the planner; never counted toward the gap. }
+        gap_heads: { type: integer, minimum: 0, description: "`max(0, required_heads - published_heads)`." }
+        site_mismatch: { type: boolean, description: The plan is of another site than the shift. The row is kept and no `CoverageGapDetected` is raised for it. }
+        version: { type: integer, format: int64, minimum: 1, description: Starts at 1 and grows by one with every change of what the row says. }
+        updated_at: { type: string, format: date-time }
+    CoveragePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Coverage" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    UnmatchedPlan:
+      type: object
+      required: [site, shift_id, path_id, planned_heads, hours, heads_source, version]
+      properties:
+        site: { type: string }
+        shift_id: { type: string, description: The planner's own shift key (not a `scheduled_shift_id`). }
+        path_id: { type: string }
+        planned_heads: { type: integer, minimum: 0 }
+        hours: { type: number, exclusiveMinimum: 0 }
+        shift_start: { type: string, format: date-time, description: Absent when the plan carries none. }
+        heads_source: { type: string, enum: [request, forecast] }
+        version: { type: integer, format: int64, minimum: 1 }
+    UnmatchedPlanPage:
+      type: object
+      required: [count, items]
+      properties:
+        count: { type: integer, minimum: 0, description: The number of ALL plans that name no scheduled shift, whatever the page. }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/UnmatchedPlan" }
         nextCursor: { type: string, description: Absent on the last page. }

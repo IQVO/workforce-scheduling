@@ -62,6 +62,7 @@ func newFixtureWith(t *testing.T, adjust func(*usecases.Deps, *inboundhttp.Serve
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: deps.UoW, Clock: clock, Events: deps.Events, Coverage: s.Coverage(),
 	})
+	srv.Coverage = usecases.NewCoverageService(s.CoverageReader())
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}
 }
 

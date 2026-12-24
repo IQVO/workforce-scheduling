@@ -203,7 +203,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})
 	handler := inboundhttp.NewRouter(&inboundhttp.Server{
-		Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Idempotency: idempotency, UoW: uow, Readiness: readiness,
+		Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(postgres.NewCoverageReader(pool)), Idempotency: idempotency, UoW: uow, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
