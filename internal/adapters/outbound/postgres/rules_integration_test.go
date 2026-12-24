@@ -55,7 +55,7 @@ func TestMigration0005StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	if _, err := conn.Exec(ctx, insertRulesSQL, rulesRow(nil)); err != nil {
 		t.Fatal(err)
 	}
-	// changed because: migration 0006 is applied on top of 0005, so the test first goes down to version 5.
+	// changed because: migrations 0006 and 0007 are applied on top of 0005, so the test first goes down to version 5.
 	if err := m.Migrate(5); err != nil {
 		t.Fatalf("down to 5: %v", err)
 	}
@@ -217,8 +217,9 @@ func ruleCmd(site string, shift int) usecases.SetWorkRulesCmd {
 }
 
 // waitForLockWaiter polls pg_stat_activity until a backend is waiting on a lock behind a query of the
-// pattern, and returns false when ended is signalled first. It is the observable the tests wait on: no fixed
-// pause stands for "the second unit has reached the lock".
+// pattern, and returns false when ended is signalled first. It consumes the one value of ended, so a caller that
+// gets false must not receive from the same channel again: it fails by assertion at once. It is the observable the
+// tests wait on: no fixed pause stands for "the second unit has reached the lock".
 func waitForLockWaiter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, pattern string, ended <-chan error) bool {
 	t.Helper()
 	tick := time.NewTicker(10 * time.Millisecond)

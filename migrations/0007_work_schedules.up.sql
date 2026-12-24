@@ -7,15 +7,14 @@
 -- schedules and two requests can race: no two schedules of one site cover a common day, and one associate is
 -- never on two shifts whose windows overlap, in any schedule of any site. Both are EXCLUDE constraints, which
 -- the database checks against the rows other transactions have written and, where one of them is still
--- uncommitted, after waiting for its outcome. That is why they need the btree_gist extension: it lets a gist
--- index compare TEXT with = next to a range with &&. A read-then-write check in Go would let two concurrent
--- requests both pass.
+-- uncommitted, after waiting for its outcome. That is why they need the btree_gist extension (migration 0006, a
+-- file of its own so that a role that may not create extensions fails on that one statement and leaves this
+-- schema untouched): it lets a gist index compare TEXT with = next to a range with &&. A read-then-write check
+-- in Go would let two concurrent requests both pass.
 --
 -- Keys and names that are compared or ordered in Go use the "C" collation, so ORDER BY and the keyset
 -- comparison follow byte order, the order the in-memory twin and the domain use. Instants are timestamptz
 -- (microseconds, stored as UTC) and days are `date` values: nothing here depends on the session time zone.
-
-CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE TABLE work_schedules (
     site         TEXT COLLATE "C" NOT NULL,
@@ -56,7 +55,8 @@ CREATE TABLE work_schedule_assignments (
     shift_start        TIMESTAMPTZ NOT NULL,
     shift_end          TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (site, from_date, to_date, associate_id, scheduled_shift_id),
-    FOREIGN KEY (site, from_date, to_date) REFERENCES work_schedules (site, from_date, to_date),
+    -- the assignments belong to the schedule row and go with it.
+    FOREIGN KEY (site, from_date, to_date) REFERENCES work_schedules (site, from_date, to_date) ON DELETE CASCADE,
     CONSTRAINT work_schedule_assignments_associate_check CHECK (octet_length(associate_id) BETWEEN 1 AND 64),
     CONSTRAINT work_schedule_assignments_path_check CHECK (octet_length(intended_path) <= 64),
     CONSTRAINT work_schedule_assignments_window_check CHECK (shift_end > shift_start),

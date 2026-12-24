@@ -11,10 +11,10 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
-// Migration 0006 on its own: one step down removes both schedule tables and leaves the earlier tables and their rows
-// alone (the extension stays: it is not ours to drop), and one step up brings them back with the two EXCLUDE
-// constraints that settle the races the aggregate cannot see.
-func TestMigration0006StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
+// Migration 0007 on its own: one step down removes both schedule tables and leaves the earlier tables and their rows
+// alone (the extension stays: it is the next migration's to remove), and one step up brings them back with the two
+// EXCLUDE constraints that settle the races the aggregate cannot see, and the cascade from a schedule to its rows.
+func TestMigration0007StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
 	if err := postgres.RunMigrations(dsn); err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestMigration0006StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	}
 	var rows int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM work_rule_policies`).Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("the down migration of 0006 touched the earlier tables: %d rows, %v", rows, err)
+		t.Fatalf("the down migration of 0007 touched the earlier tables: %d rows, %v", rows, err)
 	}
 	if err := m.Steps(1); err != nil {
 		t.Fatalf("one step up: %v", err)
@@ -54,16 +54,46 @@ func TestMigration0006StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	}
 }
 
-// The extension the constraints need is installed by the migration, and it is the one that ships with Postgres.
-func TestMigration0006InstallsBtreeGist(t *testing.T) {
+// Migration 0006 is the extension and nothing else: going down two steps removes the schedule tables and then the
+// extension, going up one brings back the extension alone (no schedule table), and the next step brings the tables.
+func TestMigration0006IsTheExtensionAndNothingElse(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
 	if err := postgres.RunMigrations(dsn); err != nil {
 		t.Fatal(err)
 	}
+	m, err := postgres.Migrator(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.Close() }()
 	conn, ctx := connect(t, dsn)
-	var name string
-	if err := conn.QueryRow(ctx, `SELECT extname FROM pg_extension WHERE extname = 'btree_gist'`).Scan(&name); err != nil {
-		t.Fatalf("btree_gist is not installed: %v", err)
+	installed := func() bool {
+		var n int
+		if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_extension WHERE extname = 'btree_gist'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	if !installed() {
+		t.Fatal("btree_gist is not installed after the migrations")
+	}
+	if err := m.Steps(-2); err != nil {
+		t.Fatalf("two steps down: %v", err)
+	}
+	if installed() || tableExists(ctx, t, conn, "work_schedules") {
+		t.Fatal("the extension or the schedule table survived the two down migrations")
+	}
+	if err := m.Steps(1); err != nil {
+		t.Fatalf("one step up: %v", err)
+	}
+	if !installed() || tableExists(ctx, t, conn, "work_schedules") {
+		t.Fatal("migration 0006 must install the extension and create no table")
+	}
+	if err := m.Steps(1); err != nil {
+		t.Fatalf("second step up: %v", err)
+	}
+	if !tableExists(ctx, t, conn, "work_schedule_assignments") {
+		t.Fatal("migration 0007 did not create the assignments")
 	}
 }
 

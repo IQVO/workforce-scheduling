@@ -13,7 +13,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 )
 
-// Names of the constraints a refused write is told apart by (migration 0006).
+// Names of the constraints a refused write is told apart by (migration 0007).
 const (
 	schedulePrimaryKey   = "work_schedules_pkey"
 	schedulePeriodExcl   = "work_schedules_no_overlapping_periods"
@@ -101,58 +101,4 @@ func mapScheduleWrite(err error, snap schedule.Snapshot, verb string) error {
 		}
 	}
 	return fmt.Errorf("%s work schedule %s: %w", verb, scheduleName(snap), err)
-}
-
-// lockAssociates takes, until the end of the transaction, a lock for every associate the save is about to book, in
-// the order of the lock keys. An EXCLUDE constraint is checked after the row is in the index, so two transactions
-// that insert overlapping rows of one associate at the same moment each see the other's uncommitted row and wait
-// for it: the database breaks that tie with a deadlock and one of them dies with 40P01. Behind these locks the
-// writers of an associate take turns, the second one finds the first's committed rows and is refused with the
-// double booking, and because every writer takes its locks in the same total order (the keys themselves, so a hash
-// collision cannot invert it) two writers never wait for each other in a circle.
-func lockAssociates(ctx context.Context, q querier, associates []string) error {
-	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(k)
-		FROM (SELECT DISTINCT hashtextextended('work_schedule_associate:' || a, 0) AS k FROM unnest($1::text[]) AS t(a) ORDER BY k) AS keys`, associates); err != nil {
-		return fmt.Errorf("lock the associates of a work schedule: %w", err)
-	}
-	return nil
-}
-
-// syncAssignments brings the assignment rows of the schedule in line with the snapshot with two statements: it
-// deletes every row the snapshot does not hold exactly as it is (an assignment that was removed, and one whose window
-// or path changed, so no row is ever updated in place and a window that moves into the old window of another
-// assignment of the associate is never refused for the order the rows were written in), then inserts the rows
-// that are not there, in the byte order of the associate and the shift: every writer takes the rows it may wait
-// for in the same order, so two writers never wait for each other. A statement that finds no change writes nothing.
-func syncAssignments(ctx context.Context, q querier, snap schedule.Snapshot) error {
-	n := len(snap.Assignments)
-	associates, shifts, paths, days := make([]string, 0, n), make([]string, 0, n), make([]string, 0, n), make([]string, 0, n)
-	starts, ends := make([]time.Time, 0, n), make([]time.Time, 0, n)
-	for _, a := range snap.Assignments {
-		associates, shifts, paths, days = append(associates, a.AssociateId), append(shifts, a.ScheduledShiftId), append(paths, a.IntendedPath), append(days, a.Date)
-		starts, ends = append(starts, a.ShiftStart), append(ends, a.ShiftEnd)
-	}
-	if n > 0 {
-		if err := lockAssociates(ctx, q, associates); err != nil {
-			return err
-		}
-	}
-	if _, err := q.Exec(ctx, `DELETE FROM work_schedule_assignments a
-		WHERE a.site = $1 AND a.from_date = $2::date AND a.to_date = $3::date
-		AND NOT EXISTS (SELECT 1 FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[], $9::timestamptz[]) AS n(associate_id, shift_id, path, day, start_at, end_at)
-			WHERE n.associate_id = a.associate_id AND n.shift_id::uuid = a.scheduled_shift_id AND n.path = a.intended_path
-			AND n.day::date = a.shift_date AND n.start_at = a.shift_start AND n.end_at = a.shift_end)`,
-		snap.Site, snap.From, snap.To, associates, shifts, paths, days, starts, ends); err != nil {
-		return mapScheduleWrite(err, snap, "replace the assignments of")
-	}
-	if n == 0 {
-		return nil
-	}
-	_, err := q.Exec(ctx, `INSERT INTO work_schedule_assignments (site, from_date, to_date, associate_id, scheduled_shift_id, intended_path, shift_date, shift_start, shift_end)
-		SELECT $1, $2::date, $3::date, n.associate_id, n.shift_id::uuid, n.path, n.day::date, n.start_at, n.end_at
-		FROM unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[], $9::timestamptz[]) AS n(associate_id, shift_id, path, day, start_at, end_at)
-		ORDER BY n.associate_id COLLATE "C", n.shift_id
-		ON CONFLICT (site, from_date, to_date, associate_id, scheduled_shift_id) DO NOTHING`,
-		snap.Site, snap.From, snap.To, associates, shifts, paths, days, starts, ends)
-	return mapScheduleWrite(err, snap, "insert the assignments of")
 }

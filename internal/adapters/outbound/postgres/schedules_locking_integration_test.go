@@ -76,7 +76,7 @@ func TestGetForUpdateOfAScheduleWaitsForTheWriterThatHoldsIt(t *testing.T) {
 		})
 	}()
 	if !waitForLockWaiter(ctx, t, pool, "%FROM work_schedules%FOR UPDATE%", secondDone) {
-		t.Fatalf("the second writer returned while the first held the schedule: %v", <-secondDone)
+		t.Fatal("the second writer returned while the first held the schedule: the row is not locked")
 	}
 	free()
 	if err := <-firstDone; err != nil {
