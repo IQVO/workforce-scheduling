@@ -156,6 +156,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
 		// Time off is not a concept of this service yet: nobody is ever blocked. A later adapter replaces this one.
 		Availability: availability.NoTimeOff{}, UoW: uow, Clock: system.Clock{}, Events: postgres.NewOutboxWriter(pool, events.Encoder{}),
+		Coverage: postgres.NewCoverageProjector(pool),
 	})
 	idempotency := postgres.NewIdempotencyStore(pool)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not

@@ -12,10 +12,6 @@ func TestMemoryStoreSatisfiesTheRepositoryContract(t *testing.T) {
 	repocontract.Run(t, newEnv)
 }
 
-func TestMemoryStoreSatisfiesTheCoverageContract(t *testing.T) {
-	repocontract.RunCoverageContract(t, newEnv)
-}
-
 func newEnv(t *testing.T) repocontract.Env {
 	t.Helper()
 	s := memory.NewStore()

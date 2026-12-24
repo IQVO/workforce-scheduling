@@ -41,7 +41,7 @@ func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *r
 		profiles: usecases.NewProfileService(usecases.ProfileDeps{Profiles: postgres.NewProfileRepo(w.pool), UoW: uow, Clock: clock, Events: w.sink}),
 		schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(w.pool), Roster: postgres.NewRosterRepo(w.pool), Profiles: postgres.NewProfileRepo(w.pool),
-			Rules: postgres.NewRulePolicyRepo(w.pool), Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: events,
+			Rules: postgres.NewRulePolicyRepo(w.pool), Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: events, Coverage: postgres.NewCoverageProjector(w.pool),
 		}),
 	}
 }

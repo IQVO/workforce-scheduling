@@ -1,0 +1,10 @@
+DROP INDEX IF EXISTS work_schedule_assignments_shift_path;
+CREATE INDEX work_schedule_assignments_shift ON work_schedule_assignments (scheduled_shift_id);
+DROP TABLE IF EXISTS consumed_events;
+DROP INDEX IF EXISTS coverage_by_path;
+DROP INDEX IF EXISTS coverage_open;
+DROP INDEX IF EXISTS coverage_by_site;
+DROP TABLE IF EXISTS coverage;
+DROP INDEX IF EXISTS labour_plan_requirements_unmatched;
+DROP INDEX IF EXISTS labour_plan_requirements_scheduled;
+DROP TABLE IF EXISTS labour_plan_requirements;

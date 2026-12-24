@@ -28,8 +28,9 @@ func TestMigration0007StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	if _, err := conn.Exec(ctx, insertRulesSQL, rulesRow(nil)); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Steps(-1); err != nil {
-		t.Fatalf("one step down: %v", err)
+	// changed because: migration 0008 sits on top of 0007, so two steps undo 0007 (the coverage first).
+	if err := m.Steps(-2); err != nil {
+		t.Fatalf("two steps down: %v", err)
 	}
 	for _, table := range []string{"work_schedules", "work_schedule_assignments"} {
 		if tableExists(ctx, t, conn, table) {
@@ -77,8 +78,9 @@ func TestMigration0006IsTheExtensionAndNothingElse(t *testing.T) {
 	if !installed() {
 		t.Fatal("btree_gist is not installed after the migrations")
 	}
-	if err := m.Steps(-2); err != nil {
-		t.Fatalf("two steps down: %v", err)
+	// changed because: migration 0008 sits on top, so three steps remove the extension.
+	if err := m.Steps(-3); err != nil {
+		t.Fatalf("three steps down: %v", err)
 	}
 	if installed() || tableExists(ctx, t, conn, "work_schedules") {
 		t.Fatal("the extension or the schedule table survived the two down migrations")
