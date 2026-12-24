@@ -67,7 +67,7 @@ func memoryImports(filename string, src any) ([]string, error) {
 
 func runtimeBinaryViolation(finding string) string {
 	return fmt.Sprintf("ARCHITECTURE VIOLATION (contents rule)\n"+
-		"  RULE:    the shipped binary (cmd/**) never imports the in-memory adapters\n"+
+		"  RULE:    the shipped binary (cmd/** and the internal/composition it wires through) never imports the in-memory adapters\n"+
 		"  WHAT:    %s\n"+
 		"  WHY:     fleet contexts run on real Postgres and real Kafka only. An in-memory runtime path "+
 		"lets a misconfigured deployment boot \"healthy\" with no outbox relay, no consumers and no idempotency, "+
@@ -86,6 +86,9 @@ func TestRuntimeBinaryHasNoInMemoryAdapters(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("cmd/ exists but holds no non-test Go file: the sensor would pass vacuously")
 	}
+	// The wiring both binaries share lives in internal/composition: it decides which adapter runs, so it is scanned
+	// with cmd/ (when it exists: a scaffold without it has its wiring in cmd/ alone).
+	files = append(files, goFilesUnder(t, filepath.Join("..", "composition"), false)...)
 	sort.Strings(files)
 	for _, path := range files {
 		findings, err := memoryImports(path, nil)
