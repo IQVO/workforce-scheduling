@@ -7,6 +7,7 @@ package timeoff
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
@@ -30,6 +31,9 @@ var (
 	// ErrInvalidWindow is returned for a window that is empty, longer than 366 days, not made of whole minutes, outside the
 	// years 2000 to 2100, or written as dates in a zone where midnight does not exist on the day.
 	ErrInvalidWindow = errors.New("time off window must start before it ends, last at most 366 days, be whole minutes and lie in the years 2000 to 2100")
+	// ErrNoMidnight is the ErrInvalidWindow of a window written as dates in a zone where midnight does not exist on the first
+	// day or on the day after the last (the clocks go forward at midnight): the planner writes it as two instants.
+	ErrNoMidnight = fmt.Errorf("%w: midnight does not exist in the zone on one of the days", ErrInvalidWindow)
 	// ErrInvalidReason is returned for a reason that is not in the closed list.
 	ErrInvalidReason = errors.New("time off reason must be one of the codes of the list")
 	// ErrInvalidId is returned for an id that is not a canonical lower-case version 7 uuid.

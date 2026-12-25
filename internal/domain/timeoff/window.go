@@ -40,11 +40,11 @@ func DateWindow(zone string, from, to shared.LocalDate) (Window, error) {
 	}
 	start, ok := calendar.WallInstant(loc, from, midnight)
 	if !ok {
-		return Window{}, ErrInvalidWindow
+		return Window{}, ErrNoMidnight
 	}
 	end, ok := calendar.WallInstant(loc, to.AddDays(1), midnight)
 	if !ok {
-		return Window{}, ErrInvalidWindow
+		return Window{}, ErrNoMidnight
 	}
 	w := Window{Start: start.UTC(), End: end.UTC()}
 	if !inYears(w) {

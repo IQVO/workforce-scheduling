@@ -154,3 +154,18 @@ func TestTheBoundsAreWhatTheDocumentsSay(t *testing.T) {
 		t.Fatalf("bounds: %d days, %d minutes, %d elapsed", timeoff.MaxWindowDays, timeoff.MaxWindowMinutes, timeoff.MaxElapsedMinutes)
 	}
 }
+
+// A midnight that does not exist is its own refusal, still an invalid window; a day that has one is not refused for it.
+func TestAMidnightThatDoesNotExistIsItsOwnRefusal(t *testing.T) {
+	_, err := timeoff.DateWindow("Asia/Beirut", date(2026, 3, 29), date(2026, 3, 30))
+	if !errors.Is(err, timeoff.ErrNoMidnight) || !errors.Is(err, timeoff.ErrInvalidWindow) {
+		t.Fatalf("start: err = %v", err)
+	}
+	_, err = timeoff.DateWindow("Asia/Beirut", date(2026, 3, 27), date(2026, 3, 28))
+	if !errors.Is(err, timeoff.ErrNoMidnight) {
+		t.Fatalf("end: err = %v", err)
+	}
+	if _, err = timeoff.DateWindow("UTC", date(2026, 12, 8), date(2026, 12, 7)); errors.Is(err, timeoff.ErrNoMidnight) || !errors.Is(err, timeoff.ErrInvalidWindow) {
+		t.Fatalf("backwards: err = %v", err)
+	}
+}

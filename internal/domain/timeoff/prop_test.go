@@ -82,6 +82,12 @@ func assertMidnight(t *rapid.T, loc *time.Location, at, day time.Time) {
 	}
 }
 
+// hasMidnight reports whether the wall clock of the zone shows 00:00 on the day.
+func hasMidnight(loc *time.Location, day time.Time) bool {
+	at := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+	return at.Hour() == 0 && at.Minute() == 0 && at.Day() == day.Day()
+}
+
 // TestPropAWindowOfDatesIsMidnightToMidnightInTheZone: for any zone and any run of days the window starts when the wall
 // clock of the zone shows 00:00 on the first day, ends when it shows 00:00 on the day after the last, lasts the days give or
 // an hour more or less, is refused past 366 days, and is the union of the windows of its two halves.
@@ -98,10 +104,14 @@ func TestPropAWindowOfDatesIsMidnightToMidnightInTheZone(t *testing.T) {
 			}
 			return
 		}
+		first := time.Date(from.Year, from.Month, from.Day, 0, 0, 0, 0, time.UTC)
 		if err != nil {
+			// Only the refusal for a midnight that does not exist is skipped, and only when the zone really has none.
+			if !errors.Is(err, timeoff.ErrNoMidnight) || (hasMidnight(loc, first) && hasMidnight(loc, first.AddDate(0, 0, days))) {
+				t.Fatalf("%s from %v for %d days: err = %v", zone, from, days, err)
+			}
 			t.Skip("midnight does not exist in the zone on one of the days")
 		}
-		first := time.Date(from.Year, from.Month, from.Day, 0, 0, 0, 0, time.UTC)
 		assertMidnight(t, loc, w.Start, first)
 		assertMidnight(t, loc, w.End, first.AddDate(0, 0, days))
 		if m := w.Minutes(); m > timeoff.MaxElapsedMinutes || m < days*24*60-60 || m > days*24*60+60 {
