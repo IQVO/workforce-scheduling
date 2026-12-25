@@ -135,7 +135,11 @@ func TestRelayParksARowThatReachedTheAttemptCap(t *testing.T) {
 	if got := strings.Count(logs.String(), "attempt cap"); got != 1 {
 		t.Fatalf("the cap was logged %d times, want once: %s", got, logs.String())
 	}
-	for _, want := range []string{"level=ERROR", "outbox_id=", "topic=topic", "event_type=x.y.poison", "key=shift-1", "attempts=2"} {
+	// changed because: the key is the event subject, which can be an associate id; it is no longer logged.
+	if strings.Contains(logs.String(), "shift-1") {
+		t.Fatalf("the cap log carries the key: %s", logs.String())
+	}
+	for _, want := range []string{"level=ERROR", "outbox_id=", "topic=topic", "event_type=x.y.poison", "attempts=2"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("the cap log lacks %q: %s", want, logs.String())
 		}

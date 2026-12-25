@@ -114,8 +114,9 @@ func TestAGarbageTraceparentStartsAFreshTrace(t *testing.T) {
 	}
 }
 
-// Probes fire every few seconds per pod: /healthz is neither traced nor logged. /readyz is both.
-func TestHealthzIsNeitherTracedNorLoggedButReadyzIs(t *testing.T) {
+// Probes fire every few seconds per pod: neither is traced or logged.
+// changed because: fleet observability standard v2 excludes /readyz from spans and request logs too.
+func TestProbesAreNeitherTracedNorLogged(t *testing.T) {
 	f, exporter, logs := traced(t)
 	f.get("/healthz")
 	if n := len(exporter.GetSpans()); n != 0 {
@@ -125,10 +126,34 @@ func TestHealthzIsNeitherTracedNorLoggedButReadyzIs(t *testing.T) {
 		t.Errorf("/healthz wrote %d log lines", n)
 	}
 	f.get("/readyz")
-	if n := len(exporter.GetSpans()); n != 1 {
-		t.Errorf("/readyz exported %d spans, want 1", n)
+	if n := len(exporter.GetSpans()); n != 0 {
+		t.Errorf("/readyz exported %d spans", n)
 	}
-	if n := len(logLines(t, logs)); n != 1 {
-		t.Errorf("/readyz wrote %d log lines, want 1", n)
+	if n := len(logLines(t, logs)); n != 0 {
+		t.Errorf("/readyz wrote %d log lines", n)
+	}
+}
+
+// Associate ids are personal data: neither the span nor the request line carries the raw path.
+func TestNoAssociateIdReachesTheSpanOrTheRequestLine(t *testing.T) {
+	f, exporter, logs := traced(t)
+	f.get("/work-profiles/ASSOC-SECRET-1")
+	f.get("/nothing/ASSOC-SECRET-2")
+	spans := exporter.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("%d spans exported, want 2", len(spans))
+	}
+	for _, s := range spans {
+		for _, a := range s.Attributes {
+			if strings.Contains(a.Value.String(), "ASSOC-SECRET") {
+				t.Errorf("span %q attribute %s carries the id", s.Name, a.Key)
+			}
+		}
+	}
+	if strings.Contains(logs.String(), "ASSOC-SECRET") {
+		t.Errorf("the logs carry the id: %s", logs.String())
+	}
+	if lines := logLines(t, logs); len(lines) != 2 || lines[0]["request_id"] == "" {
+		t.Errorf("request lines = %v, want two with a request id", lines)
 	}
 }

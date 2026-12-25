@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 )
 
@@ -90,7 +92,10 @@ func replayOf(err error) replayClass {
 // mapError turns a use case, domain or adapter error into the tool error the model sees. A typed error keeps its REST
 // slug and its message; a transient database error is temporarily-unavailable; anything else is logged and reported
 // generically, so infrastructure details (a DSN, SQL) never reach the model.
-func mapError(err error) *toolErr {
+func mapError(err error) *toolErr { return mapErrorContext(context.Background(), err) }
+
+// mapErrorContext is mapError with the context of the call, so the line it logs carries the trace id.
+func mapErrorContext(ctx context.Context, err error) *toolErr {
 	var te *toolErr
 	if errors.As(err, &te) {
 		return te
@@ -103,7 +108,7 @@ func mapError(err error) *toolErr {
 	if transient(err) {
 		return &toolErr{slug: "temporarily-unavailable", detail: "the database could not complete the call in time; retry the same call", retryable: true}
 	}
-	slog.Error("mcp tool failed with an unexpected error", "error", strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", ""), "\r", ""))
+	slog.ErrorContext(ctx, "mcp tool failed with an unexpected error", "error", strings.ReplaceAll(strings.ReplaceAll(errdesc.Describe(err), "\n", ""), "\r", ""))
 	return &toolErr{slug: "internal-error", detail: "an unexpected internal error occurred", retryable: true}
 }
 
@@ -127,8 +132,8 @@ func violationsOf(err error) ([]violationOut, int) {
 
 // failed is the tool result of a refused or failed call: isError, the text "<slug>: <detail>" and the structured
 // refusal. The handler returns it with a nil error so the SDK keeps the structured content.
-func failed(err error) (*mcp.CallToolResult, *toolErr) {
-	te := mapError(err)
+func failed(ctx context.Context, err error) (*mcp.CallToolResult, *toolErr) {
+	te := mapErrorContext(ctx, err)
 	return &mcp.CallToolResult{
 		IsError:           true,
 		Content:           []mcp.Content{&mcp.TextContent{Text: te.Error()}},

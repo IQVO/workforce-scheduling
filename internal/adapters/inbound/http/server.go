@@ -7,12 +7,14 @@ package http
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/riandyrn/otelchi"
 	otelchimetric "github.com/riandyrn/otelchi/metric"
+	semconv "go.opentelemetry.io/otel/semconv/v1.20.0"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -129,11 +131,22 @@ func NewRouter(s *Server) http.Handler {
 	if name == "" {
 		name = DefaultServiceName
 	}
+	r.Use(middleware.RequestID)
 	r.Use(s.observe)
 	r.Use(apiHeaders)
-	r.Use(otelchi.Middleware(name, otelchi.WithChiRoutes(r), otelchi.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/healthz" })))
+	r.Use(otelchi.Middleware(name, otelchi.WithChiRoutes(r), otelchi.WithFilter(func(r *http.Request) bool { return !isProbe(r) })))
+	r.Use(redactTarget)
 	duration := otelchimetric.NewServerRequestDuration(otelchimetric.NewBaseConfig(name))
-	r.Use(func(next http.Handler) http.Handler { return duration(next) })
+	r.Use(func(next http.Handler) http.Handler {
+		measured := duration(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if isProbe(req) {
+				next.ServeHTTP(w, req)
+				return
+			}
+			measured.ServeHTTP(w, req)
+		})
+	})
 	r.Use(s.requestLog)
 	r.Use(recoverPanic)
 	// A NUL (U+0000) in the path, the query or a body is a uniform client error, never a Postgres
@@ -207,6 +220,10 @@ func (s *Server) observe(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
@@ -230,12 +247,29 @@ func (s *Server) requestLog(next http.Handler) http.Handler {
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
-		if strings.HasPrefix(r.URL.Path, "/healthz") {
+		if isProbe(r) {
 			return
 		}
 		s.Logger.LogAttrs(r.Context(), slog.LevelInfo, "request", slog.String("method", r.Method), slog.String("route", routePattern(r)),
-			slog.Int("status", rec.status), slog.Duration("duration", time.Since(start)))
+			slog.Int("status", rec.status), slog.Duration("duration", time.Since(start)), slog.String("request_id", requestID(r)))
 	})
+}
+
+// isProbe tells the Kubernetes probes, which are left out of spans, RED metrics and request logs.
+func isProbe(r *http.Request) bool { return r.URL.Path == "/healthz" || r.URL.Path == "/readyz" }
+
+// redactTarget replaces the raw path otelchi recorded on the span, which carries associate ids, with the route pattern.
+func redactTarget(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() { trace.SpanFromContext(r.Context()).SetAttributes(semconv.HTTPTarget(routePattern(r))) }()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requestID is the request id, bounded and on one line: the caller may send its own in X-Request-Id.
+func requestID(r *http.Request) string {
+	id := logReplacer.Replace(middleware.GetReqID(r.Context()))
+	return id[:min(len(id), 64)]
 }
 
 // recoverPanic turns a handler panic into a 500 problem; the panic value is logged, never echoed.
@@ -246,7 +280,7 @@ func recoverPanic(next http.Handler) http.Handler {
 				if p == http.ErrAbortHandler {
 					panic(p) // net/http aborts the connection and stays quiet about it
 				}
-				slog.ErrorContext(r.Context(), "handler panicked", "method", logReplacer.Replace(r.Method), "path", logReplacer.Replace(r.URL.Path))
+				slog.ErrorContext(r.Context(), "handler panicked", "method", logReplacer.Replace(r.Method), "route", routePattern(r))
 				writeProblem(w, r, internalProblem, internalProblem.detail)
 			}
 		}()
