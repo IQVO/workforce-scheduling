@@ -42,7 +42,7 @@ type Env struct {
 	Schedules ports.ScheduleRepo
 	Roster    ports.RosterFacts
 	// TimeOff is the time off request repository; Run exercises it (RunTimeOffContract) together with the facts of the roster
-	// that rest on time off (Roster.ApprovedTimeOff, PublishedAssignments, LockAssociates), so an implementation that has
+	// that rest on time off (Roster.ApprovedTimeOff, PublishedAssignments, LockAssociates, LockForPublication, LockForApproval), so an implementation that has
 	// none cannot pass.
 	TimeOff ports.TimeOffRepo
 	UoW     ports.UnitOfWork

@@ -103,6 +103,10 @@ func (r roster) CancelledAssignments(ctx context.Context, keys []schedule.Schedu
 // interleave.
 func (r roster) LockAssociates(context.Context, []shared.AssociateId) error { return nil }
 
+// LockForPublication and LockForApproval take no lock either, for the same reason.
+func (r roster) LockForPublication(context.Context) error { return nil }
+func (r roster) LockForApproval(context.Context) error    { return nil }
+
 // ApprovedTimeOff returns the windows of the APPROVED requests of the associates that overlap the span.
 func (r roster) ApprovedTimeOff(ctx context.Context, associates []shared.AssociateId, from, to time.Time) (map[shared.AssociateId][]schedule.Window, error) {
 	want := make(map[string]bool, len(associates))

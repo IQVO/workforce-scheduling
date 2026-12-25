@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
@@ -16,6 +18,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
+	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
 var period = usecases.ScheduleRef{Site: "WH1", From: "2026-12-21", To: "2027-01-17"}
@@ -31,7 +34,13 @@ type rosterWired struct {
 
 func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *rosterWired {
 	t.Helper()
-	w := newWired(t)
+	return newRosterWiredOn(t, pgtest.NewPool(t), sink)
+}
+
+// newRosterWiredOn is newRosterWired over a pool the test made (one that counts statements, for example).
+func newRosterWiredOn(t *testing.T, pool *pgxpool.Pool, sink func(ports.EventSink) ports.EventSink) *rosterWired {
+	t.Helper()
+	w := wire(t, pool)
 	var events ports.EventSink = w.sink
 	if sink != nil {
 		events = sink(events)

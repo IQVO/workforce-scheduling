@@ -142,7 +142,12 @@ func (s *TimeOffService) ApproveTimeOff(ctx context.Context, id string) (views.T
 		if !timeoff.Allows(r.State(), timeoff.StateApproved) {
 			return r.Approve(timeoff.Facts{}, now) // the refusal of the state, without taking a lock for nothing
 		}
+		// The lock of the associate first (against the assignments), then the lock of the decisions, exclusive (against the
+		// publications), always in this order (ADR 0017).
 		if err := s.d.Roster.LockAssociates(ctx, []shared.AssociateId{r.Associate()}); err != nil {
+			return err
+		}
+		if err := s.d.Roster.LockForApproval(ctx); err != nil {
 			return err
 		}
 		refs, total, err := s.d.Roster.PublishedAssignments(ctx, r.Associate(), r.Window(), timeoff.MaxListedAssignments)

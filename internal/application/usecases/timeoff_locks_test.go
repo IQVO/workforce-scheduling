@@ -32,6 +32,16 @@ func (l logRoster) LockAssociates(ctx context.Context, who []shared.AssociateId)
 	return l.RosterFacts.LockAssociates(ctx, who)
 }
 
+func (l logRoster) LockForPublication(ctx context.Context) error {
+	*l.log = append(*l.log, "lock:decisions-shared")
+	return l.RosterFacts.LockForPublication(ctx)
+}
+
+func (l logRoster) LockForApproval(ctx context.Context) error {
+	*l.log = append(*l.log, "lock:decisions-exclusive")
+	return l.RosterFacts.LockForApproval(ctx)
+}
+
 func (l logRoster) ApprovedTimeOff(ctx context.Context, who []shared.AssociateId, from, to time.Time) (map[shared.AssociateId][]schedule.Window, error) {
 	*l.log = append(*l.log, "approved-time-off")
 	return l.RosterFacts.ApprovedTimeOff(ctx, who, from, to)
@@ -42,8 +52,9 @@ func (l logRoster) PublishedAssignments(ctx context.Context, who shared.Associat
 	return l.RosterFacts.PublishedAssignments(ctx, who, w, limit)
 }
 
-// An approval takes the lock of the associate before it reads the published assignments, and a decision that the state
-// refuses takes no lock at all.
+// An approval takes the lock of the associate, then the lock of the decisions exclusively, before it reads the published
+// assignments, in that order always (it is the order the deadlock argument of ADR 0017 rests on), and a decision that the
+// state refuses takes no lock at all.
 func TestAnApprovalLocksTheAssociateBeforeItReadsThePublishedAssignments(t *testing.T) {
 	e, _ := ready(t)
 	var log []string
@@ -58,7 +69,7 @@ func TestAnApprovalLocksTheAssociateBeforeItReadsThePublishedAssignments(t *test
 	if _, err := off.ApproveTimeOff(context.Background(), v.Id); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"lock:A1", "published-assignments"}; !slices.Equal(log, want) {
+	if want := []string{"lock:A1", "lock:decisions-exclusive", "published-assignments"}; !slices.Equal(log, want) {
 		t.Fatalf("an approval called %v, want %v", log, want)
 	}
 	log = nil
@@ -70,8 +81,8 @@ func TestAnApprovalLocksTheAssociateBeforeItReadsThePublishedAssignments(t *test
 	}
 }
 
-// An assignment locks its associate before it reads the facts, and a publication locks every associate of the roster
-// before it does, so each reads what an approval that went first wrote.
+// An assignment locks its associate before it reads the facts, and a publication takes the one shared lock of the decisions,
+// and no lock for each associate, before it does, so each reads what an approval that went first wrote.
 func TestAnAssignmentAndAPublicationLockTheirAssociatesBeforeTheyReadTheTimeOff(t *testing.T) {
 	var log []string
 	e := newSchedEnvWith(t, func(d *usecases.ScheduleDeps) { d.Roster = logRoster{d.Roster, &log} })
@@ -90,7 +101,10 @@ func TestAnAssignmentAndAPublicationLockTheirAssociatesBeforeTheyReadTheTimeOff(
 	if _, err := e.publish(ref); err != nil {
 		t.Fatal(err)
 	}
-	if lock, read := slices.Index(log, "lock:A1,A2"), slices.Index(log, "approved-time-off"); lock != 0 || read < 1 {
-		t.Fatalf("a publication called %v: it must lock A1 and A2 before it reads the time off", log)
+	if lock, read := slices.Index(log, "lock:decisions-shared"), slices.Index(log, "approved-time-off"); lock != 0 || read < 1 {
+		t.Fatalf("a publication called %v: it must take the shared lock of the decisions before it reads the time off", log)
+	}
+	if n := slices.IndexFunc(log, func(call string) bool { return strings.HasPrefix(call, "lock:A") || call == "lock:decisions-exclusive" }); n >= 0 {
+		t.Fatalf("a publication called %v: it takes the shared lock only, no lock for an associate and none exclusive", log)
 	}
 }

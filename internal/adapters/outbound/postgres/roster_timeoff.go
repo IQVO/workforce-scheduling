@@ -20,12 +20,36 @@ func associateTexts(associates []shared.AssociateId) []string {
 	return text
 }
 
+// timeOffDecisionKey is the advisory key of the time off decisions: taken exclusively by an approval, shared by a publication.
+const timeOffDecisionKey = `hashtextextended('work_schedule_timeoff_decision', 0)`
+
+// LockForPublication implements ports.RosterFacts: the lock of the time off decisions in SHARED mode, until the end of the
+// transaction. Publications hold it together (a publication of a roster of any size takes this one lock, where a lock for each
+// associate of 5000 would fill the lock table of the cluster, 6400 slots shared by every service on the defaults), and an
+// approval cannot hold it while one does.
+func (r *RosterRepo) LockForPublication(ctx context.Context) error {
+	if _, err := queryFor(ctx, r.pool).Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+timeOffDecisionKey+`)`); err != nil {
+		return fmt.Errorf("lock the time off decisions for a publication: %w", err)
+	}
+	return nil
+}
+
+// LockForApproval implements ports.RosterFacts: the same lock EXCLUSIVELY. It waits for the publications in flight, and the
+// publications that come after it wait for the approval to commit and then read the request it approved.
+func (r *RosterRepo) LockForApproval(ctx context.Context) error {
+	if _, err := queryFor(ctx, r.pool).Exec(ctx, `SELECT pg_advisory_xact_lock(`+timeOffDecisionKey+`)`); err != nil {
+		return fmt.Errorf("lock the time off decisions for an approval: %w", err)
+	}
+	return nil
+}
+
 // LockAssociates implements ports.RosterFacts: it takes, until the end of the transaction, the advisory lock of each associate
 // (the key the save of an assignment takes, migration 0007 and ADR 0013) in the order of the lock keys, in one statement. It
-// is the lock that makes an approval of time off and an assignment or a publication that rests on it happen one way only: each
-// takes it BEFORE it reads the facts, so the one that comes second waits for the first to commit and then reads what it wrote
-// (a statement of READ COMMITTED sees every commit before it starts). One order of keys, taken in one statement, is a total
-// order, so two writers never wait for each other in a circle, and a hash collision cannot invert it.
+// is the lock that makes an approval of time off and an assignment of the same associate happen one way only: each takes it
+// BEFORE it reads the facts, so the one that comes second waits for the first to commit and then reads what it wrote (a
+// statement of READ COMMITTED sees every commit before it starts). One order of keys, taken in one statement, is a total
+// order, so two writers never wait for each other in a circle, and a hash collision cannot invert it. A publication does not
+// take it: its keys would be as many as the associates of the roster.
 func (r *RosterRepo) LockAssociates(ctx context.Context, associates []shared.AssociateId) error {
 	text := associateTexts(associates)
 	if len(text) == 0 {

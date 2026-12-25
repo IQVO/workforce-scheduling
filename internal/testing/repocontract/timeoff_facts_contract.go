@@ -132,12 +132,22 @@ func timeOffPublishedAssignments(t *testing.T, e Env) {
 }
 
 // LockAssociates is accepted for no associate, for one that no row can hold and for the same one twice, and takes the lock
-// without error inside a unit of work.
+// without error inside a unit of work; so do the lock of the publications (shared) and the lock of the approvals (exclusive),
+// each alone and the associate lock then the exclusive one, the order an approval takes them in.
 func timeOffLockAssociates(t *testing.T, e Env) {
 	ctx := context.Background()
 	must(t, e.Roster.LockAssociates(ctx, nil))
 	must(t, e.Roster.LockAssociates(ctx, []shared.AssociateId{"a\x00b"}))
 	must(t, e.UoW.Do(ctx, func(ctx context.Context) error {
 		return e.Roster.LockAssociates(ctx, []shared.AssociateId{"B", "A", "B", "é", "a/b"})
+	}))
+	must(t, e.UoW.Do(ctx, func(ctx context.Context) error {
+		must(t, e.Roster.LockForPublication(ctx))
+		return e.Roster.LockForPublication(ctx) // a transaction may take its own shared lock twice
+	}))
+	must(t, e.UoW.Do(ctx, func(ctx context.Context) error {
+		must(t, e.Roster.LockAssociates(ctx, []shared.AssociateId{"A"}))
+		must(t, e.Roster.LockForApproval(ctx))
+		return e.Roster.LockForApproval(ctx)
 	}))
 }
