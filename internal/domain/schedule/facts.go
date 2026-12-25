@@ -43,12 +43,15 @@ type Booking struct {
 // AssociateFact is what the roster needs to know of an associate: the home site and qualifications of the
 // work profile, the bookings of the associate in other schedules around the shifts being judged (the
 // days of a week and of the longest run of days before and after) and the windows the associate cannot
-// work.
+// work, and the windows of the APPROVED time off of the associate, which block the roster by a rule of their own
+// (ErrAssignmentInsideTimeOff) so a refusal says why. A request that is only REQUESTED, declined or cancelled is not
+// among them.
 type AssociateFact struct {
 	HomeSite       shared.SiteCode
 	Qualifications []profile.Qualification
 	Others         []Booking
 	Blocked        []Window
+	TimeOff        []Window
 }
 
 // Facts are the values a command is judged by. A shift or an associate that is not in the maps does not
