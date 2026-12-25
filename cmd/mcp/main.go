@@ -81,7 +81,7 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 		return err
 	}
 	defer pool.Close()
-	uc := composition.NewUseCases(pool)
+	uc := composition.NewUseCases(pool, cfg.adherence, system.Clock{})
 	handler := newRouter(inboundmcp.Handler(inboundmcp.NewServer(buildDeps(uc))), cfg.serviceName)
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: maxHeaderBytes}
 

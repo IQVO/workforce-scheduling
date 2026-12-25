@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
+
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -38,21 +40,37 @@ type senv struct {
 	profiles *usecases.ProfileService
 	rules    *usecases.RulesService
 	svc      *usecases.ScheduleService
+	// cfg is the configuration of the adherence the service and the helpers were built with.
+	cfg adherence.Config
 }
 
 func newSchedEnv(t *testing.T) *senv { return newSchedEnvWith(t, func(*usecases.ScheduleDeps) {}) }
 
 // newSchedEnvWith is newSchedEnv with the ports adjusted: a failing or scripted double around the twin.
+// floorConfig is the configuration of a deployment that collects the facts of the floor: the default one with the flag on.
+func floorConfig() adherence.Config {
+	c := adherence.DefaultConfig()
+	c.FactsCollected = true
+	return c
+}
+
 func newSchedEnvWith(t *testing.T, adjust func(*usecases.ScheduleDeps)) *senv {
 	t.Helper()
+	return newSchedEnvCfg(t, floorConfig(), adjust)
+}
+
+// newSchedEnvCfg is newSchedEnvWith with the configuration of the adherence chosen.
+func newSchedEnvCfg(t *testing.T, cfg adherence.Config, adjust func(*usecases.ScheduleDeps)) *senv {
+	t.Helper()
 	s := memory.NewStore()
-	e := &senv{t: t, store: s, clock: &countingClock{FixedClock: memory.NewFixedClock(t0)}, avail: &scriptedAvailability{blocked: map[string][]schedule.Window{}}}
+	e := &senv{t: t, store: s, clock: &countingClock{FixedClock: memory.NewFixedClock(t0)}, avail: &scriptedAvailability{blocked: map[string][]schedule.Window{}}, cfg: cfg}
 	e.cal = usecases.NewService(usecases.Deps{Patterns: s.Patterns(), Shifts: s.Shifts(), Rules: s.RulePolicies(), UoW: s, Clock: e.clock, Ids: memory.NewSeqIds(), Events: s})
 	e.profiles = usecases.NewProfileService(usecases.ProfileDeps{Profiles: s.Profiles(), UoW: s, Clock: e.clock, Events: s})
 	e.rules = usecases.NewRulesService(usecases.RulesDeps{Rules: s.RulePolicies(), UoW: s, Clock: e.clock, Events: s})
 	deps := usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: e.avail,
 		UoW: s, Clock: e.clock, Events: s, Coverage: s.Coverage(),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, cfg),
 	}
 	adjust(&deps)
 	e.svc = usecases.NewScheduleService(deps)

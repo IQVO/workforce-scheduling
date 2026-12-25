@@ -17,6 +17,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
 // OpenPool runs the embedded migrations against migrationsURL (databaseURL when it is empty: DDL needs a direct session
@@ -40,8 +41,14 @@ type UseCases struct {
 	Schedules *usecases.ScheduleService
 	// Coverage answers the reads of the coverage read model.
 	Coverage *usecases.CoverageService
+	// Adherence answers the reads of the adherence read model.
+	Adherence *usecases.AdherenceService
 	// RecordLabour applies a consumed labour plan; only the process that runs the consumer calls it.
 	RecordLabour *usecases.RecordLabourRequirement
+	// RecordAttendance applies a consumed attendance fact and SweepAdherence judges the no shows nothing arrived for;
+	// only the process that runs the consumer and the sweeper calls them.
+	RecordAttendance *usecases.RecordAttendance
+	SweepAdherence   *usecases.SweepAdherence
 	// Idempotency and UoW back the Idempotency-Key guard of a write, whichever adapter runs it.
 	Idempotency ports.IdempotencyStore
 	UoW         ports.UnitOfWork
@@ -49,10 +56,10 @@ type UseCases struct {
 
 // NewUseCases wires the use cases over pool. The events a command raises are encoded as CloudEvents and inserted into the
 // transactional outbox in the same transaction as the write; a relay publishes them afterwards (ADR 0009).
-func NewUseCases(pool *pgxpool.Pool) UseCases {
+func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.Clock) UseCases {
 	uow := postgres.NewUnitOfWork(pool)
-	clock := system.Clock{}
 	sink := func() ports.EventSink { return postgres.NewOutboxWriter(pool, events.Encoder{}) }
+	projector := usecases.NewAdherenceProjector(postgres.NewAdherenceStore(pool), sink(), adherenceCfg)
 	return UseCases{
 		Calendar: usecases.NewService(usecases.Deps{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: uow,
@@ -67,14 +74,19 @@ func NewUseCases(pool *pgxpool.Pool) UseCases {
 		Schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
 			// Time off is not a concept of this service yet: nobody is ever blocked. A later adapter replaces this one.
-			Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool),
+			Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool), Adherence: projector,
 		}),
-		Coverage: usecases.NewCoverageService(postgres.NewCoverageReader(pool)),
+		Coverage:  usecases.NewCoverageService(postgres.NewCoverageReader(pool)),
+		Adherence: usecases.NewAdherenceService(postgres.NewAdherenceReader(pool)),
 		RecordLabour: &usecases.RecordLabourRequirement{
 			Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Coverage: postgres.NewCoverageProjector(pool),
 			UoW: uow, Clock: clock, Events: sink(),
 		},
-		Idempotency: postgres.NewIdempotencyStore(pool),
-		UoW:         uow,
+		RecordAttendance: &usecases.RecordAttendance{
+			Attendance: postgres.NewAttendanceRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Adherence: projector, UoW: uow, Clock: clock,
+		},
+		SweepAdherence: &usecases.SweepAdherence{Store: postgres.NewAdherenceStore(pool), Events: sink(), UoW: uow, Clock: clock, Config: adherenceCfg},
+		Idempotency:    postgres.NewIdempotencyStore(pool),
+		UoW:            uow,
 	}
 }

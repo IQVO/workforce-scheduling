@@ -18,8 +18,10 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	outboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/outbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/composition"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/testing/kafkatest"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
@@ -63,7 +65,7 @@ func boot(t *testing.T) *booted {
 		}
 	})
 	b.pool = pgtest.Open(t, dsn)
-	b.uc = composition.NewUseCases(b.pool)
+	b.uc = composition.NewUseCases(b.pool, adherence.DefaultConfig(), system.Clock{})
 	return b
 }
 

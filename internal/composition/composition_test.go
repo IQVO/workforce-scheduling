@@ -7,7 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
 	"github.com/claudioed/workforce-scheduling/internal/composition"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
 // NewUseCases hands both binaries every use case and the idempotency guard. A field left out would be a nil the binary
@@ -19,7 +21,7 @@ func TestEveryFieldOfTheUseCasesIsWired(t *testing.T) {
 		t.Fatalf("build a lazy pool: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	uc := composition.NewUseCases(pool)
+	uc := composition.NewUseCases(pool, adherence.DefaultConfig(), system.Clock{})
 	v := reflect.ValueOf(uc)
 	if v.NumField() < 8 {
 		t.Fatalf("UseCases has %d fields: the sensor reads a different struct than the one the binaries use", v.NumField())

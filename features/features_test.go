@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
+
 	"github.com/cucumber/godog"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
@@ -61,9 +63,15 @@ type world struct {
 	roster *roster
 	// plans is the state of the coverage scenarios, made on first use.
 	plans *plans
+	// attendance is the state of the adherence scenarios, made on first use.
+	attendance *attendance
+	// adherenceCfg is what the adherence was built with: the facts of the floor are collected unless the scenario says not.
+	adherenceCfg adherence.Config
 }
 
-func newWorld() *world {
+func newWorld(collecting bool) *world {
+	cfg := adherence.DefaultConfig()
+	cfg.FactsCollected = collecting
 	store := memory.NewStore()
 	clock := memory.NewFixedClock(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
 	svc := usecases.NewService(usecases.Deps{Patterns: store.Patterns(), Shifts: store.Shifts(), Rules: store.RulePolicies(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
@@ -72,9 +80,10 @@ func newWorld() *world {
 	schedules := usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: store, Clock: clock, Events: store, Coverage: store.Coverage(),
+		Adherence: usecases.NewAdherenceProjector(store.Adherence(), store, cfg),
 	})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
-	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv)}
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv), adherenceCfg: cfg}
 }
 
 func (w *world) send(method, path, key, body string) answer {
@@ -114,8 +123,14 @@ func (w *world) problemSlug() string {
 // InitializeScenario registers every step.
 func InitializeScenario(sc *godog.ScenarioContext) {
 	w := &world{}
-	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = *newWorld()
+	sc.Before(func(ctx context.Context, s *godog.Scenario) (context.Context, error) {
+		collecting := true
+		for _, tag := range s.Tags {
+			if tag.Name == "@no-floor" { // a deployment that runs no attendance consumer
+				collecting = false
+			}
+		}
+		*w = *newWorld(collecting)
 		return ctx, nil
 	})
 	registerSetup(sc, w)
@@ -127,6 +142,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerWorkRules(sc, w)
 	registerRoster(sc, w)
 	registerCoverage(sc, w)
+	registerAdherence(sc, w)
 }
 
 func jsonBody(v any) string {

@@ -20,6 +20,7 @@ func TestPostgresSatisfiesTheRepositoryContract(t *testing.T) {
 		return repocontract.Env{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), UoW: watched(t, pool), Events: sink, Idempotency: postgres.NewIdempotencyStore(pool),
 			Coverage: postgres.NewCoverageProjector(pool), Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), CoverageRead: postgres.NewCoverageReader(pool),
+			Adherence: postgres.NewAdherenceStore(pool), Attendance: postgres.NewAttendanceRepo(pool), AdherenceRead: postgres.NewAdherenceReader(pool),
 			Recorded: func(t *testing.T) []string { return sink.names(t) },
 			Messages: sink.messages,
 		}

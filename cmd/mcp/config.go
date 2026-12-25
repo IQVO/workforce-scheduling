@@ -3,6 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+
+	"github.com/claudioed/workforce-scheduling/internal/composition"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
 // Environment variable names.
@@ -29,6 +32,10 @@ type config struct {
 	serviceName    string
 	otlpEndpoint   string
 	serviceVersion string
+	// adherence is what the rows of the adherence are judged by: a publication through MCP creates them. It holds the three
+	// tolerances and, from ATTENDANCE_CONSUMER_GROUP (read for nothing else: this binary starts no consumer), whether the
+	// facts of the floor are collected, so that it never judges a no show where cmd/api would not.
+	adherence adherence.Config
 }
 
 // loadConfig reads the environment. There is no in-memory mode: a missing DATABASE_URL is a boot error naming it, raised
@@ -46,6 +53,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	var errs []error
 	if cfg.databaseURL == "" {
 		errs = append(errs, fmt.Errorf("%s is required: the Postgres URL (there is no in-memory mode)", envDatabaseURL))
+	}
+	var err error
+	if cfg.adherence, err = composition.AdherenceConfig(getenv); err != nil {
+		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return config{}, err

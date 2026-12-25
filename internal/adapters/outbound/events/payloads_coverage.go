@@ -1,8 +1,6 @@
 package events
 
 import (
-	"fmt"
-
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 )
@@ -41,7 +39,7 @@ func describeCoverage(ev schedule.Event) (shape, error) {
 	if v, ok := ev.(coverage.CoverageGapDetected); ok {
 		return shape{entity: EntityCoverage, name: v.EventName(), subject: coverageSubject(v), at: v.OccurredAt, data: gapDetectedData(v)}, nil
 	}
-	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
+	return describeAdherence(ev)
 }
 
 func gapDetectedData(v coverage.CoverageGapDetected) coverageGapDetectedData {

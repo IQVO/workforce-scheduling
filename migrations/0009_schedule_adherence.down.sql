@@ -1,0 +1,11 @@
+DROP INDEX IF EXISTS schedule_adherence_by_day;
+DROP INDEX IF EXISTS schedule_adherence_by_status;
+DROP INDEX IF EXISTS schedule_adherence_by_associate_key;
+DROP INDEX IF EXISTS schedule_adherence_by_site;
+DROP INDEX IF EXISTS schedule_adherence_due;
+DROP INDEX IF EXISTS schedule_adherence_by_associate;
+DROP INDEX IF EXISTS schedule_adherence_by_schedule;
+DROP TABLE IF EXISTS schedule_adherence;
+DROP INDEX IF EXISTS attendance_records_unmatched;
+DROP INDEX IF EXISTS attendance_records_by_associate;
+DROP TABLE IF EXISTS attendance_records;

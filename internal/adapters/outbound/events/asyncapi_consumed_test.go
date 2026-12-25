@@ -82,8 +82,16 @@ func consumedProblems(t *testing.T, spec asyncSpec, producer producerSpec) []str
 	if len(names) == 0 {
 		return []string{"no message is tagged consumed: the consumed contract is not declared"}
 	}
+	planned := 0
 	for _, name := range names {
+		if _, ownPin := attendanceProducerMessage[name]; ownPin {
+			continue // held to workforce-management's pinned contract by attendanceProblems
+		}
+		planned++
 		out = append(out, consumedMessageProblems(t, spec, producer, name)...)
+	}
+	if planned == 0 {
+		return []string{"no message of warehouse-planning is tagged consumed: the consumed contract is not declared"}
 	}
 	return out
 }

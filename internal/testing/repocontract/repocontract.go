@@ -50,6 +50,11 @@ type Env struct {
 	Requirements ports.RequirementCopy
 	Consumed     ports.ConsumedEvents
 	CoverageRead ports.CoverageReader
+	// Adherence is the store of the adherence rows and the facts a recompute reads, Attendance the local copy of the
+	// attendance facts and AdherenceRead the reader of the read model; RunAdherenceContract exercises them.
+	Adherence     ports.AdherenceStore
+	Attendance    ports.AttendanceCopy
+	AdherenceRead ports.AdherenceReader
 	// Recorded returns the names of the events appended and committed so far, in order.
 	Recorded func(t *testing.T) []string
 	// Messages returns the outbox messages committed so far, in order.
@@ -68,6 +73,7 @@ func Run(t *testing.T, f Factory) {
 	RunRulePolicyRepoContract(t, f)
 	RunScheduleRepoContract(t, f)
 	RunCoverageContract(t, f)
+	RunAdherenceContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
 	RunOutboxContract(t, f)

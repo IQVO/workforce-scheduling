@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
+
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
@@ -95,6 +97,7 @@ func TestAServiceWithoutAFactReaderIsRefusedAtConstruction(t *testing.T) {
 	base := func() usecases.ScheduleDeps {
 		return usecases.ScheduleDeps{
 			Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: good.avail, UoW: s, Clock: good.clock, Events: s, Coverage: s.Coverage(),
+			Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, adherence.DefaultConfig()),
 		}
 	}
 	for name, mutate := range map[string]func(*usecases.ScheduleDeps){

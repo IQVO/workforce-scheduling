@@ -41,6 +41,8 @@ the shift routes, is RETRYABLE.
 
 Coverage (ADR 0014), reads only: `GET /coverage` (`site`, `scheduled_shift_id`, `path_id`, `gap=open|closed`, `limit` 1 to 500, `cursor`; keyset on the bytes of site, shift, path), `GET /coverage/{scheduled_shift_id}/{path_id}` (404 `coverage-not-found`, RETRYABLE) and `GET /coverage/unmatched` (the labour plans that name no scheduled shift, with the `count` of all of them). No mutation verb: the copy is fed by events only.
 
+Adherence (ADR 0016), reads only: `GET /adherence` (`site`, `associate_id`, `scheduled_shift_id`, `status`, `from` and `to` as the local days of the shifts, `limit` 1 to 500, `cursor`; keyset on the bytes of site, shift, associate), `GET /adherence/{scheduled_shift_id}/{associate_id}` (404 `adherence-not-found`, RETRYABLE) and `GET /adherence/unmatched` (the attendance facts that name no site, with the `count` of all of them, keyset on the bytes of their event id). No mutation verb: the rows are fed by the roster and by events only.
+
 Work schedules (ADR 0013): `POST /sites/{site}/work-schedules` (201 a draft), `GET /sites/{site}/work-schedules/{from}/{to}`
 (with the assignments), `GET /work-schedules` (`site`, `status`, `limit`, `cursor`; keyset by site, then first day),
 `POST .../assignments` (201), `POST .../unassignments` (200) and `POST .../publications` (200 with the published schedule; a request body is not read). No `DELETE`.

@@ -109,3 +109,17 @@
   zero). The schedule use cases call the `CoverageProjector` port in the unit of work of their write; the consumer calls it
   in the unit of work of its apply. A plan that names no scheduled shift is kept and unmatched; a plan of another site than
   the shift is flagged and never announced. The domain reads nothing and has no clock.
+- The adherence (ADR 0016, package `internal/domain/adherence`) is a second projection beside the schedule: one `Row` per
+  assignment of a PUBLISHED schedule (`pending`, `on_time`, `late`, `no_show`, `early_leave`, `cancelled`) judged from the
+  attendance facts of workforce-management (`Attendance`: a start or an end of an associate at a site, kept in a local copy)
+  and from the clock. `Match` gives each start to the window that holds it (or the next one within two hours) and each end
+  to the start before it; `Judge` applies one precedence (no show, late, early leave, on time, pending) with three
+  tolerances; `Recompute` rebuilds every row of a scope from the assignments and the stored facts, so the order of arrival
+  never changes a row, and raises `ScheduleAdherenceMissed` only when a row's status is `late` or `no_show` and differs
+  from the one it last announced (and not at all for a miss more than `MaxAnnounceAge`, 24 hours, after the start). The
+  instant to judge at is a parameter. A fact without a site is kept and feeds no row. A row with no start is a no show
+  only when `Config.FactsCollected` says the facts of the floor are collected (the consumer group is set); a row is
+  created only for a window that has not started when it would be created. A fact up to `MaxFutureSkew` (1 hour) ahead
+  of the clock is applied as of the clock (`Record.Clamped`).
+  Adherence is a report, never an input: `schedule`, `rules`, `calendar`, `profile` and `coverage` do not import it
+  (`TestAdherenceIsNeverAnInputOfTheSchedule`), and it holds no name, wage, cost or score.

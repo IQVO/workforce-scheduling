@@ -28,6 +28,9 @@ type ScheduleDeps struct {
 	// Coverage recomputes the coverage rows a change of the roster makes stale, in the same unit of work as the
 	// change. It is required: a Service without it would silently stop projecting the coverage.
 	Coverage ports.CoverageProjector
+	// Adherence recomputes the adherence rows of a published roster when it publishes or is amended, in the same unit
+	// of work. It is required for the same reason: a Service without it would silently stop projecting the adherence.
+	Adherence *AdherenceProjector
 }
 
 // ScheduleService holds the use cases of the roster: open a schedule, assign an associate to a shift, remove
@@ -44,6 +47,9 @@ func NewScheduleService(d ScheduleDeps) *ScheduleService {
 	}
 	if d.Coverage == nil {
 		panic("usecases: ScheduleDeps needs the coverage projector: a change of the roster moves the coverage")
+	}
+	if d.Adherence == nil {
+		panic("usecases: ScheduleDeps needs the adherence projector: a publication and an amendment move the adherence")
 	}
 	return &ScheduleService{d: d}
 }

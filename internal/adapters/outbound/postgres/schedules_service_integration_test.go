@@ -13,6 +13,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 )
@@ -42,6 +43,7 @@ func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *r
 		schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(w.pool), Roster: postgres.NewRosterRepo(w.pool), Profiles: postgres.NewProfileRepo(w.pool),
 			Rules: postgres.NewRulePolicyRepo(w.pool), Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: events, Coverage: postgres.NewCoverageProjector(w.pool),
+			Adherence: usecases.NewAdherenceProjector(postgres.NewAdherenceStore(w.pool), events, adherence.DefaultConfig()),
 		}),
 	}
 }

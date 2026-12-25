@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"testing"
+
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 )
 
 const (
@@ -14,9 +16,12 @@ const (
 // rosterFixture is the router with the DAY pattern defined (Lisbon, Monday to Friday, 06:00-14:00, which is UTC in
 // December), the employee EMP-1042 of WH1, and the work rules of WH1 (10 hour shifts, 11 hours of rest, 40 hours a week,
 // 5 days in a row, 7 days of notice).
-func rosterFixture(t *testing.T) *fixture {
+func rosterFixture(t *testing.T) *fixture { return rosterFixtureCfg(t, adherence.DefaultConfig()) }
+
+// rosterFixtureCfg is rosterFixture with the configuration of the adherence chosen.
+func rosterFixtureCfg(t *testing.T, cfg adherence.Config) *fixture {
 	t.Helper()
-	f := newFixture(t)
+	f := newFixtureCfg(t, cfg, nil)
 	f.definePattern()
 	f.mustRegister("EMP-1042")
 	f.mustRegister("EMP-2001")

@@ -75,6 +75,35 @@ func newLabourPlanConsumer(cfg config, apply *usecases.RecordLabourRequirement, 
 	return inboundkafka.NewLabourPlanConsumer(cfg.kafkaBrokers, inboundkafka.LabourPlanTopic, cfg.labourPlanGroup, apply, obs, logger)
 }
 
+// newAttendanceConsumer builds the consumer of workforce-management's attendance facts, or none: it is off unless
+// ATTENDANCE_CONSUMER_GROUP is set, so a process that is not meant to read the topic never joins a group.
+func newAttendanceConsumer(cfg config, apply *usecases.RecordAttendance, obs ports.ConsumerObserver, logger *slog.Logger) *inboundkafka.AttendanceConsumer {
+	if cfg.attendanceGroup == "" {
+		return nil
+	}
+	return inboundkafka.NewAttendanceConsumer(cfg.kafkaBrokers, inboundkafka.AttendanceTopic, cfg.attendanceGroup, apply, obs, logger)
+}
+
+// startSweeper runs the sweeper of the adherence in the background; stop ends it after the pass in flight. It writes to the
+// outbox, so it stops before the relay does, with the consumers.
+func startSweeper(ctx context.Context, s *housekeeping.AdherenceSweeper, interval time.Duration) (stop func()) {
+	return startLoop(ctx, func(ctx context.Context) { s.Run(ctx, interval) })
+}
+
+// newSweeper builds the sweeper of the adherence, or none: it is built only when the attendance consumer is (the group is
+// set), because a sweeper with no consumer would judge every published assignment a no show, and when
+// ATTENDANCE_SWEEP_INTERVAL is not 0.
+// sweepBudget is how long a pass may keep draining after its first batch: half the interval, so a pass is over before the
+// next one is due.
+func sweepBudget(cfg config) time.Duration { return cfg.sweepInterval / 2 }
+
+func newSweeper(cfg config, pass housekeeping.Passer, metrics *telemetry.Metrics, logger *slog.Logger) *housekeeping.AdherenceSweeper {
+	if cfg.attendanceGroup == "" || cfg.sweepInterval <= 0 {
+		return nil
+	}
+	return &housekeeping.AdherenceSweeper{Sweep: pass, Observer: metrics.Attendance(), Logger: logger, Bound: inboundkafka.BoundCause}
+}
+
 // runnable is a consumer the composition root can run and close.
 type runnable interface {
 	Run(ctx context.Context) error
@@ -84,6 +113,8 @@ type runnable interface {
 // consumerSupervision is what a consumer that ends on its own needs: the logger of the process, the counter of that
 // end and the way out. The exit is a field so a test can watch it; the composition root passes os.Exit.
 type consumerSupervision struct {
+	// name says which consumer ended, in the line that is logged (a constant, never a value read from a message).
+	name    string
 	logger  *slog.Logger
 	stopped func()
 	exit    func(int)
@@ -91,7 +122,12 @@ type consumerSupervision struct {
 
 // superviseConsumer is the supervision of the real process: the process logger, the metric and os.Exit.
 func superviseConsumer(logger *slog.Logger, metrics *telemetry.Metrics) consumerSupervision {
-	return consumerSupervision{logger: logger, stopped: metrics.ConsumerStopped, exit: os.Exit}
+	return consumerSupervision{name: "labour plan", logger: logger, stopped: metrics.ConsumerStopped, exit: os.Exit}
+}
+
+// superviseAttendance is the supervision of the attendance consumer: the same logger and exit, a counter of its own.
+func superviseAttendance(logger *slog.Logger, metrics *telemetry.Metrics) consumerSupervision {
+	return consumerSupervision{name: "attendance", logger: logger, stopped: metrics.Attendance().ConsumerStopped, exit: os.Exit}
 }
 
 // startConsumer runs the labour plan consumer in the background. Stopping it cancels the loop, waits for the message
@@ -108,7 +144,7 @@ func startConsumer(ctx context.Context, c runnable, sup consumerSupervision) (st
 			return
 		}
 		reason := strings.ReplaceAll(strings.ReplaceAll(inboundkafka.BoundCause(err), "\r", ""), "\n", "")
-		sup.logger.Error("labour plan consumer stopped; exiting so the pod restarts", "error", reason)
+		sup.logger.Error(sup.name+" consumer stopped; exiting so the pod restarts", "error", reason)
 		sup.stopped()
 		sup.exit(1)
 	})
@@ -145,6 +181,10 @@ type app struct {
 	// labourPlan is nil unless LABOUR_PLAN_CONSUMER_GROUP is set.
 	labourPlan  *inboundkafka.LabourPlanConsumer
 	supervision consumerSupervision
+	// attendance is nil unless ATTENDANCE_CONSUMER_GROUP is set; sweeper is nil when ATTENDANCE_SWEEP_INTERVAL is 0.
+	attendance            *inboundkafka.AttendanceConsumer
+	attendanceSupervision consumerSupervision
+	sweeper               *housekeeping.AdherenceSweeper
 }
 
 // shutdownOrder is the order the background parts stop in: the consumer first (it writes to the outbox, so
@@ -156,12 +196,24 @@ func shutdownOrder(stopConsumer, stopRelay, closeProducer, stopPurger, stopOutbo
 
 // backgroundStops starts the relay and both purges and returns their stops in shutdown order.
 func (a *app) backgroundStops(ctx context.Context, cfg config) []func() {
-	stopConsumer := func() {} // the consumer is off unless LABOUR_PLAN_CONSUMER_GROUP is set
-	if a.labourPlan != nil {
-		stopConsumer = startConsumer(ctx, a.labourPlan, a.supervision)
+	// everything that writes to the outbox stops before the relay: the two consumers and the sweeper, in the order they started
+	var writers []func()
+	if a.labourPlan != nil { // off unless LABOUR_PLAN_CONSUMER_GROUP is set
+		writers = append(writers, startConsumer(ctx, a.labourPlan, a.supervision))
+	}
+	if a.attendance != nil { // off unless ATTENDANCE_CONSUMER_GROUP is set
+		writers = append(writers, startConsumer(ctx, a.attendance, a.attendanceSupervision))
+	}
+	if a.sweeper != nil { // off when ATTENDANCE_SWEEP_INTERVAL is 0
+		writers = append(writers, startSweeper(ctx, a.sweeper, cfg.sweepInterval))
+	}
+	stopWriters := func() {
+		for _, stop := range writers {
+			stop()
+		}
 	}
 	return shutdownOrder(
-		stopConsumer,
+		stopWriters,
 		startRelay(ctx, a.relay),
 		func() { _ = a.closeProducer() },
 		startPurger(ctx, a.purger, cfg.purgeInterval),
@@ -180,7 +232,7 @@ func newOutboxRelay(pool *pgxpool.Pool, sink postgres.Sink, logger *slog.Logger,
 
 // wire runs the migrations, opens the pool and builds the router, the relay and the purges over the
 // real adapters. The use cases are the ones cmd/mcp wires too (internal/composition).
-func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
+func wire(ctx context.Context, cfg config, logger *slog.Logger, clock ports.Clock) (*app, error) {
 	pool, err := composition.OpenPool(ctx, cfg.databaseURL, cfg.migrationsURL)
 	if err != nil {
 		return nil, err
@@ -198,19 +250,22 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
 		pool.Close()
 		return nil, fmt.Errorf("metrics: %w", err)
 	}
-	uc := composition.NewUseCases(pool)
+	uc := composition.NewUseCases(pool, cfg.adherence, clock)
 	// Readiness is Postgres only: the outbox absorbs a broker outage, so a Kafka that is down must not
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})
 	handler := inboundhttp.NewRouter(&inboundhttp.Server{
-		Service: uc.Calendar, Profiles: uc.Profiles, Rules: uc.Rules, Schedules: uc.Schedules, Coverage: uc.Coverage, Idempotency: uc.Idempotency, UoW: uc.UoW, Readiness: readiness,
+		Service: uc.Calendar, Profiles: uc.Profiles, Rules: uc.Rules, Schedules: uc.Schedules, Coverage: uc.Coverage, Adherence: uc.Adherence, Idempotency: uc.Idempotency, UoW: uc.UoW, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
+	uc.SweepAdherence.Budget = sweepBudget(cfg)
 	sink := outboundkafka.NewSink(cfg.kafkaBrokers)
 	return &app{
 		labourPlan:  newLabourPlanConsumer(cfg, uc.RecordLabour, metrics, logger),
 		supervision: superviseConsumer(logger, metrics),
-		pool:        pool, readiness: readiness, server: newHTTPServer(handler),
+		attendance:  newAttendanceConsumer(cfg, uc.RecordAttendance, metrics.Attendance(), logger), attendanceSupervision: superviseAttendance(logger, metrics),
+		sweeper: newSweeper(cfg, uc.SweepAdherence, metrics, logger),
+		pool:    pool, readiness: readiness, server: newHTTPServer(handler),
 		purger:        housekeeping.NewIdempotencyPurger(uc.Idempotency, system.Clock{}, metrics),
 		outboxPurger:  housekeeping.NewOutboxPurger(outbox, system.Clock{}, cfg.retention, metrics),
 		relay:         newOutboxRelay(pool, sink, logger, cfg, metrics),

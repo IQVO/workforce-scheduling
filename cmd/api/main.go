@@ -42,6 +42,8 @@ import (
 	"time"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/composition"
 )
 
@@ -66,6 +68,12 @@ func run(ctx context.Context) error { return runWith(ctx, os.Getenv, nil) }
 // runWith is run with the environment and a listen hook injected: onListen, when set, receives the
 // bound address once the listener is up (a test binds ":0").
 func runWith(ctx context.Context, getenv func(string) string, onListen func(addr string)) error {
+	return runWithClock(ctx, getenv, onListen, system.Clock{})
+}
+
+// runWithClock is runWith over the clock the use cases read: the process runs on the system clock, and a test that wants a
+// shift to start, or a no show limit to pass, hands it one it moves.
+func runWithClock(ctx context.Context, getenv func(string) string, onListen func(addr string), clock ports.Clock) error {
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return err
@@ -78,7 +86,7 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 	}
 	defer stopTelemetry()
 
-	app, err := wire(ctx, cfg, logger)
+	app, err := wire(ctx, cfg, logger, clock)
 	if err != nil {
 		return err
 	}
