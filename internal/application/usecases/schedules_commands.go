@@ -205,19 +205,6 @@ func (s *ScheduleService) rosterFacts(ctx context.Context, sc *schedule.WorkSche
 	return schedule.Facts{Shifts: shifts, Associates: assoc, Rules: policy}, nil
 }
 
-// associatesOf lists the associates of the entries once each.
-func associatesOf(entries []schedule.Entry) []shared.AssociateId {
-	seen := make(map[shared.AssociateId]bool, len(entries))
-	out := make([]shared.AssociateId, 0, len(entries))
-	for _, e := range entries {
-		if !seen[e.Associate] {
-			seen[e.Associate] = true
-			out = append(out, e.Associate)
-		}
-	}
-	return out
-}
-
 // entryOf returns the assignment of the associate to the shift as a slice of at most one, empty when there is none.
 func entryOf(sc *schedule.WorkSchedule, who shared.AssociateId, shift shared.ScheduledShiftId) []schedule.Entry {
 	for _, e := range sc.Entries() {

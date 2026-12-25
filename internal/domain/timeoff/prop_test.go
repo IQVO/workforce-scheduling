@@ -88,6 +88,18 @@ func hasMidnight(loc *time.Location, day time.Time) bool {
 	return at.Hour() == 0 && at.Minute() == 0 && at.Day() == day.Day()
 }
 
+// skipOnlyTheRefusalOfAMissingMidnight ends the run of a refusal that is the one for a midnight that does not exist, and only
+// when the zone really has none on the first day or on the day after the last; any other refusal fails the property.
+func skipOnlyTheRefusalOfAMissingMidnight(t *rapid.T, err error, zone string, loc *time.Location, first time.Time, days int) {
+	if err == nil {
+		return
+	}
+	if !errors.Is(err, timeoff.ErrNoMidnight) || (hasMidnight(loc, first) && hasMidnight(loc, first.AddDate(0, 0, days))) {
+		t.Fatalf("%s from %v for %d days: err = %v", zone, first, days, err)
+	}
+	t.Skip("midnight does not exist in the zone on one of the days")
+}
+
 // TestPropAWindowOfDatesIsMidnightToMidnightInTheZone: for any zone and any run of days the window starts when the wall
 // clock of the zone shows 00:00 on the first day, ends when it shows 00:00 on the day after the last, lasts the days give or
 // an hour more or less, is refused past 366 days, and is the union of the windows of its two halves.
@@ -105,13 +117,7 @@ func TestPropAWindowOfDatesIsMidnightToMidnightInTheZone(t *testing.T) {
 			return
 		}
 		first := time.Date(from.Year, from.Month, from.Day, 0, 0, 0, 0, time.UTC)
-		if err != nil {
-			// Only the refusal for a midnight that does not exist is skipped, and only when the zone really has none.
-			if !errors.Is(err, timeoff.ErrNoMidnight) || (hasMidnight(loc, first) && hasMidnight(loc, first.AddDate(0, 0, days))) {
-				t.Fatalf("%s from %v for %d days: err = %v", zone, from, days, err)
-			}
-			t.Skip("midnight does not exist in the zone on one of the days")
-		}
+		skipOnlyTheRefusalOfAMissingMidnight(t, err, zone, loc, first, days)
 		assertMidnight(t, loc, w.Start, first)
 		assertMidnight(t, loc, w.End, first.AddDate(0, 0, days))
 		if m := w.Minutes(); m > timeoff.MaxElapsedMinutes || m < days*24*60-60 || m > days*24*60+60 {
