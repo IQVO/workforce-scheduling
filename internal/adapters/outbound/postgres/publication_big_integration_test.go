@@ -82,9 +82,9 @@ func TestThreePublicationsOfFiveThousandDistinctAssociatesFitTheLockTable(t *tes
 			t.Errorf("%s: %d published schedules and %d assignments, want 1 and %d", s, published, assignments, bigRosterSize)
 		}
 	}
-	var locks int
-	if err := w.pool.QueryRow(context.Background(), `SELECT current_setting('max_locks_per_transaction')::int`).Scan(&locks); err != nil || locks != 64 {
-		t.Fatalf("max_locks_per_transaction = %d (%v): the test runs on the defaults of the production image", locks, err)
+	var locks, conns int
+	if err := w.pool.QueryRow(context.Background(), `SELECT current_setting('max_locks_per_transaction')::int, current_setting('max_connections')::int`).Scan(&locks, &conns); err != nil || locks != 64 || conns != 100 {
+		t.Fatalf("max_locks_per_transaction = %d and max_connections = %d (%v): the test runs on the defaults of the production image, 64 and 100", locks, conns, err)
 	}
 }
 
