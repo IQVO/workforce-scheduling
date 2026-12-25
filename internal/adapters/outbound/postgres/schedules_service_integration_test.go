@@ -26,6 +26,7 @@ type rosterWired struct {
 	*wired
 	profiles  *usecases.ProfileService
 	schedules *usecases.ScheduleService
+	timeOff   *usecases.TimeOffService
 }
 
 func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *rosterWired {
@@ -39,6 +40,7 @@ func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *r
 	uow := watched(t, w.pool)
 	return &rosterWired{
 		wired:    w,
+		timeOff:  usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: postgres.NewTimeOffRepo(w.pool), Roster: postgres.NewRosterRepo(w.pool), UoW: uow, Clock: clock, Ids: memory.NewSeqIds(), Events: events}),
 		profiles: usecases.NewProfileService(usecases.ProfileDeps{Profiles: postgres.NewProfileRepo(w.pool), UoW: uow, Clock: clock, Events: w.sink}),
 		schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(w.pool), Roster: postgres.NewRosterRepo(w.pool), Profiles: postgres.NewProfileRepo(w.pool),
