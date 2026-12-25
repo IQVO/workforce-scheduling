@@ -210,6 +210,22 @@ func TestApprovalOverAPublishedAssignmentIsRefusedNamingItAndTheAmendmentClearsT
 	}
 }
 
+// An approval over several published assignments names every one of them, in the order of the shifts, and counts them all.
+func TestApprovalOverSeveralPublishedAssignmentsNamesThemAll(t *testing.T) {
+	e := newToEnv(t)
+	e.mustAssign(ref, "A1", e.sh["tue"])
+	e.mustAssign(ref, "A1", e.sh["mon"])
+	_, err := e.publish(ref)
+	must(t, err)
+	cmd := dayOff("A1")
+	cmd.ToDate = "2026-12-29"
+	_, err = e.approve(e.request(cmd).Id)
+	o, ok := timeoff.AsOverlapsSchedule(err)
+	if !ok || o.Total != 2 || len(o.Assignments) != 2 || o.Assignments[0].ScheduledShiftId.String() != e.sh["mon"] || o.Assignments[1].ScheduledShiftId.String() != e.sh["tue"] {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestApprovalIgnoresADraftAssignmentAndThePublicationFindsIt(t *testing.T) {
 	e := newToEnv(t)
 	e.mustAssign(ref, "A1", e.sh["mon"])
@@ -250,6 +266,9 @@ func TestIllegalTransitionsAreRefusedAndRaiseNothing(t *testing.T) {
 		if err := run(); !errors.Is(err, timeoff.ErrIllegalTransition) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if e.fingerprint() != before {
+		t.Fatal("a refused decision changed the store or raised an event")
 	}
 	_, err := e.off.CancelTimeOff(ctx, v.Id)
 	must(t, err)

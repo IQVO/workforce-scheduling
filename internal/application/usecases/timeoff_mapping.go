@@ -24,12 +24,3 @@ func stampInstant(t time.Time) string {
 	}
 	return instant(t)
 }
-
-// toAssignmentRefViews names the assignments of a refused approval.
-func toAssignmentRefViews(in []timeoff.AssignmentRef) []views.AssignmentRefView {
-	out := make([]views.AssignmentRefView, 0, len(in))
-	for _, a := range in {
-		out = append(out, views.AssignmentRefView{Site: a.Site.String(), From: a.From.String(), To: a.To.String(), ScheduledShiftId: a.ScheduledShiftId.String()})
-	}
-	return out
-}

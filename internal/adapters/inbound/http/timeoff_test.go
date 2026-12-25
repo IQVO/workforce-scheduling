@@ -115,30 +115,39 @@ func TestTheDecisionsMoveARequestAlongTheLegalTransitionsOnly(t *testing.T) {
 		t.Fatalf("an approval raised %v", got)
 	}
 	since = len(f.store.EventNames())
-	if a := f.decideTimeOff(declined, "declinations"); a.status != 200 || a.json(t)["state"] != "DECLINED" || a.json(t)["declined_at"] == nil {
-		t.Fatalf("decline = %d %s", a.status, a.body)
-	}
-	if a := f.decideTimeOff(cancelled, "cancellations"); a.status != 200 || a.json(t)["state"] != "CANCELLED" {
-		t.Fatalf("cancel = %d %s", a.status, a.body)
-	}
-	if a := f.decideTimeOff(approved, "cancellations"); a.status != 200 || a.json(t)["state"] != "CANCELLED" || a.json(t)["version"] != 3.0 || a.json(t)["approved_at"] == nil {
-		t.Fatalf("cancel after an approval = %d %s", a.status, a.body)
-	}
+	f.wantDecision(t, declined, "declinations", "DECLINED", 2.0, "declined_at")
+	f.wantDecision(t, cancelled, "cancellations", "CANCELLED", 2.0, "cancelled_at")
+	f.wantDecision(t, approved, "cancellations", "CANCELLED", 3.0, "approved_at") // a cancelled approval keeps its stamp
 	if len(f.store.EventNames()) != since {
 		t.Fatalf("a decline or a cancellation raised %v", f.store.EventNames()[since:])
 	}
-	for _, id := range []string{approved, declined, cancelled} { // every state is final for the three decisions but the cancel of a request
-		for _, d := range []string{"approvals", "declinations", "cancellations"} {
+	f.refuseEveryDecision(t, []string{approved, declined, cancelled}, "approvals", "declinations", "cancellations") // all three states are final
+}
+
+// wantDecision sends the decision and wants 200 with the state and version, and the stamp present.
+func (f *fixture) wantDecision(t *testing.T, id, decision, state string, version float64, stamp string) {
+	t.Helper()
+	a := f.decideTimeOff(id, decision)
+	if m := a.json(t); a.status != 200 || m["state"] != state || m["version"] != version || m[stamp] == nil {
+		t.Fatalf("%s = %d %s", decision, a.status, a.body)
+	}
+}
+
+func TestAnApprovedRequestCanOnlyBeCancelled(t *testing.T) {
+	f := rosterFixture(t)
+	live := f.mustRequestTimeOff("EMP-1042", "2027-01-04", "2027-01-04")
+	f.decideTimeOff(live, "approvals")
+	f.refuseEveryDecision(t, []string{live}, "approvals", "declinations")
+}
+
+// refuseEveryDecision sends each decision on each request and wants 409 illegal-time-off-transition.
+func (f *fixture) refuseEveryDecision(t *testing.T, ids []string, decisions ...string) {
+	t.Helper()
+	for _, id := range ids {
+		for _, d := range decisions {
 			if a := f.decideTimeOff(id, d); a.status != 409 || a.slug(t) != "illegal-time-off-transition" {
 				t.Errorf("%s %s = %d %s", id, d, a.status, a.body)
 			}
-		}
-	}
-	live := f.mustRequestTimeOff("EMP-1042", "2027-01-04", "2027-01-04")
-	f.decideTimeOff(live, "approvals")
-	for _, d := range []string{"approvals", "declinations"} {
-		if a := f.decideTimeOff(live, d); a.status != 409 || a.slug(t) != "illegal-time-off-transition" {
-			t.Errorf("an approved request %s = %d %s", d, a.status, a.body)
 		}
 	}
 }
@@ -179,15 +188,22 @@ func TestApprovedTimeOffKeepsTheAssociateOffTheRosterInItsWindow(t *testing.T) {
 	f.mustAssign("EMP-1042", mon) // the window is free once cancelled
 }
 
-func TestApprovingOverPublishedAssignmentsIsRefusedWholeNamingThem(t *testing.T) {
-	f := rosterFixture(t)
+// publishedRoster is a roster with EMP-1042 published on the shifts of 2026-12-28 and 2026-12-29.
+func publishedRoster(t *testing.T) (f *fixture, mon, tue string) {
+	t.Helper()
+	f = rosterFixture(t)
 	f.mustOpen()
-	mon, tue := f.scheduleOne("2026-12-28"), f.scheduleOne("2026-12-29")
+	mon, tue = f.scheduleOne("2026-12-28"), f.scheduleOne("2026-12-29")
 	f.mustAssign("EMP-1042", mon)
 	f.mustAssign("EMP-1042", tue)
 	if a := f.publish(); a.status != 200 {
 		t.Fatalf("publish = %d %s", a.status, a.body)
 	}
+	return f, mon, tue
+}
+
+func TestApprovingOverPublishedAssignmentsIsRefusedWholeNamingThem(t *testing.T) {
+	f, mon, _ := publishedRoster(t)
 	id := f.mustRequestTimeOff("EMP-1042", "2026-12-28", "2026-12-29")
 	since := len(f.store.EventNames())
 	a := f.decideTimeOff(id, "approvals")
@@ -206,7 +222,12 @@ func TestApprovingOverPublishedAssignmentsIsRefusedWholeNamingThem(t *testing.T)
 	if g := f.get("/time-off-requests/" + id); g.json(t)["state"] != "REQUESTED" {
 		t.Fatalf("the refused request is %v", g.json(t)["state"])
 	}
-	// The planner removes them first, through an amendment of the published schedule; then the approval goes through.
+}
+
+// The planner removes the assignments first, through an amendment of the published schedule; then the approval goes through.
+func TestTheApprovalGoesThroughOnceThePlannerTookTheAssignmentsOff(t *testing.T) {
+	f, mon, tue := publishedRoster(t)
+	id := f.mustRequestTimeOff("EMP-1042", "2026-12-28", "2026-12-29")
 	for _, s := range []string{mon, tue} {
 		if u := f.unassign("EMP-1042", s); u.status != 200 && u.status != 204 {
 			t.Fatalf("unassign = %d %s", u.status, u.body)
@@ -233,6 +254,32 @@ func TestApprovedTimeOffRefusesThePublicationOfADraftThatHoldsAnAssignmentInside
 	}
 }
 
+// walkTimeOff reads every page of the listing with the query and returns the ids in the order they came.
+func (f *fixture) walkTimeOff(t *testing.T, q string) []string {
+	t.Helper()
+	var got []string
+	cursor := ""
+	for pages := 0; pages < 10; pages++ {
+		u := "/time-off-requests?" + q
+		if cursor != "" {
+			u += "&cursor=" + url.QueryEscape(cursor)
+		}
+		a := f.get(u)
+		if a.status != 200 {
+			t.Fatalf("list %s = %d %s", u, a.status, a.body)
+		}
+		m := a.json(t)
+		for _, it := range m["items"].([]any) {
+			got = append(got, it.(map[string]any)["id"].(string))
+		}
+		if cursor, _ = m["nextCursor"].(string); cursor == "" {
+			return got
+		}
+	}
+	t.Fatalf("%s: no end to the paging", q)
+	return nil
+}
+
 func TestListingTimeOffFiltersAndPagesInByteOrder(t *testing.T) {
 	f := rosterFixture(t)
 	ids := []string{
@@ -240,48 +287,27 @@ func TestListingTimeOffFiltersAndPagesInByteOrder(t *testing.T) {
 		f.mustRequestTimeOff("EMP-1042", "2027-01-04", "2027-01-04"),
 	}
 	f.decideTimeOff(ids[1], "approvals")
-	walk := func(q string) []string {
-		t.Helper()
-		var got []string
-		cursor := ""
-		for pages := 0; pages < 10; pages++ {
-			u := "/time-off-requests?" + q
-			if cursor != "" {
-				u += "&cursor=" + url.QueryEscape(cursor)
-			}
-			a := f.get(u)
-			if a.status != 200 {
-				t.Fatalf("list %s = %d %s", u, a.status, a.body)
-			}
-			m := a.json(t)
-			for _, it := range m["items"].([]any) {
-				got = append(got, it.(map[string]any)["id"].(string))
-			}
-			if cursor, _ = m["nextCursor"].(string); cursor == "" {
-				return got
-			}
+	for name, tc := range map[string]struct {
+		query string
+		want  []string
+	}{
+		"every page, EMP-1042 before EMP-2001 and then by id": {"limit=1", []string{ids[1], ids[2], ids[0]}},
+		"a state":      {"state=APPROVED", []string{ids[1]}},
+		"an associate": {"associate_id=EMP-2001&site=WH1", []string{ids[0]}},
+		"a span":       {"from=2026-12-29T00:00:00Z&to=2026-12-30T00:00:00Z", []string{ids[1]}},
+		"another site": {"site=WH9", nil},
+	} {
+		if got := f.walkTimeOff(t, tc.query); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
-		t.Fatalf("%s: no end to the paging", q)
-		return nil
-	}
-	if got := walk("limit=1"); !slices.Equal(got, []string{ids[1], ids[2], ids[0]}) { // EMP-1042 before EMP-2001, then by id
-		t.Fatalf("paged = %v", got)
-	}
-	if got := walk("state=APPROVED"); !slices.Equal(got, []string{ids[1]}) {
-		t.Fatalf("approved = %v", got)
-	}
-	if got := walk("associate_id=EMP-2001&site=WH1"); !slices.Equal(got, []string{ids[0]}) {
-		t.Fatalf("one associate = %v", got)
-	}
-	if got := walk("from=2026-12-29T00:00:00Z&to=2026-12-30T00:00:00Z"); !slices.Equal(got, []string{ids[1]}) {
-		t.Fatalf("span = %v", got)
-	}
-	if got := walk("site=WH9"); len(got) != 0 {
-		t.Fatalf("another site = %v", got)
 	}
 	if a := f.get("/time-off-requests?site=WH9"); a.status != 200 || !strings.Contains(string(a.body), `"items":[]`) {
 		t.Fatalf("an empty listing = %d %s", a.status, a.body)
 	}
+}
+
+func TestListingTimeOffRefusesABadQuery(t *testing.T) {
+	f := rosterFixture(t)
 	for _, q := range []string{"state=PENDING", "limit=0", "limit=501", "from=yesterday", "from=2026-12-29T00:00:00Z&to=2026-12-29T00:00:00Z", "cursor=nope", "colour=red", "state=APPROVED&state=DECLINED"} {
 		if a := f.get("/time-off-requests?" + q); a.status != 400 && a.status != 422 {
 			t.Errorf("%s = %d %s", q, a.status, a.body)

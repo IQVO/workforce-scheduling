@@ -5,7 +5,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -38,7 +38,7 @@ func TestAnApprovalAndAnAssignmentOfTheSameAssociateNeverBothSucceed(t *testing.
 	w.open(t, ref)
 	day := w.shift(t, "2026-12-28", "2026-12-28T08:00:00Z", "2026-12-28T16:00:00Z")
 	anchor := w.shift(t, "2026-12-29", "2026-12-29T08:00:00Z", "2026-12-29T16:00:00Z")
-	if err := w.assign(ref, "ANCHOR", anchor); err != nil { // a published schedule needs no assignment, an amendment needs the schedule published
+	if err := w.assign(ref, "ANCHOR", anchor); err != nil { // an amendment needs a published schedule, and a publication an assignment
 		t.Fatal(err)
 	}
 	if _, err := w.schedules.PublishSchedule(context.Background(), ref); err != nil {
@@ -51,42 +51,9 @@ func TestAnApprovalAndAnAssignmentOfTheSameAssociateNeverBothSucceed(t *testing.
 		for i := range ids {
 			ids[i] = w.requestAt(t, "H", "2026-12-28")
 		}
-		var mu sync.Mutex
-		var assigned, approved int
-		fanOut(actors, func(i int) {
-			var err error
-			if i%2 == 0 {
-				err = w.assign(ref, "H", day)
-				mu.Lock()
-				defer mu.Unlock()
-				switch {
-				case err == nil:
-					assigned++
-				case errors.Is(err, schedule.ErrAssignmentInsideTimeOff), errors.Is(err, schedule.ErrAlreadyAssigned):
-				default:
-					t.Errorf("round %d: an assignment = %v", round, err)
-				}
-				return
-			}
-			_, err = w.timeOff.ApproveTimeOff(context.Background(), ids[i/2])
-			mu.Lock()
-			defer mu.Unlock()
-			switch {
-			case err == nil:
-				approved++
-			case errors.Is(err, timeoff.ErrOverlapsSchedule):
-			default:
-				t.Errorf("round %d: an approval = %v", round, err)
-			}
-		})
+		assigned, approved := w.race(t, round, ref, day, ids)
 		if t.Failed() {
 			return
-		}
-		if assigned > 1 || (assigned > 0 && approved > 0) {
-			t.Fatalf("round %d: %d assignments and %d approvals succeeded: both outcomes happened", round, assigned, approved)
-		}
-		if assigned == 0 && approved == 0 {
-			t.Fatalf("round %d: nothing succeeded: an approval and an assignment of a free associate refused each other", round)
 		}
 		w.oracle(t, round, ref, day, ids)
 		if assigned > 0 {
@@ -94,7 +61,7 @@ func TestAnApprovalAndAnAssignmentOfTheSameAssociateNeverBothSucceed(t *testing.
 			if err := w.unassign(ref, "H", day); err != nil {
 				t.Fatal(err)
 			}
-		} else {
+		} else if approved > 0 {
 			approvedFirst++
 		}
 		for _, id := range ids { // free the window for the next round: cancel what was approved, and what was not
@@ -104,6 +71,38 @@ func TestAnApprovalAndAnAssignmentOfTheSameAssociateNeverBothSucceed(t *testing.
 		}
 	}
 	t.Logf("%d rounds: the assignment came first in %d, an approval in %d", rounds, assignedFirst, approvedFirst)
+}
+
+// race releases together the assignments of the shift (the even actors) and the approvals of the requests (the odd ones) and
+// returns how many of each succeeded; any outcome that is not success or the one refusal of its kind fails the test, and so
+// does a round where both kinds succeeded or none did.
+func (w *racer) race(t *testing.T, round int, ref usecases.ScheduleRef, shift string, ids []string) (assigned, approved int) {
+	t.Helper()
+	var mu sync.Mutex
+	fanOut(len(ids)*2, func(i int) {
+		var err error
+		okKind, refusals := &assigned, []error{schedule.ErrAssignmentInsideTimeOff, schedule.ErrAlreadyAssigned}
+		if i%2 == 0 {
+			err = w.assign(ref, "H", shift)
+		} else {
+			_, err = w.timeOff.ApproveTimeOff(context.Background(), ids[i/2])
+			okKind, refusals = &approved, []error{timeoff.ErrOverlapsSchedule}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err == nil {
+			*okKind++
+		} else if !slices.ContainsFunc(refusals, func(target error) bool { return errors.Is(err, target) }) {
+			t.Errorf("round %d: actor %d = %v", round, i, err)
+		}
+	})
+	if assigned > 1 || (assigned > 0 && approved > 0) {
+		t.Fatalf("round %d: %d assignments and %d approvals succeeded: both outcomes happened", round, assigned, approved)
+	}
+	if assigned == 0 && approved == 0 && !t.Failed() {
+		t.Fatalf("round %d: nothing succeeded: an approval and an assignment of a free associate refused each other", round)
+	}
+	return assigned, approved
 }
 
 // oracle is the brute force: it reads everything stored and fails when an approved request of H overlaps the shift of an
@@ -133,6 +132,6 @@ func (w *racer) oracle(t *testing.T, round int, ref usecases.ScheduleRef, shift 
 		t.Fatal(err)
 	}
 	if holds && len(page.Items) > 0 {
-		t.Fatal(fmt.Sprintf("round %d: %d approved requests stand over a live assignment", round, len(page.Items)))
+		t.Fatalf("round %d: %d approved requests stand over a live assignment", round, len(page.Items))
 	}
 }

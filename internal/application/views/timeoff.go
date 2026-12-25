@@ -23,11 +23,3 @@ type TimeOffPage struct {
 	Items      []TimeOffView
 	NextCursor string
 }
-
-// AssignmentRefView names an assignment of a published schedule: the schedule and the scheduled shift.
-type AssignmentRefView struct {
-	Site             string
-	From             string
-	To               string
-	ScheduledShiftId string
-}

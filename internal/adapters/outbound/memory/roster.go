@@ -134,23 +134,21 @@ func (r roster) ApprovedTimeOff(ctx context.Context, associates []shared.Associa
 func (r roster) PublishedAssignments(ctx context.Context, associate shared.AssociateId, window timeoff.Window, limit int) ([]timeoff.AssignmentRef, int, error) {
 	var all []timeoff.AssignmentRef
 	var err error
+	span := schedule.Window{Start: window.Start, End: window.End}
 	r.s.locked(ctx, func() {
 		for _, row := range r.s.st.schedules {
 			if row.snap.Status != string(schedule.StatusPublished) {
 				continue
 			}
 			for _, a := range row.snap.Assignments {
-				if a.AssociateId != associate.String() || !(schedule.Window{Start: a.ShiftStart, End: a.ShiftEnd}).Overlaps(schedule.Window{Start: window.Start, End: window.End}) {
+				if a.AssociateId != associate.String() || !(schedule.Window{Start: a.ShiftStart, End: a.ShiftEnd}).Overlaps(span) {
 					continue
 				}
-				var from, to shared.LocalDate
-				if from, err = shared.ParseLocalDate(row.snap.From); err != nil {
+				var ref timeoff.AssignmentRef
+				if ref, err = assignmentRefOf(row.snap, a); err != nil {
 					return
 				}
-				if to, err = shared.ParseLocalDate(row.snap.To); err != nil {
-					return
-				}
-				all = append(all, timeoff.AssignmentRef{Site: shared.SiteCode(row.snap.Site), From: from, To: to, ScheduledShiftId: shared.ScheduledShiftId(a.ScheduledShiftId)})
+				all = append(all, ref)
 			}
 		}
 	})
@@ -158,4 +156,17 @@ func (r roster) PublishedAssignments(ctx context.Context, associate shared.Assoc
 		return cmp.Or(cmp.Compare(a.Site, b.Site), cmp.Compare(a.From.String(), b.From.String()), cmp.Compare(a.ScheduledShiftId, b.ScheduledShiftId))
 	})
 	return all[:min(len(all), limit)], len(all), err
+}
+
+// assignmentRefOf names an assignment of a stored schedule: the schedule's key and the scheduled shift.
+func assignmentRefOf(sc schedule.Snapshot, a schedule.AssignmentSnapshot) (timeoff.AssignmentRef, error) {
+	from, err := shared.ParseLocalDate(sc.From)
+	if err != nil {
+		return timeoff.AssignmentRef{}, err
+	}
+	to, err := shared.ParseLocalDate(sc.To)
+	if err != nil {
+		return timeoff.AssignmentRef{}, err
+	}
+	return timeoff.AssignmentRef{Site: shared.SiteCode(sc.Site), From: from, To: to, ScheduledShiftId: shared.ScheduledShiftId(a.ScheduledShiftId)}, nil
 }

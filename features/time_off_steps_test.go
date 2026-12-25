@@ -84,6 +84,10 @@ func registerTimeOff(sc *godog.ScenarioContext, w *world) {
 		}
 		return nil
 	})
+	registerTimeOffThen(sc, w)
+}
+
+func registerTimeOffThen(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^no time off event was announced$`, func() error { return w.assertTimeOff("") })
 	sc.Step(`^the time off announcements are \"([^\"]*)\"$`, w.assertTimeOff)
 	sc.Step(`^the last time off announcement is about \"([^\"]*)\" from \"([^\"]*)\" to \"([^\"]*)\" for \"([^\"]*)\" at version (\d+)$`, func(subject, from, to, reason string, version int) error {
