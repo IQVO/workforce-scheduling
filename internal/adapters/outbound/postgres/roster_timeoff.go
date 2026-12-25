@@ -39,7 +39,8 @@ func (r *RosterRepo) LockAssociates(ctx context.Context, associates []shared.Ass
 }
 
 // ApprovedTimeOff implements ports.RosterFacts: the windows of the APPROVED requests of the associates that overlap the span.
-// The associates are joined in by a nested loop, one probe of the partial GiST index (associate, window) each.
+// The associates are joined in by a nested loop, one probe of the partial GiST index (associate, window) each; an associate
+// named twice is probed once.
 func (r *RosterRepo) ApprovedTimeOff(ctx context.Context, associates []shared.AssociateId, from, to time.Time) (map[shared.AssociateId][]schedule.Window, error) {
 	out := map[shared.AssociateId][]schedule.Window{}
 	text := associateTexts(associates)
@@ -47,7 +48,7 @@ func (r *RosterRepo) ApprovedTimeOff(ctx context.Context, associates []shared.As
 		return out, nil
 	}
 	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT t.associate_id, t.window_start, t.window_end
-		FROM unnest($1::text[]) AS a(id)
+		FROM (SELECT DISTINCT a FROM unnest($1::text[]) AS a) AS a(id)
 		JOIN time_off_requests t ON t.associate_id = a.id AND t.state = 'APPROVED'
 			AND tstzrange(t.window_start, t.window_end, '[)') && tstzrange($2, $3, '[)')
 		ORDER BY t.associate_id COLLATE "C", t.window_start, t.id`, text, from, to)
