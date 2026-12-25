@@ -123,3 +123,13 @@
   of the clock is applied as of the clock (`Record.Clamped`).
   Adherence is a report, never an input: `schedule`, `rules`, `calendar`, `profile` and `coverage` do not import it
   (`TestAdherenceIsNeverAnInputOfTheSchedule`), and it holds no name, wage, cost or score.
+- The time off request (ADR 0017, package `internal/domain/timeoff`) is the `TimeOffRequest` aggregate: a window of two
+  whole-minute UTC instants (at most 366 days, the years 2000 to 2100; `DateWindow` writes it as local days through the
+  calendar's DST rules), a reason that is a code of a closed list (no free text, no health reason), four states
+  (`REQUESTED` to `APPROVED`, `DECLINED` or `CANCELLED`; `APPROVED` to `CANCELLED`) and a `version` of one plus the decisions
+  taken. `Approve` is judged by the published assignments inside the window it is handed (`Facts`) and is refused whole
+  (`ErrOverlapsSchedule`, naming at most `MaxListedAssignments`) while there are any; it alone raises `TimeOffApproved`. It
+  reads no clock and no repository. The schedule does not import it: an approved window reaches the roster as
+  `AssociateFact.TimeOff`, and `check` refuses an assignment inside it (`ErrAssignmentInsideTimeOff`) on assign and on publish.
+  `schedule`, `coverage`, `adherence`, `rules`, `profile` and `calendar` never import the package
+  (`TestNoDomainPackageButTheTimeOffImportsTheTimeOff`).
