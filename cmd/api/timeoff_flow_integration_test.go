@@ -63,13 +63,22 @@ func TestTimeOffKeepsAnAssociateOffTheRosterAndIsAnnouncedOnApproval(t *testing.
 	if end := kafkatest.EndOffset(t, events.TopicEvents); end != mark+6 {
 		t.Fatalf("the topic grew by %d messages, want exactly 6: a request, a refusal, a cancellation and a decline announce nothing", end-mark)
 	}
-	for i, want := range []string{timeOffApprovedType, schedulePublishedType, associateScheduledType, associateScheduledType, associateUnscheduledTyp, timeOffApprovedType} {
-		if got[i].Type != want {
-			t.Errorf("message %d is %s, want %s", i, got[i].Type, want)
+	// The topic has partitions and the keys differ (the schedule, the associate of an assignment, the associate of a time off),
+	// so the order across keys is not the order of the commands: what is held is what was announced, and the order within the
+	// key of the time off, which is the order of the approvals.
+	byType := map[string][]wireEvent{}
+	for _, e := range got {
+		byType[e.Type] = append(byType[e.Type], e)
+	}
+	for typ, n := range map[string]int{timeOffApprovedType: 2, schedulePublishedType: 1, associateScheduledType: 2, associateUnscheduledTyp: 1} {
+		if len(byType[typ]) != n {
+			t.Errorf("%d messages of %s, want %d: %v", len(byType[typ]), typ, n, got)
 		}
 	}
-	assertTimeOffApproved(t, got[0], first, 2)
-	assertTimeOffApproved(t, got[5], second, 2)
+	if len(byType[timeOffApprovedType]) == 2 {
+		assertTimeOffApproved(t, byType[timeOffApprovedType][0], first, 2)
+		assertTimeOffApproved(t, byType[timeOffApprovedType][1], second, 2)
+	}
 }
 
 func assertTimeOffApproved(t *testing.T, e wireEvent, id string, version float64) {
