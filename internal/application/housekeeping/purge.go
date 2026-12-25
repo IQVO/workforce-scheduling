@@ -4,6 +4,7 @@ package housekeeping
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -110,4 +111,13 @@ func logPurge(ctx context.Context, logger *slog.Logger, what string, n int, err 
 	case n > 0:
 		logger.InfoContext(ctx, what, "purged", n)
 	}
+}
+
+// abandoned reports a pass the context cut short before it did anything: it deleted or judged nothing and failed with the
+// context's own error. Such a pass is not a finished one, so the loops do not report it to their observer (the pass
+// counter would count a pass the store was never asked for, or one the shutdown aborted). A pass that did something,
+// answered, or failed for a reason of its own is finished however the context ended meanwhile.
+func abandoned(ctx context.Context, n int, err error) bool {
+	ctxErr := ctx.Err()
+	return n == 0 && ctxErr != nil && errors.Is(err, ctxErr)
 }

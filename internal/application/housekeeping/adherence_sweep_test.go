@@ -153,3 +153,55 @@ func TestAFailedPassIsLoggedBoundedAndWithoutLineBreaks(t *testing.T) {
 		})
 	}
 }
+
+// endingPasser cancels the context from inside its pass and answers as it was told to.
+type endingPasser struct {
+	cancel func()
+	rows   int
+	err    error
+	calls  int
+}
+
+func (p *endingPasser) Pass(context.Context) (int, error) {
+	p.calls++
+	p.cancel()
+	return p.rows, p.err
+}
+
+// A pass the context ended before it judged a row is not a finished pass, so the observer does not hear of it; one that
+// judged rows, or answered, is reported with its rows whatever the context did meanwhile.
+func TestTheSweeperReportsAPassOnlyIfTheContextDidNotEndItEmpty(t *testing.T) {
+	for name, c := range map[string]struct {
+		rows   int
+		err    error
+		passes int64
+	}{
+		"nothing judged, the context's error":   {0, context.Canceled, 0},
+		"something judged, the context's error": {2, context.Canceled, 1},
+		"answered while the context ended":      {0, nil, 1},
+		"failed for its own reason":             {0, errors.New("down"), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p := &endingPasser{cancel: cancel, rows: c.rows, err: c.err}
+			obs := &passCounter{seen: make(chan struct{}, 10)}
+			(&housekeeping.AdherenceSweeper{Sweep: p, Observer: obs}).Run(ctx, time.Hour)
+			if p.calls != 1 || obs.passes.Load() != c.passes || obs.rows.Load() != int64(c.rows)*c.passes {
+				t.Fatalf("%d passes, %d reported with %d rows; want 1 and %d", p.calls, obs.passes.Load(), obs.rows.Load(), c.passes)
+			}
+		})
+	}
+}
+
+// Run on a context that has ended passes once and reports nothing: the pass did nothing.
+func TestTheSweeperReportsNoPassOnAContextThatHasEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	obs := &passCounter{seen: make(chan struct{}, 10)}
+	p := &endingPasser{cancel: cancel, err: ctx.Err()}
+	(&housekeeping.AdherenceSweeper{Sweep: p, Observer: obs}).Run(ctx, time.Hour)
+	if obs.passes.Load() != 0 {
+		t.Fatalf("%d passes reported for a context that had ended", obs.passes.Load())
+	}
+}
