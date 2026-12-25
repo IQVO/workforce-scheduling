@@ -63,7 +63,8 @@ func (p *OutboxPurger) Pass(ctx context.Context) (int, error) {
 }
 
 // Run passes at once and then every interval until ctx is cancelled, returning after the pass in
-// flight. A failed pass is logged and the loop goes on.
+// flight. A failed pass is logged and the loop goes on. The observer hears of every pass except one
+// the context ended before it deleted anything.
 func (p *OutboxPurger) Run(ctx context.Context, interval time.Duration) {
 	runEvery(ctx, interval, func(ctx context.Context) {
 		logger := p.Logger
@@ -72,7 +73,7 @@ func (p *OutboxPurger) Run(ctx context.Context, interval time.Duration) {
 		}
 		n, err := p.Pass(ctx)
 		logPurge(ctx, logger, "outbox purge", n, err)
-		if p.Observer != nil {
+		if p.Observer != nil && !abandoned(ctx, n, err) {
 			p.Observer.OutboxPurgePass()
 		}
 	})

@@ -13,7 +13,8 @@ type Passer interface {
 	Pass(ctx context.Context) (int, error)
 }
 
-// SweepObserver is told when a pass of the loop finished and how many rows it judged.
+// SweepObserver is told when a pass of the loop finished and how many rows it judged; it is not told of a pass the context
+// ended before it judged a row.
 type SweepObserver interface {
 	SweepPass(rows int)
 }
@@ -40,7 +41,7 @@ func (s *AdherenceSweeper) pass(ctx context.Context) {
 		logger = slog.Default()
 	}
 	n, err := s.Sweep.Pass(ctx)
-	if s.Observer != nil {
+	if s.Observer != nil && !abandoned(ctx, n, err) {
 		s.Observer.SweepPass(n)
 	}
 	switch {
