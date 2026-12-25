@@ -145,7 +145,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	// The entity of each event is written here and not read from the encoder, so a wrong one in either fails.
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
-		"WorkRulePolicyChanged": "workrulepolicy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage", "ScheduleAdherenceMissed": "adherence",
+		"WorkRulePolicyChanged": "workrulepolicy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage", "ScheduleAdherenceMissed": "adherence", "TimeOffApproved": "timeoff",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)
@@ -178,6 +178,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"AssociateScheduled/late": "associate_scheduled_late", "AssociateUnscheduled/unscheduled": "associate_unscheduled",
 		"CoverageGapDetected/opened": "coverage_gap_opened", "CoverageGapDetected/closed": "coverage_gap_closed",
 		"ScheduleAdherenceMissed/late": "adherence_missed_late", "ScheduleAdherenceMissed/no-show": "adherence_missed_no_show",
+		"TimeOffApproved/annual-leave": "time_off_approved",
 	}
 	seen := 0
 	for name, msg := range spec.Components.Messages {
@@ -228,8 +229,8 @@ func TestEveryKeyTheEncoderEmitsIsDeclaredInTheSchemas(t *testing.T) {
 // pins the content type to the one the CloudEvents helper writes.
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
-	// changed because: the adherence adds one message
-	if len(specMessages(spec)) != 10 {
+	// changed because: the time off requests add one message
+	if len(specMessages(spec)) != 11 {
 		t.Fatalf("messages raised = %d", len(specMessages(spec)))
 	}
 	assertRaisedMessagesDeclareTheHeaders(t, spec)
@@ -296,9 +297,9 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	// changed because: the adherence adds two examples (a late and a no show)
-	if len(seen) != 18 {
-		t.Fatalf("checked %d example ids, want 18", len(seen))
+	// changed because: the time off requests add one example (an approval)
+	if len(seen) != 19 {
+		t.Fatalf("checked %d example ids, want 19", len(seen))
 	}
 }
 

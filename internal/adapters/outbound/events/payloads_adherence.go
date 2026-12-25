@@ -1,8 +1,6 @@
 package events
 
 import (
-	"fmt"
-
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 )
@@ -35,12 +33,12 @@ func adherenceSubject(v adherence.ScheduleAdherenceMissed) string {
 	return v.Site.String() + "/" + v.ScheduledShiftId.String() + "/" + v.Associate.String()
 }
 
-// describeAdherence maps the events of the adherence read model; any other event has no encoder.
+// describeAdherence maps the events of the adherence read model; the others are the time off's.
 func describeAdherence(ev schedule.Event) (shape, error) {
 	if v, ok := ev.(adherence.ScheduleAdherenceMissed); ok {
 		return shape{entity: EntityAdherence, name: v.EventName(), subject: adherenceSubject(v), at: v.OccurredAt, data: adherenceMissedData(v)}, nil
 	}
-	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
+	return describeTimeOff(ev)
 }
 
 func adherenceMissedData(v adherence.ScheduleAdherenceMissed) scheduleAdherenceMissedData {
