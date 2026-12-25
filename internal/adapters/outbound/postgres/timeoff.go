@@ -28,6 +28,10 @@ func NewTimeOffRepo(pool *pgxpool.Pool) *TimeOffRepo { return &TimeOffRepo{pool:
 const timeOffColumns = `id::text, site, associate_id, window_start, window_end, reason_code, state, version, requested_at,
 	approved_at, declined_at, cancelled_at, updated_at`
 
+// timeOffInsertColumns is the same list as the names the insert writes, in the same order.
+const timeOffInsertColumns = `id, site, associate_id, window_start, window_end, reason_code, state, version, requested_at,
+	approved_at, declined_at, cancelled_at, updated_at`
+
 // Save implements ports.TimeOffRepo: an insert when expectedVersion is 0, else an update of the row still holding that
 // version. An id that is stored on insert, a version that moved and a row that is not there on update are all
 // timeoff.ErrConcurrentUpdate. The insert is ON CONFLICT DO NOTHING so that a lost race does not abort the transaction of the
@@ -36,7 +40,7 @@ func (r *TimeOffRepo) Save(ctx context.Context, req *timeoff.Request, expectedVe
 	snap := req.Snapshot()
 	q := queryFor(ctx, r.pool)
 	if expectedVersion == 0 {
-		tag, err := q.Exec(ctx, `INSERT INTO time_off_requests (`+timeOffColumns+`) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		tag, err := q.Exec(ctx, `INSERT INTO time_off_requests (`+timeOffInsertColumns+`) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			ON CONFLICT (id) DO NOTHING`,
 			snap.Id, snap.Site, snap.AssociateId, snap.WindowStart, snap.WindowEnd, snap.Reason, snap.State, snap.Version, snap.RequestedAt,
 			stamp(snap.ApprovedAt), stamp(snap.DeclinedAt), stamp(snap.CancelledAt), snap.UpdatedAt)
