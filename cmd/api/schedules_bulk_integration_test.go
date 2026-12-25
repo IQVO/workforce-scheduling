@@ -16,13 +16,13 @@ import (
 const (
 	// bigRoster is the largest roster the aggregate takes.
 	bigRoster = 5000
-	// publishBound and drainBound are what a publication of the largest roster may take to be answered and to leave
-	// the outbox (see ADR 0013 and ADR 0014 decision 15): a quiet machine answers in 2 to 4 seconds (1.65 s before the coverage
-	// recompute, 2.2 s to 3.7 s with it), and a machine under a load average of 40 took 13.6 s, so the bound is 30 s: it
-	// only fails a regression of an order of magnitude. What does not depend on the load is asserted apart:
-	// TestFiveThousandAssignmentEventsOnDistinctKeysLeaveTheOutboxInAFewPasses (postgres package) counts the relay passes the drain takes.
-	publishBound = 30 * time.Second
-	drainBound   = 60 * time.Second
+	// drainBound is how long the test waits for the relay to deliver the events before it gives up: a guard against a hang,
+	// not a statement about speed. The time a publication takes and the time the relay takes are LOGGED and never
+	// asserted: a bound on them fails on a busy machine and on develop alike (a load average of 200 made the same
+	// publication 40 s and 96 s). What the bound stood for is asserted in work units: the postgres package counts the
+	// statements of a publication (TestPublishingFiveThousandAssignmentsSendsAFixedNumberOfStatements) and the relay
+	// passes the drain takes (TestFiveThousandAssignmentEventsOnDistinctKeysLeaveTheOutboxInAFewPasses).
+	drainBound = 5 * time.Minute
 )
 
 // seedBigRoster stores bigRoster draft assignments of one shift by SQL (the use cases would take as many requests), with
@@ -41,10 +41,10 @@ func (r *roster) seedBigRoster(t *testing.T) {
 	}
 }
 
-// A publication of the largest roster is answered in bounded time, writes one event row per assignment and the
-// publication, and the relay delivers them all in bounded time: every assignment event has a key of its own (the
+// A publication of the largest roster is answered, writes one event row per assignment and the publication, and the relay
+// delivers them all (the times are logged, not asserted): every assignment event has a key of its own (the
 // schedule and the associate), so a batch holds many of them and the relay does not take a pass for each.
-func TestAPublicationOfTheLargestRosterIsAnsweredAndDeliveredInBoundedTime(t *testing.T) {
+func TestAPublicationOfTheLargestRosterIsAnsweredAndDelivered(t *testing.T) {
 	r := newRoster(t, nil)
 	r.open(t)
 	pool := r.outboxPool()
@@ -57,9 +57,6 @@ func TestAPublicationOfTheLargestRosterIsAnsweredAndDeliveredInBoundedTime(t *te
 	t.Logf("publication of %d assignments: %d in %s", bigRoster, code, answered.Round(time.Millisecond))
 	if code != 200 {
 		t.Fatalf("publication = %d %s", code, body[:min(len(body), 300)])
-	}
-	if answered > publishBound {
-		t.Errorf("the publication took %s, more than %s", answered, publishBound)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM outbox_events WHERE event_type LIKE '%schedule.%'`); n != bigRoster+1 {
 		t.Fatalf("outbox rows = %d, want %d", n, bigRoster+1)
