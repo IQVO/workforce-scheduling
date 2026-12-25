@@ -16,6 +16,9 @@ import (
 const (
 	// bigRoster is the largest roster the aggregate takes.
 	bigRoster = 5000
+	// changed because: the wall-clock assertion on the publication (publishBound, 30 s) failed on a busy machine and on
+	// develop alike and is gone; the time is logged and the work is asserted.
+	//
 	// drainBound is how long the test waits for the relay to deliver the events before it gives up: a guard against a hang,
 	// not a statement about speed. The time a publication takes and the time the relay takes are LOGGED and never
 	// asserted: a bound on them fails on a busy machine and on develop alike (a load average of 200 made the same
