@@ -1,12 +1,16 @@
 package memory
 
 import (
+	"cmp"
 	"context"
+	"slices"
+	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
 
 // Roster returns the ports.RosterFacts view of the store: plain reads of the calendar and of the schedules.
@@ -93,4 +97,65 @@ func (r roster) CancelledAssignments(ctx context.Context, keys []schedule.Schedu
 		}
 	})
 	return out, nil
+}
+
+// LockAssociates takes no lock: a unit of work of the twin holds the whole store for its duration, so two decisions never
+// interleave.
+func (r roster) LockAssociates(context.Context, []shared.AssociateId) error { return nil }
+
+// ApprovedTimeOff returns the windows of the APPROVED requests of the associates that overlap the span.
+func (r roster) ApprovedTimeOff(ctx context.Context, associates []shared.AssociateId, from, to time.Time) (map[shared.AssociateId][]schedule.Window, error) {
+	want := make(map[string]bool, len(associates))
+	for _, a := range associates {
+		want[a.String()] = true
+	}
+	span := schedule.Window{Start: from, End: to}
+	out := map[shared.AssociateId][]schedule.Window{}
+	if !to.After(from) { // an empty span shares no moment with anything, as an empty range does in the database
+		return out, nil
+	}
+	r.s.locked(ctx, func() {
+		for _, row := range r.s.st.timeoffs {
+			w := schedule.Window{Start: row.snap.WindowStart, End: row.snap.WindowEnd}
+			if row.snap.State == string(timeoff.StateApproved) && want[row.snap.AssociateId] && w.Overlaps(span) {
+				id := shared.AssociateId(row.snap.AssociateId)
+				out[id] = append(out[id], w)
+			}
+		}
+	})
+	for _, ws := range out {
+		slices.SortFunc(ws, func(a, b schedule.Window) int { return a.Start.Compare(b.Start) })
+	}
+	return out, nil
+}
+
+// PublishedAssignments returns the assignments of the associate in published schedules whose window overlaps the one
+// given, in the order of the schedule and the shift, the first limit of them, and how many there are in all.
+func (r roster) PublishedAssignments(ctx context.Context, associate shared.AssociateId, window timeoff.Window, limit int) ([]timeoff.AssignmentRef, int, error) {
+	var all []timeoff.AssignmentRef
+	var err error
+	r.s.locked(ctx, func() {
+		for _, row := range r.s.st.schedules {
+			if row.snap.Status != string(schedule.StatusPublished) {
+				continue
+			}
+			for _, a := range row.snap.Assignments {
+				if a.AssociateId != associate.String() || !(schedule.Window{Start: a.ShiftStart, End: a.ShiftEnd}).Overlaps(schedule.Window{Start: window.Start, End: window.End}) {
+					continue
+				}
+				var from, to shared.LocalDate
+				if from, err = shared.ParseLocalDate(row.snap.From); err != nil {
+					return
+				}
+				if to, err = shared.ParseLocalDate(row.snap.To); err != nil {
+					return
+				}
+				all = append(all, timeoff.AssignmentRef{Site: shared.SiteCode(row.snap.Site), From: from, To: to, ScheduledShiftId: shared.ScheduledShiftId(a.ScheduledShiftId)})
+			}
+		}
+	})
+	slices.SortFunc(all, func(a, b timeoff.AssignmentRef) int {
+		return cmp.Or(cmp.Compare(a.Site, b.Site), cmp.Compare(a.From.String(), b.From.String()), cmp.Compare(a.ScheduledShiftId, b.ScheduledShiftId))
+	})
+	return all[:min(len(all), limit)], len(all), err
 }

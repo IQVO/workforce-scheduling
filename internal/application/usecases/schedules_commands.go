@@ -72,6 +72,11 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (v
 			return scheduleNotFound(err, key)
 		}
 		loaded := int64(sc.Version())
+		// The associate is locked before any fact is read: an approval of time off of the associate that is in flight
+		// commits before this reads, or after this commits and then sees the assignment (ADR 0017).
+		if err := s.d.Roster.LockAssociates(ctx, []shared.AssociateId{a.Associate}); err != nil {
+			return err
+		}
 		facts, err := s.assignFacts(ctx, key, a)
 		if err != nil {
 			return err
@@ -167,6 +172,12 @@ func (s *ScheduleService) PublishScheduleInitiatedBy(ctx context.Context, ref Sc
 // rosterFacts reads the shifts, the associates and the policy of the whole roster.
 func (s *ScheduleService) rosterFacts(ctx context.Context, sc *schedule.WorkSchedule) (schedule.Facts, error) {
 	entries := sc.Entries()
+	// The associates of the roster are locked before any fact is read, in the order of their lock keys (ADR 0017): an
+	// approval of time off in flight for one of them commits before the facts are read, or waits for this publication and
+	// then finds the assignment published.
+	if err := s.d.Roster.LockAssociates(ctx, associatesOf(entries)); err != nil {
+		return schedule.Facts{}, err
+	}
 	shiftIds := make([]shared.ScheduledShiftId, 0, len(entries))
 	for _, e := range entries {
 		shiftIds = append(shiftIds, e.Shift)
@@ -192,6 +203,19 @@ func (s *ScheduleService) rosterFacts(ctx context.Context, sc *schedule.WorkSche
 		return schedule.Facts{}, err
 	}
 	return schedule.Facts{Shifts: shifts, Associates: assoc, Rules: policy}, nil
+}
+
+// associatesOf lists the associates of the entries once each.
+func associatesOf(entries []schedule.Entry) []shared.AssociateId {
+	seen := make(map[shared.AssociateId]bool, len(entries))
+	out := make([]shared.AssociateId, 0, len(entries))
+	for _, e := range entries {
+		if !seen[e.Associate] {
+			seen[e.Associate] = true
+			out = append(out, e.Associate)
+		}
+	}
+	return out
 }
 
 // entryOf returns the assignment of the associate to the shift as a slice of at most one, empty when there is none.

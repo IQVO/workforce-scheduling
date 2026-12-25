@@ -7,6 +7,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
 
 // ScheduleRepo persists WorkSchedule aggregates by (site, from, to), the assignments inside them. Inside a
@@ -31,7 +32,8 @@ type ScheduleRepo interface {
 }
 
 // RosterFacts reads, from the other aggregates, the facts the rules of a roster are judged by. Every read is a
-// plain read inside the unit of work: it takes no lock.
+// plain read inside the unit of work: it takes no lock. The one exception is LockAssociates, which takes the lock that
+// makes a decision about the time off of an associate and a write that rests on it happen one way only (ADR 0017).
 type RosterFacts interface {
 	// Shifts returns the scheduled shifts with those ids; an id that is not stored is missing from the map.
 	Shifts(ctx context.Context, ids []shared.ScheduledShiftId) (map[shared.ScheduledShiftId]schedule.ShiftFact, error)
@@ -41,6 +43,19 @@ type RosterFacts interface {
 	// CancelledAssignments counts, for each schedule, the assignments whose shift is cancelled; a schedule with
 	// none is missing from the map.
 	CancelledAssignments(ctx context.Context, keys []schedule.ScheduleKey) (map[schedule.ScheduleKey]int, error)
+	// LockAssociates takes, until the unit of work ends, a lock for each associate named, in the order of the lock keys
+	// and in one statement, the same lock the save of an assignment takes (ADR 0013). Whoever decides something about
+	// the time off of an associate (an approval) and whoever writes something that rests on it (an assignment, a
+	// publication) takes it BEFORE it reads the facts, so the second of two such writers reads what the first
+	// committed. An associate named twice is locked once.
+	LockAssociates(ctx context.Context, associates []shared.AssociateId) error
+	// ApprovedTimeOff returns, for each associate, the windows of its APPROVED time off requests, whatever the site of
+	// the request, that overlap the span from..to; an associate with none is missing from the map.
+	ApprovedTimeOff(ctx context.Context, associates []shared.AssociateId, from, to time.Time) (map[shared.AssociateId][]schedule.Window, error)
+	// PublishedAssignments returns the assignments of the associate in PUBLISHED schedules, whatever the site, whose
+	// shift window overlaps the window, in the order of the schedule (site in byte order, then first day) and shift id,
+	// at most limit of them, and how many there are in all.
+	PublishedAssignments(ctx context.Context, associate shared.AssociateId, window timeoff.Window, limit int) ([]timeoff.AssignmentRef, int, error)
 }
 
 // AvailabilityPort is the seam of time off: the windows in which an associate cannot be scheduled. The
