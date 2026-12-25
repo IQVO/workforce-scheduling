@@ -3,6 +3,7 @@ package usecases_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
@@ -374,5 +375,24 @@ func TestListTimeOffRefusesWhatItCannotServe(t *testing.T) {
 		if _, err := e.off.ListTimeOff(context.Background(), q); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+// The service refuses to be built without the roster facts, since an approval without them would approve over a roster, and a
+// miss names the request and is both the miss of the request and the miss of the ports.
+func TestTheServiceNeedsTheRosterAndAMissNamesTheRequest(t *testing.T) {
+	e := newToEnv(t)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("a time off service was built without the roster facts")
+			}
+		}()
+		usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: e.store.TimeOff(), UoW: e.store, Clock: e.clock, Ids: memory.NewSeqIds(), Events: e.store})
+	}()
+	missing := string(memory.SeqTimeOffId(77))
+	_, err := e.approve(missing)
+	if !errors.Is(err, usecases.ErrTimeOffNotFound) || !errors.Is(err, ports.ErrNotFound) || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("err = %v", err)
 	}
 }
