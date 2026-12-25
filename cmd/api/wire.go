@@ -255,7 +255,7 @@ func wire(ctx context.Context, cfg config, logger *slog.Logger, clock ports.Cloc
 	// take the API out of service. The pending and oldest-age gauges are the signal for the relay.
 	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "postgres", Check: pool.Ping})
 	handler := inboundhttp.NewRouter(&inboundhttp.Server{
-		Service: uc.Calendar, Profiles: uc.Profiles, Rules: uc.Rules, Schedules: uc.Schedules, Coverage: uc.Coverage, Adherence: uc.Adherence, Idempotency: uc.Idempotency, UoW: uc.UoW, Readiness: readiness,
+		Service: uc.Calendar, Profiles: uc.Profiles, Rules: uc.Rules, Schedules: uc.Schedules, TimeOff: uc.TimeOff, Coverage: uc.Coverage, Adherence: uc.Adherence, Idempotency: uc.Idempotency, UoW: uc.UoW, Readiness: readiness,
 		Metrics: metrics.Handler(), Observe: metrics.ObserveHTTP, Logger: logger, ServiceName: cfg.serviceName,
 	})
 	uc.SweepAdherence.Budget = sweepBudget(cfg)

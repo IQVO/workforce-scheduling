@@ -39,6 +39,8 @@ type UseCases struct {
 	Rules *usecases.RulesService
 	// Schedules runs those of the work schedules (the roster).
 	Schedules *usecases.ScheduleService
+	// TimeOff runs those of the time off requests.
+	TimeOff *usecases.TimeOffService
 	// Coverage answers the reads of the coverage read model.
 	Coverage *usecases.CoverageService
 	// Adherence answers the reads of the adherence read model.
@@ -73,8 +75,11 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		}),
 		Schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
-			// Time off is not a concept of this service yet: nobody is ever blocked. A later adapter replaces this one.
+			// The windows nobody can work apart from time off, which the roster reads through its own facts (ADR 0017): none.
 			Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool), Adherence: projector,
+		}),
+		TimeOff: usecases.NewTimeOffService(usecases.TimeOffDeps{
+			Requests: postgres.NewTimeOffRepo(pool), Roster: postgres.NewRosterRepo(pool), UoW: uow, Clock: clock, Ids: system.NewIdGenerator(), Events: sink(),
 		}),
 		Coverage:  usecases.NewCoverageService(postgres.NewCoverageReader(pool)),
 		Adherence: usecases.NewAdherenceService(postgres.NewAdherenceReader(pool)),

@@ -46,11 +46,19 @@ info:
     once as `ScheduleAdherenceMissed`. A fact that names no site is only listed (`/adherence/unmatched`). Adherence is a report: it
     is never an input of the schedule.
 
+    The **time off requests** (ADR 0017): an associate is away for a window (two instants in UTC, or whole days in a zone, at most 366
+    days) for a reason that is a code of a closed list, never free text. A request is `REQUESTED`, then `APPROVED`, `DECLINED` or
+    `CANCELLED` (an approved one can be cancelled); the decisions are resources (`approvals`, `declinations`, `cancellations`) and
+    every other transition is `409 illegal-time-off-transition`. An approved request blocks the roster: an assignment inside its window is
+    `422 assignment-inside-time-off`, when it is made and when the schedule is published, and approving a request whose window
+    holds an assignment of a published schedule is `409 time-off-overlaps-schedule`, naming the assignments (remove them with an
+    unassignment first). Only an approval raises an event, `TimeOffApproved`.
+
     Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
-    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `adherence-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
+    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `adherence-not-found`, `time-off-not-found`, `time-off-overlaps-schedule`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
     database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
@@ -75,6 +83,8 @@ tags:
     description: The work profile of an associate, its contract and the qualifications it holds with their dates.
   - name: Work schedules
     description: The roster of a site for a period of up to 42 days, drafted in private and published all or nothing, then amended.
+  - name: Time off
+    description: The requests of an associate to be away, decided by a planner; an approved request keeps the associate off the roster in its window.
   - name: Coverage
     description: The heads a labour plan requires per scheduled shift and process path against the heads of the published schedules, and the plans that name no scheduled shift.
   - name: Adherence
@@ -1362,6 +1372,260 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /sites/{site}/time-off-requests:
+    post:
+      operationId: requestTimeOff
+      summary: Request time off
+      description: |
+        Asks for time off for an associate at a site. The window is written as dates in a zone (`from_date` and `to_date`, both
+        included, and the IANA `zone` the site works in: the window starts at 00:00 of the first day and ends at 00:00 of the day
+        after the last, so a day of a clock change lasts 23 or 25 hours; a zone where midnight does not exist on one of the days
+        is `422 invalid-time-off-window`, as the shift calendar refuses a wall time that never shows) or as two instants (`from`
+        and `to`, RFC 3339, whole minutes, the end excluded): exactly one of the two ways. The window lasts at most 366 days and
+        lies in the years 2000 to 2100. `reason_code` is one of the codes of the list (`422 invalid-time-off-reason` for anything
+        else); there is no free text and no health reason. The request is `REQUESTED` at version 1: it blocks nobody and raises
+        nothing. Requires an `Idempotency-Key`.
+      tags: [Time off]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestTimeOffRequest"
+            examples:
+              dates: { summary: Whole days in a zone, value: { associate_id: A-1001, reason_code: ANNUAL_LEAVE, from_date: "2026-12-28", to_date: "2027-01-01", zone: Europe/Lisbon } }
+              instants: { summary: Two instants, value: { associate_id: A-1001, reason_code: FAMILY, from: "2026-12-28T09:00:00Z", to: "2026-12-28T17:00:00Z" } }
+      responses:
+        "201":
+          description: The request.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeOff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/TimeOffConflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/TimeOffUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /time-off-requests:
+    get:
+      operationId: listTimeOff
+      summary: List the time off requests
+      description: |
+        Lists the requests ordered by site, associate and id (byte order, so `WH1` comes before `wh1`), one page at a time
+        (`limit`, `cursor`; keyset). `site`, `associate_id` and `state` narrow the listing, and `from` and `to` keep the
+        requests whose window shares a moment with the span (an end that touches the start of the other does not). The default
+        page is 100 requests and the largest 500. An empty result is `200` with `{"items": []}`.
+      tags: [Time off]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Only the requests made at this site (compared exactly, case included).
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: associate_id
+          in: query
+          required: false
+          description: Only the requests of this associate (compared exactly, case included).
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: state
+          in: query
+          required: false
+          description: Only the requests in this state.
+          schema: { $ref: "#/components/schemas/TimeOffState" }
+        - name: from
+          in: query
+          required: false
+          description: Only the requests whose window ends after this instant (RFC 3339).
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          description: Only the requests whose window starts before this instant (RFC 3339), after `from` when both are given.
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeOffPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /time-off-requests/{id}:
+    get:
+      operationId: getTimeOff
+      summary: Get a time off request
+      description: Returns one request by its id.
+      tags: [Time off]
+      parameters:
+        - $ref: "#/components/parameters/TimeOffId"
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeOff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/TimeOffNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /time-off-requests/{id}/approvals:
+    post:
+      operationId: approveTimeOff
+      summary: Approve a time off request
+      description: |
+        Approves a `REQUESTED` request: the version moves once and `TimeOffApproved` is raised. From then on the roster refuses
+        an assignment inside the window (`422 assignment-inside-time-off`). An approval is refused whole with `409
+        time-off-overlaps-schedule` while the associate holds assignments of PUBLISHED schedules, at any site, whose shift
+        overlaps the window: the problem carries `assignments` (the first 100 as `site`, `from`, `to` and `scheduled_shift_id`)
+        and `assignment_count`, and the planner removes them first with an unassignment, which is an amendment of the published
+        schedule. An assignment in a DRAFT does not stand in the way: it is found when the schedule is published. A request in
+        another state is `409 illegal-time-off-transition` (FINAL). The approval and an assignment of the same associate take
+        turns, so they cannot both succeed over the same hours. Requires an `Idempotency-Key`. The request takes no body: one
+        that is sent is not read.
+      tags: [Time off]
+      parameters:
+        - $ref: "#/components/parameters/TimeOffId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The approved request.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeOff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/TimeOffNotFound"
+        "409":
+          $ref: "#/components/responses/TimeOffConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /time-off-requests/{id}/declinations:
+    post:
+      operationId: declineTimeOff
+      summary: Decline a time off request
+      description: |
+        Declines a `REQUESTED` request. `DECLINED` is terminal and raises nothing. A request in another state is `409
+        illegal-time-off-transition` (FINAL). Requires an `Idempotency-Key`. The request takes no body: one that is sent is not read.
+      tags: [Time off]
+      parameters:
+        - $ref: "#/components/parameters/TimeOffId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The declined request.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeOff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/TimeOffNotFound"
+        "409":
+          $ref: "#/components/responses/TimeOffConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /time-off-requests/{id}/cancellations:
+    post:
+      operationId: cancelTimeOff
+      summary: Cancel a time off request
+      description: |
+        Cancels a `REQUESTED` or an `APPROVED` request. `CANCELLED` is terminal, and the roster is free of the window as soon as
+        the cancellation commits. It raises nothing, the cancellation of an approved request included: no event tells a
+        consumer of `TimeOffApproved` that the window ended (ADR 0017). A request in another state is `409
+        illegal-time-off-transition` (FINAL). Requires an `Idempotency-Key`. The request takes no body: one that is sent is not read.
+      tags: [Time off]
+      parameters:
+        - $ref: "#/components/parameters/TimeOffId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The cancelled request.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeOff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/TimeOffNotFound"
+        "409":
+          $ref: "#/components/responses/TimeOffConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /coverage:
     get:
       operationId: listCoverage
@@ -1785,6 +2049,12 @@ components:
       required: true
       description: The opaque id of the associate. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD; percent-decoded before it is checked.
       schema: { type: string, minLength: 1, maxLength: 64 }
+    TimeOffId:
+      name: id
+      in: path
+      required: true
+      description: The id of the time off request, a canonical lower-case UUID version 7.
+      schema: { $ref: "#/components/schemas/TimeOffId" }
     ScheduleFrom:
       name: from
       in: path
@@ -1955,6 +2225,52 @@ components:
             status: 404
             detail: work schedule WH1/2026-12-21/2027-01-17 was not found
             instance: /sites/WH1/work-schedules/2026-12-21/2027-01-17
+    TimeOffNotFound:
+      description: |
+        The request does not exist (`time-off-not-found`). RETRYABLE: a later request may make it.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/time-off-not-found
+            title: Time off request not found
+            status: 404
+            detail: time off request 0194f3c2-7b1a-7c3e-8a5e-000000000001 was not found
+            instance: /time-off-requests/0194f3c2-7b1a-7c3e-8a5e-000000000001
+    TimeOffConflict:
+      description: |
+        A conflict or an illegal state. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another request
+        decided the same request between this request's read and its write), `illegal-time-off-transition` (FINAL: the legal
+        transitions are `REQUESTED` to `APPROVED`, `DECLINED` or `CANCELLED`, and `APPROVED` to `CANCELLED`, and they only go
+        forward), `time-off-overlaps-schedule` (RETRYABLE: an approval refused whole while published assignments lie in the
+        window; the problem carries `assignments`, the first 100 as `site`, `from`, `to` and `scheduled_shift_id`, and
+        `assignment_count`, how many there are in all).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/time-off-overlaps-schedule
+            title: The window holds assignments of published schedules
+            status: 409
+            detail: "the window holds assignments of published schedules: remove them first: 1 assignments"
+            instance: /time-off-requests/0194f3c2-7b1a-7c3e-8a5e-000000000001/approvals
+            assignment_count: 1
+            assignments:
+              - { site: WH1, from: "2026-12-21", to: "2027-01-17", scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000002 }
+    TimeOffUnprocessable:
+      description: |
+        A value the domain refuses, all FINAL: `invalid-time-off-window` (empty, longer than 366 days, not whole minutes, outside the
+        years 2000 to 2100, both ways of writing it or neither, or a midnight that does not exist in the zone), `invalid-time-off-reason`
+        (not one of the codes), `invalid-zone`, `invalid-local-date`, `invalid-site-code`, `invalid-associate-id`, `invalid-time-off-id`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-time-off-reason
+            title: The reason of the time off is not one of the codes
+            status: 422
+            detail: time off reason must be one of the codes of the list
+            instance: /sites/WH1/time-off-requests
     CoverageNotFound:
       description: |
         No coverage row exists for that scheduled shift and path (`coverage-not-found`). RETRYABLE: the row appears when a labour
@@ -2006,7 +2322,7 @@ components:
         and `violation_count`, how many there are in all), `no-work-profile`, `shift-not-schedulable` (the shift is
         cancelled), `shift-outside-site` (FINAL), `shift-outside-period` (FINAL), `home-site-mismatch`,
         `qualification-missing`, `associate-unavailable`, `rest-rule-broken`, `weekly-minutes-exceeded`,
-        `consecutive-days-exceeded`, `invalid-period` (FINAL), `invalid-site-code`, `invalid-local-date`,
+        `consecutive-days-exceeded`, `assignment-inside-time-off` (the shift overlaps approved time off of the associate, ADR 0017), `invalid-period` (FINAL), `invalid-site-code`, `invalid-local-date`,
         `invalid-associate-id`, `invalid-qualification-name`, `invalid-scheduled-shift-id`.
       content:
         application/problem+json:
@@ -2080,6 +2396,11 @@ components:
           type: array
           description: "Only on `schedule-not-publishable`: the first 100 violations in the order of associate, shift and rule."
           items: { $ref: "#/components/schemas/Violation" }
+        assignment_count: { type: integer, description: "Only on `time-off-overlaps-schedule`: how many assignments of published schedules lie in the window in all." }
+        assignments:
+          type: array
+          description: "Only on `time-off-overlaps-schedule`: the first 100 of them, in the order of the schedule (site in byte order, first day) and the scheduled shift id."
+          items: { $ref: "#/components/schemas/AssignmentRef" }
     Violation:
       type: object
       required: [code, associate_id, scheduled_shift_id]
@@ -2432,6 +2753,64 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/WorkSchedule" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    AssignmentRef:
+      type: object
+      required: [site, from, to, scheduled_shift_id]
+      properties:
+        site: { type: string, description: The site of the published schedule. }
+        from: { type: string, format: date, description: The first day of the schedule. }
+        to: { type: string, format: date, description: The last day of the schedule. }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+    TimeOffId:
+      type: string
+      description: The id of a time off request, a canonical lower-case UUID version 7.
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    TimeOffState:
+      type: string
+      enum: [REQUESTED, APPROVED, DECLINED, CANCELLED]
+    TimeOffReason:
+      type: string
+      description: Why the associate is away, a code of a closed list. There is no free text and no health reason (sick leave is `PERSONAL`).
+      enum: [ANNUAL_LEAVE, PERSONAL, FAMILY, PUBLIC_DUTY, STUDY, UNPAID, OTHER]
+    RequestTimeOffRequest:
+      type: object
+      additionalProperties: false
+      required: [associate_id, reason_code]
+      description: |
+        The window is written one of two ways, never both and never neither: `from_date`, `to_date` and `zone`, or `from` and `to`.
+      properties:
+        associate_id: { type: string, minLength: 1, maxLength: 64, description: The opaque id of the associate. }
+        reason_code: { $ref: "#/components/schemas/TimeOffReason" }
+        from_date: { type: string, format: date, description: "The first day away, in the zone. Goes with `to_date` and `zone`." }
+        to_date: { type: string, format: date, description: "The last day away, inclusive: at most 366 days from `from_date`." }
+        zone: { type: string, description: "The IANA time zone the days are written in, for example `Europe/Lisbon`." }
+        from: { type: string, format: date-time, description: "The start of the window (RFC 3339, whole minutes, included). Goes with `to`." }
+        to: { type: string, format: date-time, description: "The end of the window (RFC 3339, whole minutes, excluded): after `from` and at most 366 days of 24 hours later." }
+    TimeOff:
+      type: object
+      required: [id, site, associate_id, from, to, reason_code, state, version, requested_at, updated_at]
+      properties:
+        id: { $ref: "#/components/schemas/TimeOffId" }
+        site: { type: string, description: The site the request was made at. An approved request keeps the associate off the roster of every site. }
+        associate_id: { type: string }
+        from: { type: string, format: date-time, description: The start of the window (UTC, included). }
+        to: { type: string, format: date-time, description: The end of the window (UTC, excluded). }
+        reason_code: { $ref: "#/components/schemas/TimeOffReason" }
+        state: { $ref: "#/components/schemas/TimeOffState" }
+        version: { type: integer, minimum: 1, description: "One plus the decisions taken: 1 requested, 2 after a decision, 3 cancelled after an approval." }
+        requested_at: { type: string, format: date-time }
+        approved_at: { type: string, format: date-time, description: Present once the request was approved, a cancelled request that was approved first included. }
+        declined_at: { type: string, format: date-time, description: Present when the request is declined. }
+        cancelled_at: { type: string, format: date-time, description: Present when the request is cancelled. }
+        updated_at: { type: string, format: date-time }
+    TimeOffPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TimeOff" }
         nextCursor: { type: string, description: Absent on the last page. }
     Coverage:
       type: object

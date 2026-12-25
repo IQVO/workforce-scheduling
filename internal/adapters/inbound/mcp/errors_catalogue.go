@@ -59,6 +59,7 @@ var errorCatalogue = []catalogueEntry{
 	{schedule.ErrHomeSiteMismatch, "home-site-mismatch", 422, replayRetryable},
 	{schedule.ErrQualificationMissing, "qualification-missing", 422, replayRetryable},
 	{schedule.ErrAssociateUnavailable, "associate-unavailable", 422, replayRetryable},
+	{schedule.ErrAssignmentInsideTimeOff, "assignment-inside-time-off", 422, replayRetryable},
 	{schedule.ErrRestRule, "rest-rule-broken", 422, replayRetryable},
 	{schedule.ErrWeeklyMinutes, "weekly-minutes-exceeded", 422, replayRetryable},
 	{schedule.ErrConsecutiveDays, "consecutive-days-exceeded", 422, replayRetryable},

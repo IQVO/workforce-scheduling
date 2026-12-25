@@ -20,7 +20,8 @@ import (
 // qualification granted later, a revoke that makes room; the work rules add two: a policy defined later, and a limit
 // loosened later that lets a long shift in; the work schedules add the misses and the rules an assignment or a
 // publication breaks, each of which another request (a profile, a qualification, the calendar, another schedule, an
-// unassignment) can lift.
+// unassignment) can lift; the time off requests add three: a request made later, an approved window cancelled later
+// (assignment-inside-time-off), and published assignments removed later (time-off-overlaps-schedule).
 var retryableSlugs = map[string]bool{
 	"not-found": true, "concurrent-update": true, "no-change": true, "pattern-does-not-run": true,
 	"profile-not-found": true, "qualification-not-held": true, "too-many-qualifications": true,
@@ -28,6 +29,7 @@ var retryableSlugs = map[string]bool{
 	"work-schedule-not-found": true, "coverage-not-found": true, "adherence-not-found": true, "already-assigned": true, "not-assigned": true, "too-many-assignments": true, "associate-double-booked": true,
 	"schedule-not-publishable": true, "no-work-profile": true, "shift-not-schedulable": true, "home-site-mismatch": true, "qualification-missing": true,
 	"associate-unavailable": true, "rest-rule-broken": true, "weekly-minutes-exceeded": true, "consecutive-days-exceeded": true,
+	"assignment-inside-time-off": true, "time-off-not-found": true, "time-off-overlaps-schedule": true,
 }
 
 func TestOnlyTheRefusalsALaterRequestCanChangeAreRetryable(t *testing.T) {

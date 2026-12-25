@@ -61,6 +61,8 @@ type world struct {
 	profile  views.WorkProfileView
 	// roster is the state of the roster scenarios, made on first use.
 	roster *roster
+	// timeOff is the state of the time off scenarios, made on first use.
+	timeOff *timeOffState
 	// plans is the state of the coverage scenarios, made on first use.
 	plans *plans
 	// attendance is the state of the adherence scenarios, made on first use.
@@ -82,7 +84,8 @@ func newWorld(collecting bool) *world {
 		UoW: store, Clock: clock, Events: store, Coverage: store.Coverage(),
 		Adherence: usecases.NewAdherenceProjector(store.Adherence(), store, cfg),
 	})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	timeOff := usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: store.TimeOff(), Roster: store.Roster(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, TimeOff: timeOff, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv), adherenceCfg: cfg}
 }
 
@@ -143,6 +146,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerRoster(sc, w)
 	registerCoverage(sc, w)
 	registerAdherence(sc, w)
+	registerTimeOff(sc, w)
 }
 
 func jsonBody(v any) string {
