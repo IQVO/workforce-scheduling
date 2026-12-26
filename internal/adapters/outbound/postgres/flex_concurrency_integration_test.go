@@ -494,6 +494,21 @@ func (w *flexRacer) waitForAWaiterOn(t *testing.T, table string, holderPid int) 
 	t.Fatalf("nobody ever waited for a lock on %s", table)
 }
 
+// waitForAnyWaiter polls the activity table until a session other than the holder waits on a lock.
+func (w *flexRacer) waitForAnyWaiter(t *testing.T, holderPid int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiter int
+		err := w.pool.QueryRow(context.Background(), `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' LIMIT 1`, holderPid).Scan(&waiter)
+		if err == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond) // polling the activity table for the waiter, not waiting for a loop to start
+	}
+	t.Fatal("nobody ever waited for a lock")
+}
+
 // holdScheduleRow locks the row of the roster of the world in a transaction of its own and returns the pid of that session and the
 // function that ends the transaction.
 func (w *flexRacer) holdScheduleRow(t *testing.T) (pid int, release func()) {

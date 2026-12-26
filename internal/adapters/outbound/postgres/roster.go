@@ -36,6 +36,20 @@ func keyFrom(site, from, to string) (schedule.ScheduleKey, error) {
 
 // Shifts implements ports.RosterFacts.
 func (r *RosterRepo) Shifts(ctx context.Context, ids []shared.ScheduledShiftId) (map[shared.ScheduledShiftId]schedule.ShiftFact, error) {
+	return r.shifts(ctx, ids, "")
+}
+
+// ShareShift implements ports.FlexSchedules: the shift, with its row held in SHARE mode until the end of the transaction.
+func (r *RosterRepo) ShareShift(ctx context.Context, id shared.ScheduledShiftId) (schedule.ShiftFact, bool, error) {
+	facts, err := r.shifts(ctx, []shared.ScheduledShiftId{id}, " FOR SHARE")
+	if err != nil {
+		return schedule.ShiftFact{}, false, err
+	}
+	fact, ok := facts[id]
+	return fact, ok, nil
+}
+
+func (r *RosterRepo) shifts(ctx context.Context, ids []shared.ScheduledShiftId, lock string) (map[shared.ScheduledShiftId]schedule.ShiftFact, error) {
 	out := make(map[shared.ScheduledShiftId]schedule.ShiftFact, len(ids))
 	text := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -47,7 +61,7 @@ func (r *RosterRepo) Shifts(ctx context.Context, ids []shared.ScheduledShiftId) 
 		return out, nil
 	}
 	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT id::text, site, to_char(shift_date, 'YYYY-MM-DD'), start_at, end_at, status = 'CANCELLED'
-		FROM scheduled_shifts WHERE id = ANY($1::uuid[])`, text)
+		FROM scheduled_shifts WHERE id = ANY($1::uuid[])`+lock, text)
 	if err != nil {
 		return nil, fmt.Errorf("read the shifts of a roster: %w", err)
 	}

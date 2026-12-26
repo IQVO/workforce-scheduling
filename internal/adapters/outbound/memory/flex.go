@@ -187,6 +187,16 @@ func (s *Store) FlexSchedules() ports.FlexSchedules { return flexSchedules{s} }
 
 type flexSchedules struct{ s *Store }
 
+// ShareShift reads the shift; the twin has no row locks (one mutex orders every unit of work).
+func (f flexSchedules) ShareShift(ctx context.Context, id shared.ScheduledShiftId) (schedule.ShiftFact, bool, error) {
+	facts, err := f.s.Roster().Shifts(ctx, []shared.ScheduledShiftId{id})
+	if err != nil {
+		return schedule.ShiftFact{}, false, err
+	}
+	fact, ok := facts[id]
+	return fact, ok, nil
+}
+
 // ScheduleCovering returns the key of the schedule of the site whose period holds the day.
 func (f flexSchedules) ScheduleCovering(ctx context.Context, site shared.SiteCode, day shared.LocalDate) (key schedule.ScheduleKey, found bool, err error) {
 	f.s.locked(ctx, func() {

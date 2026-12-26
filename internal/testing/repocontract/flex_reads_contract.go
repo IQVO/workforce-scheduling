@@ -249,3 +249,28 @@ func flexScheduleCovering(t *testing.T, e Env) {
 		t.Errorf("an empty site = %v, %v", found, err)
 	}
 }
+
+// The shift an offer is judged by is read as the roster reads it, with the row held in SHARE mode; an id that no shift has is
+// not found, and an id a uuid column cannot hold is a miss and not a database error.
+func flexShareShift(t *testing.T, e Env) {
+	ctx := context.Background()
+	night := seedShift(t, e, 1, "WH1", "NIGHT", "2026-12-21T22:00:00-03:00", "2026-12-22T06:00:00-03:00")
+	must(t, e.UoW.Do(ctx, func(ctx context.Context) error {
+		got, found, err := e.FlexSchedules.ShareShift(ctx, night.Id)
+		if err != nil || !found || got.Id != night.Id || got.Site != night.Site || got.Date != night.Date || got.Cancelled ||
+			!got.Window.Start.Equal(night.Window.Start) || !got.Window.End.Equal(night.Window.End) {
+			t.Fatalf("ShareShift = %+v, %v, %v, want %+v", got, found, err, night)
+		}
+		for _, missing := range []shared.ScheduledShiftId{id(99), "x", ""} {
+			if _, found, err := e.FlexSchedules.ShareShift(ctx, missing); err != nil || found {
+				t.Fatalf("ShareShift(%q) = %v, %v", missing, found, err)
+			}
+		}
+		return nil
+	}))
+	cancelShift(t, e, night.Id)
+	got, found, err := e.FlexSchedules.ShareShift(ctx, night.Id)
+	if err != nil || !found || !got.Cancelled {
+		t.Fatalf("after the cancel: %+v, %v, %v", got, found, err)
+	}
+}

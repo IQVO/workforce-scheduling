@@ -117,16 +117,18 @@ func (s *FlexService) OpenFlexOffer(ctx context.Context, cmd OpenFlexOfferCmd) (
 	}
 	var out views.FlexOfferView
 	err = s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
-		shifts, err := s.d.Roster.Shifts(ctx, []shared.ScheduledShiftId{shift})
+		// The row of the shift first, in SHARE mode: a cancellation or a reschedule holds it exclusively and closes the offers it can
+		// see, so an opening that is judged by the shift as it was before them either commits before they run (and they close it) or
+		// runs after them (and sees the shift as they left it).
+		fact, ok, err := s.d.Finder.ShareShift(ctx, shift)
 		if err != nil {
 			return err
 		}
-		fact, ok := shifts[shift]
 		if !ok {
 			return fmt.Errorf("%w: scheduled shift %s", ports.ErrNotFound, shift)
 		}
 		key := flex.Key{Shift: shift, Path: path}
-		// The coverage row first (rank 5), the offers after it (rank 6): a recompute of the row and this opening take turns.
+		// Then the coverage row (rank 5) and the offers (rank 6): a recompute of the row and this opening take turns.
 		cov, err := s.d.Offers.ShareCoverage(ctx, key)
 		if err != nil {
 			return err

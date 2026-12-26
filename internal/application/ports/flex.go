@@ -50,8 +50,13 @@ type FlexOfferIds interface {
 	NewFlexOfferId() flex.Id
 }
 
-// FlexSchedules finds the roster a shift belongs to.
+// FlexSchedules finds the roster a shift belongs to and reads the shift an offer is about.
 type FlexSchedules interface {
+	// ShareShift reads the scheduled shift and holds its row in SHARE mode until the unit of work ends: a cancellation or a
+	// reschedule of the shift (which holds the row exclusively) waits for the unit that has read it, and the other way round, so
+	// an offer is judged by the shift as the calendar left it and is seen by the next change of the shift. found is false when no
+	// shift has the id.
+	ShareShift(ctx context.Context, id shared.ScheduledShiftId) (fact schedule.ShiftFact, found bool, err error)
 	// ScheduleCovering returns the key of the schedule of the site whose period holds the day; found is false when none does.
 	ScheduleCovering(ctx context.Context, site shared.SiteCode, day shared.LocalDate) (key schedule.ScheduleKey, found bool, err error)
 }

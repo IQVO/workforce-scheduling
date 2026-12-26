@@ -23,7 +23,7 @@ func RunFlexContract(t *testing.T, f Factory) {
 		"flex-miss": flexMiss, "flex-round-trip": flexRoundTrip, "flex-version-guard": flexVersionGuard, "flex-heads-persist-in-order": flexHeadsPersist,
 		"flex-instants-are-utc": flexInstantsAreUTC, "flex-one-open-offer-per-key": flexOneOpenPerKey, "flex-lock-open": flexLockOpen,
 		"flex-lock-open-of-shift": flexLockOpenOfShift, "flex-byte-order": flexByteOrder, "flex-paging": flexPaging, "flex-filters": flexFilters,
-		"flex-invalid-filters": flexInvalidFilters, "flex-coverage": flexCoverage, "flex-schedule-covering": flexScheduleCovering, "flex-rollback": flexRollback,
+		"flex-invalid-filters": flexInvalidFilters, "flex-coverage": flexCoverage, "flex-schedule-covering": flexScheduleCovering, "flex-share-shift": flexShareShift, "flex-rollback": flexRollback,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
