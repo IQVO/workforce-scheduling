@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -42,6 +43,7 @@ type mOffer struct {
 	state    string
 	closeWhy string
 	version  int64
+	closes   time.Time
 }
 
 type mModel struct {
@@ -53,6 +55,8 @@ type mModel struct {
 	timeOff   map[[2]string]string // (associate, shift) -> id of the approved request that keeps the associate off that day
 	events    []string             // names of the flex events expected so far
 	stats     *oracleStats
+	win       map[string][2]time.Time // shift -> its window as the calendar holds it now
+	orig      map[string][2]time.Time // shift -> the window it was declared with
 }
 
 func (m *mModel) published(shift string) int { return len(m.on[shift]) }
@@ -109,7 +113,7 @@ func (m *mModel) settle() {
 }
 
 // oracleStats counts what the sequences reached, so a run that never opened or filled an offer cannot pass for a proof.
-type oracleStats struct{ opened, vet, vto, accepted, filled, gap, surplus, cancelledShift, withdrawn, replays, timeOffApproved, timeOffRefusedApproval, timeOffRefused int }
+type oracleStats struct{ opened, vet, vto, accepted, filled, gap, surplus, cancelledShift, withdrawn, replays, timeOffApproved, timeOffRefusedApproval, timeOffRefused, rescheduled int }
 
 type oracle struct {
 	off *usecases.TimeOffService
@@ -145,7 +149,15 @@ func setupOracle(t *testing.T, seed int64, st *oracleStats) *oracle {
 		f.person(w, "WH1")
 		f.qualify(w, "PICK", "2026-01-01", "")
 	}
-	o := &oracle{t: t, f: f, st: st, off: usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: f.store.TimeOff(), Roster: f.store.Roster(), UoW: f.store, Clock: f.clock, Ids: memory.NewSeqIds(), Events: f.store}), rng: rand.New(rand.NewSource(seed)), m: &mModel{required: map[string]int{}, on: map[string][]string{}, cancelled: map[string]bool{}, timeOff: map[[2]string]string{}, stats: st}}
+	o := &oracle{t: t, f: f, st: st, off: usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: f.store.TimeOff(), Roster: f.store.Roster(), UoW: f.store, Clock: f.clock, Ids: memory.NewSeqIds(), Events: f.store}), rng: rand.New(rand.NewSource(seed)), m: &mModel{required: map[string]int{}, on: map[string][]string{}, cancelled: map[string]bool{}, timeOff: map[[2]string]string{}, stats: st, win: map[string][2]time.Time{}, orig: map[string][2]time.Time{}}}
+	for _, id := range []string{f.sh["mon"], f.sh["tue"]} {
+		sh, err := f.store.Shifts().Get(context.Background(), shared.ScheduledShiftId(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.m.win[id] = [2]time.Time{sh.Window().Start, sh.Window().End}
+		o.m.orig[id] = o.m.win[id]
+	}
 	// the roster is published with A1 on the Monday and A2 on the Tuesday
 	f.published(f.sh["mon"], "A1")
 	o.m.on[f.sh["mon"]] = []string{"A1"}
@@ -157,7 +169,9 @@ func setupOracle(t *testing.T, seed int64, st *oracleStats) *oracle {
 }
 
 func (o *oracle) step() {
-	switch op := o.rng.Intn(12); {
+	switch op := o.rng.Intn(14); {
+	case op >= 12:
+		o.rescheduleShift()
 	case op >= 10:
 		o.timeOffOp()
 	case op < 2:
@@ -248,6 +262,14 @@ func (o *oracle) openOffer() {
 	if kind == "VTO" {
 		cmd = o.f.vto(shift, heads)
 	}
+	closes := t0.Add(24 * time.Hour)
+	if o.rng.Intn(3) > 0 { // mostly a window that runs to the bound of its kind, so that a reschedule can move the bound under it
+		closes = o.m.win[shift][0]
+		if kind == "VTO" {
+			closes = o.m.win[shift][1]
+		}
+		cmd.ClosesAt = closes.Format(time.RFC3339)
+	}
 	want := o.openVerdict(shift, kind, heads)
 	got, err := o.f.flex.OpenFlexOffer(context.Background(), cmd)
 	if want != nil {
@@ -262,7 +284,7 @@ func (o *oracle) openOffer() {
 	o.st.opened++
 	o.st.vet += map[bool]int{true: 1}[kind == "VET"]
 	o.st.vto += map[bool]int{true: 1}[kind == "VTO"]
-	o.m.offers = append(o.m.offers, &mOffer{id: got.Id, shift: shift, kind: kind, heads: heads, state: "OPEN", version: 1})
+	o.m.offers = append(o.m.offers, &mOffer{id: got.Id, shift: shift, kind: kind, heads: heads, state: "OPEN", version: 1, closes: closes})
 	o.m.events = append(o.m.events, "FlexOfferOpened")
 }
 
@@ -432,6 +454,46 @@ func (o *oracle) cancelShift() {
 	o.m.settle()
 }
 
+// rescheduleShift moves a shift within its day: an open offer whose window ends after the new bound (the start for a VET, the end
+// for a VTO) is closed SHIFT_RESCHEDULED by the same unit of work, and one that ends by it stands.
+func (o *oracle) rescheduleShift() {
+	shift := o.pickShift()
+	w := o.m.win[shift]
+	orig := o.m.orig[shift] // the moves are made from the first window, so a shift never drifts away from its day
+	start := orig[0].Add(time.Duration(o.rng.Intn(5)-2) * time.Hour)
+	end := orig[1].Add(time.Duration(o.rng.Intn(3)-1) * time.Hour)
+	o.log = append(o.log, fmt.Sprintf("reschedule(%s,%s,%s)", short(o.f, shift), start.Format("02T15:04"), end.Format("02T15:04")))
+	_, err := o.f.cal.RescheduleShift(context.Background(), shift, usecases.WindowInput{Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339)}, nil)
+	if o.m.cancelled[shift] {
+		if err == nil {
+			o.fail("rescheduling a cancelled shift was accepted")
+		}
+		return
+	}
+	if end.Sub(start) > 10*time.Hour || (start.Equal(w[0]) && end.Equal(w[1])) { // the site's longest shift, and no change at all
+		if err == nil {
+			o.fail("a shift of %v from %v was accepted", end.Sub(start), w)
+		}
+		return
+	}
+	if err != nil {
+		o.fail("reschedule: %v", err)
+	}
+	o.m.win[shift] = [2]time.Time{start, end}
+	for _, off := range o.m.offers {
+		bound := start
+		if off.kind == "VTO" {
+			bound = end
+		}
+		if off.shift == shift && off.state == "OPEN" && off.closes.After(bound) {
+			off.state, off.closeWhy = "CLOSED", "SHIFT_RESCHEDULED"
+			off.version++
+			o.m.events = append(o.m.events, "FlexOfferClosed")
+			o.st.rescheduled++
+		}
+	}
+}
+
 func short(f *fenv, shift string) string {
 	for k, v := range f.sh {
 		if v == shift {
@@ -541,5 +603,5 @@ func TestFlexOracle(t *testing.T) {
 
 // reached lists how many times the sequences reached each part of the state space the oracle must cover.
 func (s oracleStats) reached() []int {
-	return []int{s.vet, s.vto, s.accepted, s.filled, s.gap, s.surplus, s.cancelledShift, s.withdrawn, s.replays, s.timeOffApproved, s.timeOffRefusedApproval, s.timeOffRefused}
+	return []int{s.vet, s.vto, s.accepted, s.filled, s.gap, s.surplus, s.cancelledShift, s.withdrawn, s.replays, s.timeOffApproved, s.timeOffRefusedApproval, s.timeOffRefused, s.rescheduled}
 }
