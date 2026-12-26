@@ -155,3 +155,31 @@ func TestAWriterCannotCommitAHeadBetweenTheLockOfAnOfferAndItsHeads(t *testing.T
 		t.Fatalf("the offer held: %d heads counted, %d held", held.HeadsAccepted(), len(held.Acceptances()))
 	}
 }
+
+// The offers a unit of work locks come with their heads in the order they were taken, not in the order of the associates' ids.
+func TestTheOpenOffersAreLockedWithTheirHeadsInTheOrderTheyWereTaken(t *testing.T) {
+	dsn, plain := openOfferDatabase(t)
+	ctx := context.Background()
+	const shift = "0194f3c2-7b1a-7c3e-8a5d-000000000010"
+	if _, err := plain.Exec(ctx, `INSERT INTO flex_offers (id, site, scheduled_shift_id, path_id, kind, heads_offered, heads_accepted, opens_at, closes_at, reason_code, state, version, opened_at, updated_at)
+		VALUES ($1::uuid, 'WH1', $2::uuid, 'PICK', 'VET', 3, 2, timestamptz '2027-01-01', timestamptz '2027-01-02', 'UNDERSTAFFED', 'OPEN', 3, timestamptz '2026-12-01', timestamptz '2026-12-03')`, flexSnapshotId, shift); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plain.Exec(ctx, `INSERT INTO flex_offer_acceptances (flex_offer_id, associate_id, accepted_at, position) VALUES
+		($1::uuid, 'ZED', timestamptz '2026-12-02', 1), ($1::uuid, 'ABE', timestamptz '2026-12-03', 2)`, flexSnapshotId); err != nil {
+		t.Fatal(err)
+	}
+	pool := tracedPool(t, dsn, nil)
+	repo, uow := postgres.NewFlexOfferRepo(pool), postgres.NewUnitOfWork(pool)
+	var locked []*flex.Offer
+	if err := uow.Do(ctx, func(ctx context.Context) error {
+		var err error
+		locked, err = repo.LockOpen(ctx, []flex.Key{{Shift: shift, Path: "PICK"}})
+		return err
+	}); err != nil {
+		t.Fatalf("the offer locked with its heads: %v", err)
+	}
+	if len(locked) != 1 || len(locked[0].Acceptances()) != 2 || locked[0].Acceptances()[0].Associate != "ZED" || locked[0].Acceptances()[1].Associate != "ABE" {
+		t.Fatalf("locked = %v", locked)
+	}
+}
