@@ -19,11 +19,13 @@ import (
 
 // A query has a span, and neither its parameters nor the values a database error quotes are on it.
 func TestQuerySpansCarryNoValues(t *testing.T) {
-	pool := pgtest.NewPool(t)
 	sr := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
 	otel.SetTracerProvider(provider)
 	t.Cleanup(func() { otel.SetTracerProvider(nooptrace.NewTracerProvider()) })
+	// The pool takes its tracer from the global provider when it is made, so it is made after the provider is set: a run that
+	// follows another in the same process (-count=2) has put the no-op provider back, and a pool made before would trace nothing.
+	pool := pgtest.NewPool(t)
 	ctx, root := provider.Tracer("test").Start(context.Background(), "root")
 	var n int
 	if err := pool.QueryRow(ctx, "SELECT CAST($1::text AS int)", "ASSOC-SECRET").Scan(&n); err == nil {
