@@ -139,23 +139,30 @@ func (r *FlexOfferRepo) GetForUpdate(ctx context.Context, id flex.Id) (*flex.Off
 	return r.read(ctx, id)
 }
 
+// read loads an offer and its heads in ONE statement, so both come from one snapshot. Two statements would each take their own
+// under READ COMMITTED, and a head accepted and committed between them (the row says 0 heads, the next statement finds one) is a
+// torn offer. The heads are two arrays of the same subquery order, taken in the order they were accepted.
 func (r *FlexOfferRepo) read(ctx context.Context, id flex.Id) (*flex.Offer, error) {
 	if !id.Valid() {
 		return nil, fmt.Errorf("%w: flex offer %s", ports.ErrNotFound, id)
 	}
-	q := queryFor(ctx, r.pool)
-	snap, err := scanFlex(q.QueryRow(ctx, `SELECT `+flexColumns+` FROM flex_offers WHERE id = $1::uuid`, id.String()))
+	var (
+		who []string
+		at  []time.Time
+	)
+	snap, err := scanFlex(queryFor(ctx, r.pool).QueryRow(ctx, `SELECT `+flexColumns+`,
+		ARRAY(SELECT a.associate_id FROM flex_offer_acceptances a WHERE a.flex_offer_id = flex_offers.id ORDER BY a.position),
+		ARRAY(SELECT a.accepted_at FROM flex_offer_acceptances a WHERE a.flex_offer_id = flex_offers.id ORDER BY a.position)
+		FROM flex_offers WHERE id = $1::uuid`, id.String()), &who, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: flex offer %s", ports.ErrNotFound, id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read flex offer %s: %w", id, err)
 	}
-	byOffer, err := r.acceptancesOf(ctx, q, []string{snap.Id})
-	if err != nil {
-		return nil, err
+	for i := range who {
+		snap.Acceptances = append(snap.Acceptances, flex.AcceptanceSnapshot{AssociateId: who[i], At: at[i].UTC()})
 	}
-	snap.Acceptances = byOffer[snap.Id]
 	return restoreFlex(snap)
 }
 
@@ -189,14 +196,15 @@ type flexRow struct {
 	accepted int
 }
 
-func scanFlex(row pgx.Row) (flexRow, error) {
+// scanFlex scans the columns of flexColumns and then the extra destinations, for the columns a read adds after them.
+func scanFlex(row pgx.Row, extra ...any) (flexRow, error) {
 	var (
 		s      flexRow
 		reason *string
 		closed *time.Time
 	)
-	if err := row.Scan(&s.Id, &s.Site, &s.ShiftId, &s.Path, &s.Kind, &s.Heads, &s.accepted, &s.Opens, &s.Closes, &s.Reason, &s.State, &reason, &s.Version,
-		&s.OpenedAt, &closed, &s.UpdatedAt); err != nil {
+	if err := row.Scan(append([]any{&s.Id, &s.Site, &s.ShiftId, &s.Path, &s.Kind, &s.Heads, &s.accepted, &s.Opens, &s.Closes, &s.Reason, &s.State, &reason, &s.Version,
+		&s.OpenedAt, &closed, &s.UpdatedAt}, extra...)...); err != nil {
 		return flexRow{}, err
 	}
 	s.Opens, s.Closes, s.OpenedAt, s.UpdatedAt = s.Opens.UTC(), s.Closes.UTC(), s.OpenedAt.UTC(), s.UpdatedAt.UTC()
