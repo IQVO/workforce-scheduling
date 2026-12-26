@@ -131,3 +131,14 @@ func TestRestoreRefusesEverySnapshotTheCodeNeverWrites(t *testing.T) {
 		}
 	}
 }
+
+// The heads of a stored offer are valid from the number it holds to the cap, both ends included.
+func TestRestoreAcceptsTheHeadsAtBothEnds(t *testing.T) {
+	for _, heads := range []int{2, flex.MaxHeads} {
+		s := variants(t)["partly accepted"].Snapshot()
+		s.Heads = heads
+		if _, err := flex.Restore(s); err != nil {
+			t.Errorf("heads %d: %v", heads, err)
+		}
+	}
+}

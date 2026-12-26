@@ -288,6 +288,8 @@ func TestClosureReasonByPrecedence(t *testing.T) {
 		{"VET a minute before the closing", openVET(t, 2), openGap, false, now.Add(24*time.Hour - time.Minute), "", false},
 		{"VET gap closed beats the window", openVET(t, 2), closedGap, false, past, flex.CloseGapClosed, true},
 		{"VTO standing", openVTO(t, 2), surplus, false, now, "", false},
+		{"VET with a gap of exactly one stands", openVET(t, 2), flex.Coverage{Known: true, Required: 3, Published: 2}, false, now, "", false},
+		{"VTO with a surplus of exactly one stands", openVTO(t, 2), flex.Coverage{Known: true, Required: 2, Published: 3}, false, now, "", false},
 		{"VTO surplus gone", openVTO(t, 2), flex.Coverage{Known: true, Required: 3, Published: 3}, false, now, flex.CloseSurplusGone, true},
 		{"VTO turned into a gap", openVTO(t, 2), openGap, false, now, flex.CloseSurplusGone, true},
 		{"VTO plan unknown", openVTO(t, 2), flex.Coverage{Published: 4}, false, now, flex.CloseSurplusGone, true},

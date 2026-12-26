@@ -475,16 +475,40 @@ func TestTheOfferRowIsTheLastLockOfAnAssignmentAndTheOnlyOneOfAWithdrawal(t *tes
 // waitForTheWaiterOnAnOffer polls the activity table until a session other than the holder waits on a lock of the flex offers.
 func (w *flexRacer) waitForTheWaiterOnAnOffer(t *testing.T, holderPid int) {
 	t.Helper()
+	w.waitForAWaiterOn(t, "flex_offers", holderPid)
+}
+
+// waitForAWaiterOn polls the activity table until a session other than the holder waits on a lock in a statement that names the table.
+func (w *flexRacer) waitForAWaiterOn(t *testing.T, table string, holderPid int) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiter int
-		err := w.pool.QueryRow(context.Background(), `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' AND query ILIKE '%flex_offers%' LIMIT 1`, holderPid).Scan(&waiter)
+		err := w.pool.QueryRow(context.Background(), `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' AND query ILIKE '%' || $2 || '%' LIMIT 1`, holderPid, table).Scan(&waiter)
 		if err == nil {
 			return
 		}
 		time.Sleep(20 * time.Millisecond) // polling the activity table for the waiter, not waiting for a loop to start
 	}
-	t.Fatal("the assignment never waited for the row of the offer")
+	t.Fatalf("nobody ever waited for a lock on %s", table)
+}
+
+// holdScheduleRow locks the row of the roster of the world in a transaction of its own and returns the pid of that session and the
+// function that ends the transaction.
+func (w *flexRacer) holdScheduleRow(t *testing.T) (pid int, release func()) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM work_schedules WHERE site = 'WH1' AND from_date = '2026-12-21' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	return pid, func() { _ = tx.Rollback(ctx) }
 }
 
 // assertHeldByTheWaiter fails the test unless another session cannot take the row the statement locks at once (SQLSTATE 55P03).
@@ -616,5 +640,112 @@ func TestShareCoverageHoldsTheRowUntilTheUnitOfWorkEnds(t *testing.T) {
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	if _, err := tx.Exec(context.Background(), lock); err != nil {
 		t.Fatalf("the row is still held after the unit of work ended: %v", err)
+	}
+}
+
+// An acceptance reads the offer again once it holds the row of the schedule: an offer withdrawn while the acceptance waited for
+// the row is refused as closed, never accepted on what was read before the wait (which the version guard would turn into a
+// conflict the caller can do nothing about).
+func TestAnAcceptanceReadsTheOfferAgainAfterTheRowOfTheSchedule(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	_, shift := w.world(t)
+	w.qualified(t, "L1")
+	id, err := w.offer(shift, "VET", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, release := w.holdScheduleRow(t)
+	defer release()
+	done := make(chan error, 1)
+	go func() { _, err := w.flex.AcceptFlexOffer(ctx, id, "L1"); done <- err }()
+	w.waitForAWaiterOn(t, "work_schedules", pid)
+	if _, err := w.flex.CloseFlexOffer(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-done; !errors.Is(err, flex.ErrIllegalTransition) {
+		t.Fatalf("an acceptance of an offer withdrawn while it waited = %v, want %v", err, flex.ErrIllegalTransition)
+	}
+	if state, why, _, taken, _, _ := w.storedOffer(t, id); fmt.Sprintf("%s %d", state, taken) != "CLOSED 0" || why != "WITHDRAWN" {
+		t.Fatalf("offer = %s %s with %d heads", state, why, taken)
+	}
+}
+
+// A replay takes no lock of the roster: an associate who holds a head gets the offer back while the row of the schedule is held by
+// another session.
+func TestAReplayTakesNoLockOfTheRoster(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	_, shift := w.world(t)
+	w.qualified(t, "L1")
+	id, err := w.offer(shift, "VET", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.flex.AcceptFlexOffer(ctx, id, "L1"); err != nil {
+		t.Fatal(err)
+	}
+	_, release := w.holdScheduleRow(t)
+	defer release()
+	type answer struct {
+		replayed bool
+		err      error
+	}
+	got := make(chan answer, 1)
+	go func() { v, err := w.flex.AcceptFlexOffer(ctx, id, "L1"); got <- answer{v.Replayed, err} }()
+	select {
+	case a := <-got:
+		if a.err != nil || !a.replayed {
+			t.Fatalf("replay = %+v", a)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a replay waited for the row of the schedule")
+	}
+}
+
+// The withdrawal of an offer locks the row of the offer and reads it after the lock: an acceptance that committed while the
+// withdrawal waited is part of what it closes, and the withdrawal is not a conflict.
+func TestAWithdrawalReadsTheOfferAfterItsRowIsFree(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	_, shift := w.world(t)
+	id, err := w.offer(shift, "VET", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := postgres.NewFlexOfferRepo(w.pool)
+	uow := watched(t, w.pool)
+	held, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- uow.Do(ctx, func(ctx context.Context) error {
+			o, err := repo.GetForUpdate(ctx, flex.Id(id))
+			if err != nil {
+				return err
+			}
+			if _, err := o.Accept("H1", now); err != nil {
+				return err
+			}
+			if err := repo.Save(ctx, o, 1); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	withdrawn := make(chan error, 1)
+	go func() { _, err := w.flex.CloseFlexOffer(ctx, id); withdrawn <- err }()
+	w.waitForAWaiterOn(t, "flex_offers", 0)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-withdrawn; err != nil {
+		t.Fatalf("the withdrawal after a head = %v", err)
+	}
+	if state, why, _, taken, version, _ := w.storedOffer(t, id); fmt.Sprintf("%s %d %d", state, taken, version) != "CLOSED 1 3" || why != "WITHDRAWN" {
+		t.Fatalf("offer = %s %s with %d heads at %d", state, why, taken, version)
 	}
 }
