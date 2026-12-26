@@ -11,6 +11,8 @@ var (
 	_ ports.ScheduleRepo      = (*ScheduleRepo)(nil)
 	_ ports.RosterFacts       = (*RosterRepo)(nil)
 	_ ports.TimeOffRepo       = (*TimeOffRepo)(nil)
+	_ ports.FlexOfferRepo     = (*FlexOfferRepo)(nil)
+	_ ports.FlexSchedules     = (*RosterRepo)(nil)
 	_ ports.UnitOfWork        = (*UnitOfWork)(nil)
 	_ ports.IdempotencyStore  = (*IdempotencyStore)(nil)
 	_ ports.EventSink         = (*OutboxWriter)(nil)

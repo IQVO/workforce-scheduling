@@ -2,9 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
@@ -153,4 +155,23 @@ func (r *RosterRepo) CancelledAssignments(ctx context.Context, keys []schedule.S
 		return nil, fmt.Errorf("count the cancelled assignments of the schedules: %w", err)
 	}
 	return out, nil
+}
+
+// ScheduleCovering implements ports.FlexSchedules: the key of the schedule of the site whose period holds the day, read through the
+// index of the exclusion constraint of the periods (no two schedules of a site share a day, so there is at most one).
+func (r *RosterRepo) ScheduleCovering(ctx context.Context, site shared.SiteCode, day shared.LocalDate) (schedule.ScheduleKey, bool, error) {
+	if !site.Valid() || !day.Valid() {
+		return schedule.ScheduleKey{}, false, nil
+	}
+	var from, to string
+	err := queryFor(ctx, r.pool).QueryRow(ctx, `SELECT to_char(from_date, 'YYYY-MM-DD'), to_char(to_date, 'YYYY-MM-DD') FROM work_schedules
+		WHERE site = $1 AND daterange(from_date, to_date, '[]') @> $2::date`, site.String(), day.String()).Scan(&from, &to)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return schedule.ScheduleKey{}, false, nil
+	}
+	if err != nil {
+		return schedule.ScheduleKey{}, false, fmt.Errorf("find the schedule of a shift: %w", err)
+	}
+	key, err := keyFrom(site.String(), from, to)
+	return key, err == nil, err
 }
