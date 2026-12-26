@@ -32,7 +32,7 @@ func (w *world) planState() *plans {
 func (w *world) deliver(id string, req coverage.Requirement) error {
 	p := w.planState()
 	rec := &usecases.RecordLabourRequirement{
-		Requirements: w.store.Requirements(), Consumed: w.store.ConsumedEvents(), Coverage: w.store.Coverage(), UoW: w.store, Clock: w.clock, Events: w.store,
+		Requirements: w.store.Requirements(), Consumed: w.store.ConsumedEvents(), Coverage: w.store.Coverage(), UoW: w.store, Clock: w.clock, Events: w.store, Flex: w.closer,
 	}
 	outcome, err := rec.Execute(context.Background(), id, req)
 	if err != nil {

@@ -63,6 +63,10 @@ type world struct {
 	roster *roster
 	// timeOff is the state of the time off scenarios, made on first use.
 	timeOff *timeOffState
+	// flex is the state of the flex offer scenarios, made on first use.
+	flex *flexState
+	// closer closes the flex offers a labour plan leaves without support, wired as the composition wires it.
+	closer *usecases.FlexCloser
 	// plans is the state of the coverage scenarios, made on first use.
 	plans *plans
 	// attendance is the state of the adherence scenarios, made on first use.
@@ -90,7 +94,7 @@ func newWorld(collecting bool) *world {
 	})
 	timeOff := usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: store.TimeOff(), Roster: store.Roster(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
 	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, TimeOff: timeOff, Flex: flexOffers, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
-	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv), adherenceCfg: cfg}
+	return &world{closer: closer, clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv), adherenceCfg: cfg}
 }
 
 func (w *world) send(method, path, key, body string) answer {
@@ -151,6 +155,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerCoverage(sc, w)
 	registerAdherence(sc, w)
 	registerTimeOff(sc, w)
+	registerFlexOffers(sc, w)
 }
 
 func jsonBody(v any) string {
