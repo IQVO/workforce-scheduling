@@ -2,6 +2,7 @@ package flex_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,26 +15,39 @@ func TestOpenMakesAnOpenOfferAtVersionOneAndRaisesOneEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Id() != id1 || o.Site() != "WH1" || o.Shift() != shift || o.Path() != path || o.Kind() != flex.KindVET || o.HeadsOffered() != 2 || o.HeadsAccepted() != 0 ||
-		o.State() != flex.StateOpen || o.Version() != 1 || o.Reason() != flex.ReasonDemandSpike || o.CloseReason() != "" ||
-		!o.OpenedAt().Equal(now) || !o.UpdatedAt().Equal(now) || !o.ClosedAt().IsZero() || len(o.Acceptances()) != 0 {
-		t.Fatalf("offer = %+v", o.Snapshot())
-	}
-	if w := o.Window(); !w.Opens.Equal(now.Add(time.Hour)) || !w.Closes.Equal(now.Add(24*time.Hour)) {
-		t.Fatalf("window = %+v", w)
-	}
+	same(t, "id", o.Id(), id1)
+	same(t, "site", o.Site(), "WH1")
+	same(t, "shift", o.Shift(), shift)
+	same(t, "path", o.Path(), path)
+	same(t, "kind", o.Kind(), flex.KindVET)
+	same(t, "heads offered", o.HeadsOffered(), 2)
+	same(t, "heads accepted", o.HeadsAccepted(), 0)
+	same(t, "state", o.State(), flex.StateOpen)
+	same(t, "version", o.Version(), 1)
+	same(t, "reason", o.Reason(), flex.ReasonDemandSpike)
+	same(t, "close reason", o.CloseReason(), "")
+	same(t, "acceptances", len(o.Acceptances()), 0)
+	sameTime(t, "opened at", o.OpenedAt(), now)
+	sameTime(t, "updated at", o.UpdatedAt(), now)
+	sameTime(t, "closed at", o.ClosedAt(), time.Time{})
+	w := o.Window()
+	sameTime(t, "window opens", w.Opens, now.Add(time.Hour))
+	sameTime(t, "window closes", w.Closes, now.Add(24*time.Hour))
 	evs := o.PullEvents()
-	if len(evs) != 1 {
-		t.Fatalf("events = %v", evs)
-	}
+	same(t, "events", len(evs), 1)
 	ev, ok := evs[0].(flex.FlexOfferOpened)
-	if !ok || ev.EventName() != "FlexOfferOpened" || ev.Version != 1 || ev.HeadsOffered != 2 || ev.HeadsAccepted != 0 || ev.Kind != flex.KindVET || ev.Site != "WH1" ||
-		ev.OfferId != id1 || ev.ScheduledShiftId != shift || ev.Path != path || !ev.OccurredAt.Equal(now) {
-		t.Fatalf("event = %+v", evs[0])
-	}
-	if len(o.PullEvents()) != 0 {
-		t.Fatal("PullEvents must forget what it returned")
-	}
+	same(t, "the event is FlexOfferOpened", ok, true)
+	same(t, "event name", ev.EventName(), "FlexOfferOpened")
+	same(t, "event version", ev.Version, 1)
+	same(t, "event heads offered", ev.HeadsOffered, 2)
+	same(t, "event heads accepted", ev.HeadsAccepted, 0)
+	same(t, "event kind", ev.Kind, flex.KindVET)
+	same(t, "event site", ev.Site, "WH1")
+	same(t, "event offer", ev.OfferId, id1)
+	same(t, "event shift", ev.ScheduledShiftId, shift)
+	same(t, "event path", ev.Path, path)
+	sameTime(t, "event occurred at", ev.OccurredAt, now)
+	same(t, "events left after PullEvents", len(o.PullEvents()), 0)
 }
 
 func TestOpenKeepsTheWindowInUTC(t *testing.T) {
@@ -310,26 +324,12 @@ func TestEveryReasonOfTheListIsAcceptedForItsKindAndNoOtherKind(t *testing.T) {
 		flex.KindVET: {flex.ReasonUnderstaffed, flex.ReasonAbsences, flex.ReasonDemandSpike, flex.ReasonPlanChange, flex.ReasonOther},
 		flex.KindVTO: {flex.ReasonOverstaffed, flex.ReasonLowVolume, flex.ReasonPlanChange, flex.ReasonOther},
 	}
-	all := []flex.Reason{flex.ReasonUnderstaffed, flex.ReasonAbsences, flex.ReasonDemandSpike, flex.ReasonOverstaffed, flex.ReasonLowVolume, flex.ReasonPlanChange, flex.ReasonOther}
 	for kind, reasons := range want {
-		got := flex.ReasonsFor(kind)
-		if len(got) != len(reasons) {
-			t.Fatalf("%s: reasons = %v", kind, got)
+		if got := flex.ReasonsFor(kind); !slices.Equal(got, reasons) {
+			t.Fatalf("%s: reasons = %v, want %v", kind, got, reasons)
 		}
-		for i, r := range reasons {
-			if got[i] != r {
-				t.Errorf("%s: reason %d = %s, want %s", kind, i, got[i], r)
-			}
-		}
-		for _, r := range all {
-			parsed, err := flex.ParseReason(kind, string(r))
-			listed := false
-			for _, w := range reasons {
-				listed = listed || w == r
-			}
-			if listed != (err == nil) || (err == nil && (parsed != r || parsed.String() != string(r))) {
-				t.Errorf("%s %s: parsed %q, %v, listed %v", kind, r, parsed, err, listed)
-			}
+		for _, r := range allReasons {
+			assertParsesOnlyWhenListed(t, kind, r, slices.Contains(reasons, r))
 		}
 	}
 	if flex.ReasonsFor("") != nil {
@@ -343,6 +343,20 @@ func TestEveryReasonOfTheListIsAcceptedForItsKindAndNoOtherKind(t *testing.T) {
 	}
 	if k, err := flex.ParseKind("VTO"); err != nil || k != flex.KindVTO {
 		t.Errorf("kind = %q, %v", k, err)
+	}
+}
+
+var allReasons = []flex.Reason{flex.ReasonUnderstaffed, flex.ReasonAbsences, flex.ReasonDemandSpike, flex.ReasonOverstaffed, flex.ReasonLowVolume, flex.ReasonPlanChange, flex.ReasonOther}
+
+// assertParsesOnlyWhenListed holds ParseReason to the list of the kind: a listed code parses to itself and no other does.
+func assertParsesOnlyWhenListed(t *testing.T, kind flex.Kind, r flex.Reason, listed bool) {
+	t.Helper()
+	parsed, err := flex.ParseReason(kind, string(r))
+	if listed != (err == nil) {
+		t.Errorf("%s %s: parsed %q, %v, listed %v", kind, r, parsed, err, listed)
+	}
+	if err == nil && (parsed != r || parsed.String() != string(r)) {
+		t.Errorf("%s %s: parsed %q", kind, r, parsed)
 	}
 }
 

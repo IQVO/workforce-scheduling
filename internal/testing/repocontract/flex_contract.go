@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -62,16 +64,20 @@ func accepting(who string, at time.Time) func(*flex.Offer) error {
 
 func sameOffer(t *testing.T, got, want *flex.Offer) {
 	t.Helper()
-	g, w := got.Snapshot(), want.Snapshot()
-	same := g.Id == w.Id && g.Site == w.Site && g.ShiftId == w.ShiftId && g.Path == w.Path && g.Kind == w.Kind && g.Heads == w.Heads && g.Reason == w.Reason &&
-		g.State == w.State && g.CloseReason == w.CloseReason && g.Version == w.Version && g.Opens.Equal(w.Opens) && g.Closes.Equal(w.Closes) &&
-		g.OpenedAt.Equal(w.OpenedAt) && g.ClosedAt.Equal(w.ClosedAt) && g.UpdatedAt.Equal(w.UpdatedAt) && len(g.Acceptances) == len(w.Acceptances)
-	for i := range g.Acceptances {
-		same = same && g.Acceptances[i].AssociateId == w.Acceptances[i].AssociateId && g.Acceptances[i].At.Equal(w.Acceptances[i].At)
-	}
-	if !same {
+	if g, w := utcSnapshot(got.Snapshot()), utcSnapshot(want.Snapshot()); !reflect.DeepEqual(g, w) {
 		t.Fatalf("stored %+v, want %+v", g, w)
 	}
+}
+
+// utcSnapshot is the snapshot with every instant in UTC, so that two snapshots of one instant compare equal.
+func utcSnapshot(s flex.Snapshot) flex.Snapshot {
+	s.Opens, s.Closes, s.OpenedAt, s.ClosedAt, s.UpdatedAt = s.Opens.UTC(), s.Closes.UTC(), s.OpenedAt.UTC(), s.ClosedAt.UTC(), s.UpdatedAt.UTC()
+	acc := make([]flex.AcceptanceSnapshot, len(s.Acceptances))
+	for i, a := range s.Acceptances {
+		acc[i] = flex.AcceptanceSnapshot{AssociateId: a.AssociateId, At: a.At.UTC()}
+	}
+	s.Acceptances = acc
+	return s
 }
 
 func flexMiss(t *testing.T, e Env) {
@@ -152,19 +158,23 @@ func flexHeadsPersist(t *testing.T, e Env) {
 	updateFlex(t, e, fxID(1), accepting("A-1", fxAt.Add(2*time.Hour)))
 	got, err := e.Flex.Get(ctx, fxID(1))
 	must(t, err)
-	acc := got.Acceptances()
-	if len(acc) != 2 || acc[0].Associate != "B-2" || acc[1].Associate != "A-1" || !acc[0].At.Equal(fxAt.Add(time.Hour)) || got.Version() != 3 {
-		t.Fatalf("acceptances = %+v version %d: the heads are kept in the order they were taken, not the order of the ids", acc, got.Version())
+	var heads []string
+	for _, a := range got.Acceptances() {
+		heads = append(heads, a.Associate.String()+"@"+a.At.UTC().Format(time.RFC3339))
+	}
+	if want := []string{"B-2@" + fxAt.Add(time.Hour).UTC().Format(time.RFC3339), "A-1@" + fxAt.Add(2*time.Hour).UTC().Format(time.RFC3339)}; !slices.Equal(heads, want) || got.Version() != 3 {
+		t.Fatalf("acceptances = %v version %d, want %v: the heads are kept in the order they were taken, not the order of the ids", heads, got.Version(), want)
 	}
 	updateFlex(t, e, fxID(1), accepting("C-3", fxAt.Add(3*time.Hour)))
 	got, _ = e.Flex.Get(ctx, fxID(1))
-	if got.State() != flex.StateFilled || got.HeadsAccepted() != 3 || got.Version() != 5 || !got.ClosedAt().Equal(fxAt.Add(3*time.Hour)) || got.CloseReason() != flex.CloseFilled {
-		t.Fatalf("filled: %+v", got.Snapshot())
+	filled := fmt.Sprint(got.State(), got.HeadsAccepted(), got.Version(), got.CloseReason(), got.ClosedAt().UTC().Format(time.RFC3339))
+	if want := fmt.Sprint(flex.StateFilled, 3, 5, flex.CloseFilled, fxAt.Add(3*time.Hour).UTC().Format(time.RFC3339)); filled != want {
+		t.Fatalf("filled: %s, want %s", filled, want)
 	}
 	// a listing serves the count without the heads
 	rows, err := e.Flex.List(ctx, repository.FlexFilter{Limit: 10})
 	must(t, err)
-	if len(rows) != 1 || rows[0].HeadsAccepted != 3 || rows[0].State != flex.StateFilled || rows[0].CloseReason != flex.CloseFilled || rows[0].Version != 5 {
+	if len(rows) != 1 || fmt.Sprint(rows[0].HeadsAccepted, rows[0].State, rows[0].CloseReason, rows[0].Version) != fmt.Sprint(3, flex.StateFilled, flex.CloseFilled, 5) {
 		t.Fatalf("rows = %+v", rows)
 	}
 }

@@ -58,3 +58,19 @@ func openVTO(t tb, heads int) *flex.Offer {
 	o.PullEvents()
 	return o
 }
+
+// same fails the test when got is not want: one comparison for each field keeps the tests free of long conditions.
+func same[T comparable](t tb, what string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s = %v, want %v", what, got, want)
+	}
+}
+
+// sameTime fails the test when the two instants are not the same.
+func sameTime(t tb, what string, got, want time.Time) {
+	t.Helper()
+	if !got.Equal(want) {
+		t.Fatalf("%s = %v, want %v", what, got, want)
+	}
+}

@@ -167,7 +167,6 @@ func (w *flexRacer) storedOffer(t *testing.T, id string) (state, closeReason str
 // version 5 and its heads in the table are the heads in the count.
 func TestEightAssociatesRaceForThreeHeadsOfAnOffer(t *testing.T) {
 	w := newFlexRacer(t)
-	ctx := context.Background()
 	ref, shift := w.world(t)
 	const actors, rounds = 8, 200
 	who := make([]string, actors)
@@ -180,47 +179,11 @@ func TestEightAssociatesRaceForThreeHeadsOfAnOffer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d: open: %v", round, err)
 		}
-		var mu sync.Mutex
-		won, lost := 0, 0
-		fanOut(actors, func(i int) {
-			_, err := w.flex.AcceptFlexOffer(ctx, id, who[i])
-			mu.Lock()
-			defer mu.Unlock()
-			switch {
-			case err == nil:
-				won++
-			case errors.Is(err, flex.ErrIllegalTransition):
-				lost++
-			default:
-				t.Errorf("round %d actor %d: %v", round, i, err)
-			}
-		})
-		if t.Failed() {
-			return
-		}
+		won, lost := w.race(t, round, id, who)
 		if won != 3 || lost != actors-3 {
 			t.Fatalf("round %d: %d won and %d lost, want 3 and %d", round, won, lost, actors-3)
 		}
-		state, why, offered, taken, version, heads := w.storedOffer(t, id)
-		if state != "FILLED" || why != "FILLED" || offered != 3 || taken != 3 || version != 5 || len(heads) != 3 {
-			t.Fatalf("round %d: stored %s %s %d/%d v%d %v", round, state, why, taken, offered, version, heads)
-		}
-		sc, err := w.schedules.GetSchedule(ctx, ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		on := 0
-		for _, a := range sc.Assignments {
-			if a.ScheduledShiftId == shift && a.IntendedPath == "PICK" && a.AssociateId != "ANCHOR" {
-				on++
-				if !slices.Contains(heads, a.AssociateId) {
-					t.Fatalf("round %d: %s is on the roster without a head", round, a.AssociateId)
-				}
-			}
-		}
-		if on != 3 {
-			t.Fatalf("round %d: %d associates on the roster, want 3", round, on)
-		}
+		heads := w.assertFilled(t, round, id, ref, shift)
 		for _, h := range heads { // the next round starts from the same roster
 			if err := w.unassignPick(ref, h, shift); err != nil {
 				t.Fatal(err)
@@ -237,6 +200,56 @@ func TestEightAssociatesRaceForThreeHeadsOfAnOffer(t *testing.T) {
 	}
 }
 
+// race has every associate of the list ask for a head of the offer at the same time and returns how many got one and how many met
+// an offer that was full; any other answer, a deadlock among them, fails the test.
+func (w *flexRacer) race(t *testing.T, round int, id string, who []string) (won, lost int) {
+	var mu sync.Mutex
+	fanOut(len(who), func(i int) {
+		_, err := w.flex.AcceptFlexOffer(context.Background(), id, who[i])
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, flex.ErrIllegalTransition):
+			lost++
+		default:
+			t.Errorf("round %d actor %d: %v", round, i, err)
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	return won, lost
+}
+
+// assertFilled holds the stored offer and the roster to what a full offer of three heads leaves behind and returns the heads.
+func (w *flexRacer) assertFilled(t *testing.T, round int, id string, ref usecases.ScheduleRef, shift string) []string {
+	t.Helper()
+	state, why, offered, taken, version, heads := w.storedOffer(t, id)
+	if fmt.Sprint(state, why, offered, taken, version, len(heads)) != "FILLED FILLED 3 3 5 3" {
+		t.Fatalf("round %d: stored %s %s %d/%d v%d %v", round, state, why, taken, offered, version, heads)
+	}
+	sc, err := w.schedules.GetSchedule(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := 0
+	for _, a := range sc.Assignments {
+		if a.ScheduledShiftId != shift || a.IntendedPath != "PICK" || a.AssociateId == "ANCHOR" {
+			continue
+		}
+		on++
+		if !slices.Contains(heads, a.AssociateId) {
+			t.Fatalf("round %d: %s is on the roster without a head", round, a.AssociateId)
+		}
+	}
+	if on != 3 {
+		t.Fatalf("round %d: %d associates on the roster, want 3", round, on)
+	}
+	return heads
+}
+
 // An offer and every change of the coverage race: acceptances, an assignment and an unassignment by a planner, a labour plan, a
 // withdrawal and a second offer of the key, 150 rounds. The offer rows are the last of the locks, so none of them can wait in a
 // circle with the rows of the schedule, the associates and the coverage: no 40P01. After every round: the heads taken are at most the
@@ -244,7 +257,6 @@ func TestEightAssociatesRaceForThreeHeadsOfAnOffer(t *testing.T) {
 // OPEN, and an OPEN offer stands over a gap that is open.
 func TestAnOfferAndEveryChangeOfTheCoverageNeverDeadlockOrLeaveAStaleOffer(t *testing.T) {
 	w := newFlexRacer(t)
-	ctx := context.Background()
 	ref, shift := w.world(t)
 	pool := []string{"P0", "P1", "P2", "P3", "P4", "P5"}
 	for _, p := range pool {
@@ -259,73 +271,75 @@ func TestAnOfferAndEveryChangeOfTheCoverageNeverDeadlockOrLeaveAStaleOffer(t *te
 		if err != nil {
 			t.Fatalf("round %d: open: %v", round, err)
 		}
-		fanOut(11, func(i int) {
-			var err error
-			switch i {
-			case 0, 1, 2:
-				_, err = w.flex.AcceptFlexOffer(ctx, id, pool[i])
-				if !flexOkIn(err, flex.ErrIllegalTransition, schedule.ErrAlreadyAssigned) {
-					t.Errorf("round %d accept %d: %v", round, i, err)
-				}
-			case 3:
-				err = w.assignPick(ref, pool[3], shift)
-				if !flexOkIn(err, schedule.ErrAlreadyAssigned) {
-					t.Errorf("round %d assign: %v", round, err)
-				}
-			case 4:
-				err = w.assignPick(ref, pool[4], shift)
-				if !flexOkIn(err, schedule.ErrAlreadyAssigned) {
-					t.Errorf("round %d assign 4: %v", round, err)
-				}
-			case 5:
-				err = w.unassignPick(ref, pool[3], shift)
-				if !flexOkIn(err, schedule.ErrNotAssigned) {
-					t.Errorf("round %d unassign: %v", round, err)
-				}
-			case 6, 7:
-				err = w.plan(shift, 2+(i+round)%5)
-				if err != nil {
-					t.Errorf("round %d plan: %v", round, err)
-				}
-			case 8:
-				_, err = w.flex.CloseFlexOffer(ctx, id)
-				if !flexOkIn(err, flex.ErrIllegalTransition) {
-					t.Errorf("round %d withdraw: %v", round, err)
-				}
-			case 9, 10:
-				_, err = w.offer(shift, "VET", 1)
-				if !flexOkIn(err, flex.ErrOpenOfferExists, flex.ErrNoGap, flex.ErrHeadsAboveCap) {
-					t.Errorf("round %d second offer: %v", round, err)
-				}
+		actors := w.actors(round, id, ref, shift, pool)
+		fanOut(len(actors), func(i int) {
+			if err := actors[i].do(); !flexOkIn(err, actors[i].allowed...) {
+				t.Errorf("round %d %s: %v", round, actors[i].name, err)
 			}
 		})
 		if t.Failed() {
 			return
 		}
 		w.invariants(t, round, ref, shift)
-		// reset: every pool associate off the roster, every offer ended, the plan back
-		for _, p := range pool {
-			if err := w.unassignPick(ref, p, shift); err != nil && !errors.Is(err, schedule.ErrNotAssigned) {
-				t.Fatal(err)
-			}
-		}
-		rows, err := w.pool.Query(ctx, `SELECT id::text FROM flex_offers WHERE state = 'OPEN'`)
-		if err != nil {
+		w.reset(t, ref, shift, pool)
+	}
+}
+
+// actor is one of the requests that race an offer: what it does and the refusals that are a fair answer to it.
+type actor struct {
+	name    string
+	do      func() error
+	allowed []error
+}
+
+// actors are eleven requests at once: three acceptances, two assignments and an unassignment by a planner, two labour plans, the
+// withdrawal of the offer and two more offers of the key.
+func (w *flexRacer) actors(round int, id string, ref usecases.ScheduleRef, shift string, pool []string) []actor {
+	ctx := context.Background()
+	accept := func(i int) actor {
+		return actor{fmt.Sprintf("accept %d", i), func() error { _, err := w.flex.AcceptFlexOffer(ctx, id, pool[i]); return err }, []error{flex.ErrIllegalTransition, schedule.ErrAlreadyAssigned}}
+	}
+	assign := func(i int) actor {
+		return actor{fmt.Sprintf("assign %d", i), func() error { return w.assignPick(ref, pool[i], shift) }, []error{schedule.ErrAlreadyAssigned}}
+	}
+	plan := func(i int) actor {
+		return actor{"plan", func() error { return w.plan(shift, 2+(i+round)%5) }, nil}
+	}
+	second := actor{"second offer", func() error { _, err := w.offer(shift, "VET", 1); return err }, []error{flex.ErrOpenOfferExists, flex.ErrNoGap, flex.ErrHeadsAboveCap}}
+	return []actor{
+		accept(0), accept(1), accept(2), assign(3), assign(4),
+		{"unassign", func() error { return w.unassignPick(ref, pool[3], shift) }, []error{schedule.ErrNotAssigned}},
+		plan(6), plan(7),
+		{"withdraw", func() error { _, err := w.flex.CloseFlexOffer(ctx, id); return err }, []error{flex.ErrIllegalTransition}},
+		second, second,
+	}
+}
+
+// reset takes every associate of the pool off the roster and ends every offer, so the next round starts from the same ground.
+func (w *flexRacer) reset(t *testing.T, ref usecases.ScheduleRef, shift string, pool []string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, p := range pool {
+		if err := w.unassignPick(ref, p, shift); err != nil && !errors.Is(err, schedule.ErrNotAssigned) {
 			t.Fatal(err)
 		}
-		var open []string
-		for rows.Next() {
-			var o string
-			if err := rows.Scan(&o); err != nil {
-				t.Fatal(err)
-			}
-			open = append(open, o)
+	}
+	rows, err := w.pool.Query(ctx, `SELECT id::text FROM flex_offers WHERE state = 'OPEN'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var open []string
+	for rows.Next() {
+		var o string
+		if err := rows.Scan(&o); err != nil {
+			t.Fatal(err)
 		}
-		rows.Close()
-		for _, o := range open {
-			if _, err := w.flex.CloseFlexOffer(ctx, o); err != nil {
-				t.Fatal(err)
-			}
+		open = append(open, o)
+	}
+	rows.Close()
+	for _, o := range open {
+		if _, err := w.flex.CloseFlexOffer(ctx, o); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -349,18 +363,18 @@ func (w *flexRacer) invariants(t *testing.T, round int, ref usecases.ScheduleRef
 	if err := w.pool.QueryRow(ctx, `SELECT required_heads FROM coverage WHERE scheduled_shift_id = $1::uuid AND path_id = 'PICK'`, shift).Scan(&required); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := w.pool.Query(ctx, `SELECT id::text, kind, state, heads_offered, heads_accepted FROM flex_offers`)
+	rows, err := w.pool.Query(ctx, `SELECT id::text, state, heads_offered FROM flex_offers`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	type row struct {
-		id, kind, state string
-		offered, taken  int
+		id, state string
+		offered   int
 	}
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.kind, &r.state, &r.offered, &r.taken); err != nil {
+		if err := rows.Scan(&r.id, &r.state, &r.offered); err != nil {
 			t.Fatal(err)
 		}
 		all = append(all, r)
@@ -368,24 +382,32 @@ func (w *flexRacer) invariants(t *testing.T, round int, ref usecases.ScheduleRef
 	rows.Close()
 	open := 0
 	for _, r := range all {
-		_, _, _, taken, _, heads := w.storedOffer(t, r.id)
-		if taken > r.offered || len(heads) != taken {
-			t.Fatalf("round %d: offer %s holds %d heads in the count and %d in the table of %d offered", round, r.id, taken, len(heads), r.offered)
+		w.assertHeads(t, round, r.id, r.offered, published)
+		if r.state != "OPEN" {
+			continue
 		}
-		if r.state == "OPEN" {
-			open++
-			if gap := required - len(published); gap <= 0 {
-				t.Fatalf("round %d: offer %s is OPEN over a gap of %d (%d required, %d published)", round, r.id, gap, required, len(published))
-			}
-		}
-		for _, h := range heads {
-			if !published[h] {
-				t.Fatalf("round %d: %s took a head of %s and is not on the roster", round, h, r.id)
-			}
+		open++
+		if gap := required - len(published); gap <= 0 {
+			t.Fatalf("round %d: offer %s is OPEN over a gap of %d (%d required, %d published)", round, r.id, gap, required, len(published))
 		}
 	}
 	if open > 1 {
 		t.Fatalf("round %d: %d OPEN offers of one shift and path", round, open)
+	}
+}
+
+// assertHeads holds one offer to the rules of its heads: the count is the table, never above the heads offered, and everyone with a
+// head is on the roster.
+func (w *flexRacer) assertHeads(t *testing.T, round int, id string, offered int, published map[string]bool) {
+	t.Helper()
+	_, _, _, taken, _, heads := w.storedOffer(t, id)
+	if taken > offered || len(heads) != taken {
+		t.Fatalf("round %d: offer %s holds %d heads in the count and %d in the table of %d offered", round, id, taken, len(heads), offered)
+	}
+	for _, h := range heads {
+		if !published[h] {
+			t.Fatalf("round %d: %s took a head of %s and is not on the roster", round, h, id)
+		}
 	}
 }
 
@@ -415,44 +437,17 @@ func TestTheOfferRowIsTheLastLockOfAnAssignmentAndTheOnlyOneOfAWithdrawal(t *tes
 	}
 	done := make(chan error, 1)
 	go func() { done <- w.assignPick(ref, "L1", shift) }()
-	// poll the lock table for the session that waits on the row of the offer
-	deadline := time.Now().Add(30 * time.Second)
-	var waiter int
-	for time.Now().Before(deadline) {
-		err := w.pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' AND query ILIKE '%flex_offers%' LIMIT 1`, holderPid).Scan(&waiter)
-		if err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond) // polling the activity table for the waiter, not waiting for a loop to start
-	}
-	if waiter == 0 {
-		t.Fatal("the assignment never waited for the row of the offer")
-	}
+	w.waitForTheWaiterOnAnOffer(t, holderPid)
 	// by now the assignment holds the row of the schedule and the row of the coverage: nobody else can take them
-	for name, sql := range map[string]string{
-		"the schedule row": `SELECT 1 FROM work_schedules WHERE site = 'WH1' AND from_date = '2026-12-21' FOR UPDATE NOWAIT`,
-		"the coverage row": fmt.Sprintf(`SELECT 1 FROM coverage WHERE scheduled_shift_id = '%s'::uuid AND path_id = 'PICK' FOR UPDATE NOWAIT`, shift),
-	} {
-		tx, err := w.pool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = tx.Exec(ctx, sql)
-		_ = tx.Rollback(ctx)
-		if err == nil || !strings.Contains(err.Error(), "55P03") {
-			t.Errorf("%s is not held by the assignment that waits for the offer: %v", name, err)
-		}
-	}
+	w.assertHeldByTheWaiter(t, "the schedule row", `SELECT 1 FROM work_schedules WHERE site = 'WH1' AND from_date = '2026-12-21' FOR UPDATE NOWAIT`)
+	w.assertHeldByTheWaiter(t, "the coverage row", fmt.Sprintf(`SELECT 1 FROM coverage WHERE scheduled_shift_id = '%s'::uuid AND path_id = 'PICK' FOR UPDATE NOWAIT`, shift))
 	// the withdrawal of an offer holds no other lock: with the schedule and coverage rows held by the waiter it still takes the row
 	// of another offer at once
-	other, err := w.calendar.DeclareShift(ctx, usecases.DeclareShiftCmd{Site: "WH1", Code: "O2", Date: "2026-12-29", Window: usecases.WindowInput{Start: "2026-12-29T08:00:00Z", End: "2026-12-29T16:00:00Z"}})
-	if err != nil {
+	other := w.shift(t, "2026-12-29", "2026-12-29T08:00:00Z", "2026-12-29T16:00:00Z")
+	if err := w.plan(other, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.plan(other.Id, 3); err != nil {
-		t.Fatal(err)
-	}
-	otherOffer, err := w.offer(other.Id, "VET", 1)
+	otherOffer, err := w.offer(other, "VET", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,8 +467,38 @@ func TestTheOfferRowIsTheLastLockOfAnAssignmentAndTheOnlyOneOfAWithdrawal(t *tes
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if state, why, _, _, _, _ := w.storedOffer(t, id); state != "OPEN" {
-		t.Fatalf("offer = %s %s", state, why)
+	if state, _, _, _, _, _ := w.storedOffer(t, id); state != "OPEN" {
+		t.Fatalf("offer = %s", state)
+	}
+}
+
+// waitForTheWaiterOnAnOffer polls the activity table until a session other than the holder waits on a lock of the flex offers.
+func (w *flexRacer) waitForTheWaiterOnAnOffer(t *testing.T, holderPid int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiter int
+		err := w.pool.QueryRow(context.Background(), `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' AND query ILIKE '%flex_offers%' LIMIT 1`, holderPid).Scan(&waiter)
+		if err == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond) // polling the activity table for the waiter, not waiting for a loop to start
+	}
+	t.Fatal("the assignment never waited for the row of the offer")
+}
+
+// assertHeldByTheWaiter fails the test unless another session cannot take the row the statement locks at once (SQLSTATE 55P03).
+func (w *flexRacer) assertHeldByTheWaiter(t *testing.T, name, sql string) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, sql)
+	_ = tx.Rollback(ctx)
+	if err == nil || !strings.Contains(err.Error(), "55P03") {
+		t.Errorf("%s is not held by the assignment that waits for the offer: %v", name, err)
 	}
 }
 
@@ -520,6 +545,9 @@ func TestPublishingFiveThousandAssignmentsWithAnOpenOfferAddsAFixedNumberOfState
 	ctx := context.Background()
 	ref := w.bigPublication(t, "WH1")
 	if _, err := w.pool.Exec(ctx, `UPDATE work_schedule_assignments SET intended_path = 'PICK' WHERE site = 'WH1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(ctx, `INSERT INTO work_profile_qualifications (associate_id, name, valid_from, valid_until) SELECT associate_id, 'PICK', DATE '2026-01-01', NULL FROM work_profiles WHERE home_site = 'WH1'`); err != nil {
 		t.Fatal(err)
 	}
 	var shift string

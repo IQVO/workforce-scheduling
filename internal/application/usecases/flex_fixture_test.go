@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,7 +162,7 @@ func fieldNames(v any) []string {
 	var out []string
 	var walk func(t reflect.Type)
 	walk = func(t reflect.Type) {
-		for t.Kind() == reflect.Slice || t.Kind() == reflect.Ptr {
+		for t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
 		if t.Kind() != reflect.Struct {
@@ -187,4 +188,20 @@ func (f *fenv) planSite(site, shift string, heads int) {
 	req.Key.Site, req.Key.ShiftId = shared.SiteCode(site), "SHIFT-"+shift
 	_, err := rec.Execute(context.Background(), "evt-"+site+"-"+shift, req)
 	must(f.t, err)
+}
+
+// same fails the test when got is not want: a whole view or a number is compared in one call, so the tests hold no long conditions.
+func same[T comparable](t *testing.T, what string, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s = %+v, want %+v", what, got, want)
+	}
+}
+
+// sameList fails the test when the two lists differ.
+func sameList[T comparable](t *testing.T, what string, got, want []T) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s = %v, want %v", what, got, want)
+	}
 }

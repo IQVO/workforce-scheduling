@@ -248,40 +248,42 @@ func (o *oracle) openOffer() {
 	if kind == "VTO" {
 		cmd = o.f.vto(shift, heads)
 	}
+	want := o.openVerdict(shift, kind, heads)
 	got, err := o.f.flex.OpenFlexOffer(context.Background(), cmd)
-	cover := o.m.gap(shift)
-	want := flex.ErrNoGap
+	if want != nil {
+		if !errors.Is(err, want) {
+			o.fail("an offer of %d heads (%s): %v, want %v", heads, kind, err, want)
+		}
+		return
+	}
+	if err != nil {
+		o.fail("an offer over ground: %v", err)
+	}
+	o.st.opened++
+	o.st.vet += map[bool]int{true: 1}[kind == "VET"]
+	o.st.vto += map[bool]int{true: 1}[kind == "VTO"]
+	o.m.offers = append(o.m.offers, &mOffer{id: got.Id, shift: shift, kind: kind, heads: heads, state: "OPEN", version: 1})
+	o.m.events = append(o.m.events, "FlexOfferOpened")
+}
+
+// openVerdict is the model's answer to an offer: nil when the ground allows it, else the refusal, judged in the order the service
+// judges: a cancelled shift, an offer that still stands on the key, no ground, heads above the ground.
+func (o *oracle) openVerdict(shift, kind string, heads int) error {
+	cover, none := o.m.gap(shift), flex.ErrNoGap
 	if kind == "VTO" {
-		cover, want = o.m.surplus(shift), flex.ErrNoSurplus
+		cover, none = o.m.surplus(shift), flex.ErrNoSurplus
 	}
 	switch {
 	case o.m.cancelled[shift]:
-		if !errors.Is(err, flex.ErrShiftCancelled) {
-			o.fail("an offer on a cancelled shift: %v", err)
-		}
+		return flex.ErrShiftCancelled
 	case o.m.open(shift) != nil:
-		// the key is judged first: an offer that still stands holds it whatever the coverage says of the new one
-		if !errors.Is(err, flex.ErrOpenOfferExists) {
-			o.fail("a second open offer: %v", err)
-		}
+		return flex.ErrOpenOfferExists
 	case !o.coverageKnown(shift) || cover == 0:
-		if !errors.Is(err, want) {
-			o.fail("an offer with no ground: %v, want %v", err, want)
-		}
+		return none
 	case heads > cover:
-		if !errors.Is(err, flex.ErrHeadsAboveCap) {
-			o.fail("heads %d above the cap %d: %v", heads, cover, err)
-		}
-	default:
-		if err != nil {
-			o.fail("an offer over ground: %v", err)
-		}
-		o.st.opened++
-		o.st.vet += map[bool]int{true: 1}[kind == "VET"]
-		o.st.vto += map[bool]int{true: 1}[kind == "VTO"]
-		o.m.offers = append(o.m.offers, &mOffer{id: got.Id, shift: shift, kind: kind, heads: heads, state: "OPEN", version: 1})
-		o.m.events = append(o.m.events, "FlexOfferOpened")
+		return flex.ErrHeadsAboveCap
 	}
+	return nil
 }
 
 func (o *oracle) coverageKnown(shift string) bool { _, ok := o.m.required[shift]; return ok }
@@ -294,54 +296,54 @@ func (o *oracle) acceptOffer() {
 	who := o.pickWho()
 	o.log = append(o.log, fmt.Sprintf("accept(%s,%s)", who, off.id[len(off.id)-4:]))
 	got, err := o.f.accept(off.id, who)
-	held := slices.Contains(off.accepted, who)
-	switch {
-	case held:
+	if slices.Contains(off.accepted, who) {
 		o.st.replays++
 		if err != nil || !got.Replayed || got.HeadsAccepted != len(off.accepted) || got.Version != off.version {
 			o.fail("a replay: %+v, %v", got, err)
 		}
 		return
-	case off.state != "OPEN":
-		if !errors.Is(err, flex.ErrIllegalTransition) {
-			o.fail("an offer that is %s: %v", off.state, err)
+	}
+	if want := o.acceptVerdict(off, who); want != nil {
+		if !errors.Is(err, want) {
+			o.fail("%s acceptance of an offer that is %s: %v, want %v", off.kind, off.state, err, want)
+		}
+		if want == schedule.ErrAssignmentInsideTimeOff {
+			o.st.timeOffRefused++
 		}
 		return
 	}
-	shift := off.shift
-	switch off.kind {
-	case "VET":
-		if o.m.has(shift, who) {
-			if !errors.Is(err, schedule.ErrAlreadyAssigned) {
-				o.fail("VET by one already on the shift: %v", err)
-			}
-			return
-		}
-		if o.m.cancelled[shift] {
-			o.fail("the model offers a VET on a cancelled shift")
-		}
-		if o.m.timeOff[[2]string{who, shift}] != "" {
-			if !errors.Is(err, schedule.ErrAssignmentInsideTimeOff) {
-				o.fail("VET acceptance inside approved time off: %v", err)
-			}
-			o.st.timeOffRefused++
-			return
-		}
-		if err != nil {
-			o.fail("VET acceptance: %v", err)
-		}
-		o.m.on[shift] = append(o.m.on[shift], who)
-	default:
-		if !o.m.has(shift, who) {
-			if !errors.Is(err, flex.ErrNotScheduled) {
-				o.fail("VTO by one who is not there: %v", err)
-			}
-			return
-		}
-		if err != nil {
-			o.fail("VTO acceptance: %v", err)
-		}
-		o.m.on[shift] = slices.DeleteFunc(slices.Clone(o.m.on[shift]), func(s string) bool { return s == who })
+	if err != nil {
+		o.fail("%s acceptance: %v", off.kind, err)
+	}
+	o.applyAcceptance(off, who)
+}
+
+// acceptVerdict is the model's answer to an acceptance that is not a replay: nil when it takes a head, else the refusal. A VET
+// passes the rules of the roster, so one already on the shift or inside approved time off is refused as an assignment would be; a
+// VTO needs the associate to be on the shift.
+func (o *oracle) acceptVerdict(off *mOffer, who string) error {
+	if off.kind == "VET" && o.m.cancelled[off.shift] && off.state == "OPEN" {
+		o.fail("the model keeps a VET open on a cancelled shift")
+	}
+	switch {
+	case off.state != "OPEN":
+		return flex.ErrIllegalTransition
+	case off.kind == "VET" && o.m.has(off.shift, who):
+		return schedule.ErrAlreadyAssigned
+	case off.kind == "VET" && o.m.timeOff[[2]string{who, off.shift}] != "":
+		return schedule.ErrAssignmentInsideTimeOff
+	case off.kind == "VTO" && !o.m.has(off.shift, who):
+		return flex.ErrNotScheduled
+	}
+	return nil
+}
+
+// applyAcceptance moves the model: the roster, the head, and the fill when it was the last.
+func (o *oracle) applyAcceptance(off *mOffer, who string) {
+	if off.kind == "VET" {
+		o.m.on[off.shift] = append(o.m.on[off.shift], who)
+	} else {
+		o.m.on[off.shift] = slices.DeleteFunc(slices.Clone(o.m.on[off.shift]), func(s string) bool { return s == who })
 	}
 	o.st.accepted++
 	off.accepted = append(off.accepted, who)
@@ -442,9 +444,17 @@ func short(f *fenv, shift string) string {
 // check reads the whole stored state back and compares it with the model.
 func (o *oracle) check() {
 	o.t.Helper()
-	f := o.f
+	o.checkOffers()
+	o.checkOneOpenOfferAndItsGround()
+	o.checkRosterAndCoverage()
+	if got := o.f.flexNames(); !slices.Equal(got, o.m.events) {
+		o.fail("events %v, model %v", got, o.m.events)
+	}
+}
+
+func (o *oracle) checkOffers() {
 	for _, off := range o.m.offers {
-		got, err := f.flex.GetFlexOffer(context.Background(), off.id)
+		got, err := o.f.flex.GetFlexOffer(context.Background(), off.id)
 		if err != nil {
 			o.fail("read offer: %v", err)
 		}
@@ -460,24 +470,25 @@ func (o *oracle) check() {
 			o.fail("offer %s closed_at = %q in state %s", off.id, got.ClosedAt, off.state)
 		}
 	}
-	// at most one open offer of a shift, and none whose ground is gone
-	for _, s := range o.shifts() {
-		n := 0
-		for _, off := range o.m.offers {
-			if off.shift == s && off.state == "OPEN" {
-				n++
-			}
-		}
-		if n > 1 {
-			o.fail("%d open offers on %s", n, short(f, s))
-		}
-	}
+}
+
+// checkOneOpenOfferAndItsGround holds the model to the rule: at most one open offer of a shift, and none whose ground is gone.
+func (o *oracle) checkOneOpenOfferAndItsGround() {
+	open := map[string]int{}
 	for _, off := range o.m.offers {
-		if off.state == "OPEN" && ((off.kind == "VET" && o.m.gap(off.shift) == 0) || (off.kind == "VTO" && o.m.surplus(off.shift) == 0)) {
-			o.fail("model keeps an offer open over no ground: %+v", *off)
+		if off.state != "OPEN" {
+			continue
+		}
+		open[off.shift]++
+		ground := map[string]int{"VET": o.m.gap(off.shift), "VTO": o.m.surplus(off.shift)}[off.kind]
+		if open[off.shift] > 1 || ground == 0 {
+			o.fail("model keeps an offer open on %s with %d open and a ground of %d: %+v", short(o.f, off.shift), open[off.shift], ground, *off)
 		}
 	}
-	// the roster
+}
+
+func (o *oracle) checkRosterAndCoverage() {
+	f := o.f
 	sc, err := f.svc.GetSchedule(context.Background(), ref)
 	if err != nil {
 		o.fail("read roster: %v", err)
@@ -495,16 +506,18 @@ func (o *oracle) check() {
 		if !slices.Equal(a, b) {
 			o.fail("roster of %s stored %v, model %v", short(f, s), a, b)
 		}
-		if req, ok := o.m.required[s]; ok {
-			row, err := f.store.CoverageReader().Get(context.Background(), coverage.Key{Shift: shared.ScheduledShiftId(s), Path: "PICK"})
-			if err != nil || row.Required != req || row.Published != len(b) {
-				o.fail("coverage of %s: %+v %v, model requires %d has %d", short(f, s), row, err, req, len(b))
-			}
-		}
+		o.checkCoverage(s, len(b))
 	}
-	// the events, in order
-	if got := f.flexNames(); !slices.Equal(got, o.m.events) {
-		o.fail("events %v, model %v", got, o.m.events)
+}
+
+func (o *oracle) checkCoverage(shift string, published int) {
+	req, ok := o.m.required[shift]
+	if !ok {
+		return
+	}
+	row, err := o.f.store.CoverageReader().Get(context.Background(), coverage.Key{Shift: shared.ScheduledShiftId(shift), Path: "PICK"})
+	if err != nil || row.Required != req || row.Published != published {
+		o.fail("coverage of %s: %+v %v, model requires %d has %d", short(o.f, shift), row, err, req, published)
 	}
 }
 
@@ -521,7 +534,12 @@ func TestFlexOracle(t *testing.T) {
 		}
 	}
 	t.Logf("%d sequences of %d steps: %+v", seqs, steps, st)
-	if st.vet == 0 || st.vto == 0 || st.accepted == 0 || st.filled == 0 || st.gap == 0 || st.surplus == 0 || st.cancelledShift == 0 || st.withdrawn == 0 || st.replays == 0 || st.timeOffApproved == 0 || st.timeOffRefusedApproval == 0 || st.timeOffRefused == 0 {
+	if slices.Contains(st.reached(), 0) {
 		t.Fatalf("the sequences never reached part of the state space: %+v", st)
 	}
+}
+
+// reached lists how many times the sequences reached each part of the state space the oracle must cover.
+func (s oracleStats) reached() []int {
+	return []int{s.vet, s.vto, s.accepted, s.filled, s.gap, s.surplus, s.cancelledShift, s.withdrawn, s.replays, s.timeOffApproved, s.timeOffRefusedApproval, s.timeOffRefused}
 }

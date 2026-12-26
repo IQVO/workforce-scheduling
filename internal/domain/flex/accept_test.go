@@ -16,23 +16,29 @@ func TestAcceptTakesOneHeadAndRaisesOneEventWithTheCount(t *testing.T) {
 	if err != nil || replayed {
 		t.Fatalf("accept = %v, %v", replayed, err)
 	}
-	if o.HeadsAccepted() != 1 || o.Version() != 2 || o.State() != flex.StateOpen || !o.UpdatedAt().Equal(at) || !o.Has("A1") || o.Has("A2") {
-		t.Fatalf("offer = %+v", o.Snapshot())
-	}
+	same(t, "heads accepted", o.HeadsAccepted(), 1)
+	same(t, "version", o.Version(), 2)
+	same(t, "state", o.State(), flex.StateOpen)
+	same(t, "A1 holds a head", o.Has("A1"), true)
+	same(t, "A2 holds a head", o.Has("A2"), false)
+	sameTime(t, "updated at", o.UpdatedAt(), at)
 	acc := o.Acceptances()
-	if len(acc) != 1 || acc[0].Associate != "A1" || !acc[0].At.Equal(at) {
-		t.Fatalf("acceptances = %+v", acc)
-	}
+	same(t, "acceptances", len(acc), 1)
+	same(t, "associate", acc[0].Associate, "A1")
+	sameTime(t, "accepted at", acc[0].At, at)
 	evs := o.PullEvents()
+	same(t, "events", len(evs), 1)
 	ev, ok := evs[0].(flex.FlexOfferAccepted)
-	if len(evs) != 1 || !ok || ev.EventName() != "FlexOfferAccepted" || ev.HeadsAccepted != 1 || ev.HeadsOffered != 3 || ev.Version != 2 || !ev.OccurredAt.Equal(at) {
-		t.Fatalf("events = %+v", evs)
-	}
+	same(t, "the event is FlexOfferAccepted", ok, true)
+	same(t, "event name", ev.EventName(), "FlexOfferAccepted")
+	same(t, "event heads accepted", ev.HeadsAccepted, 1)
+	same(t, "event heads offered", ev.HeadsOffered, 3)
+	same(t, "event version", ev.Version, 2)
+	sameTime(t, "event occurred at", ev.OccurredAt, at)
 	// The returned list is a copy.
 	acc[0].Associate = "X"
-	if !o.Has("A1") || o.Has("X") {
-		t.Fatal("Acceptances must return a copy")
-	}
+	same(t, "the offer still holds A1", o.Has("A1"), true)
+	same(t, "the offer holds X", o.Has("X"), false)
 }
 
 func TestTheLastHeadFillsTheOfferInASecondTransition(t *testing.T) {
@@ -45,18 +51,23 @@ func TestTheLastHeadFillsTheOfferInASecondTransition(t *testing.T) {
 	if _, err := o.Accept("A2", at); err != nil {
 		t.Fatal(err)
 	}
-	if o.State() != flex.StateFilled || o.CloseReason() != flex.CloseFilled || o.HeadsAccepted() != 2 || o.Version() != 4 || !o.ClosedAt().Equal(at) {
-		t.Fatalf("offer = %+v", o.Snapshot())
-	}
+	same(t, "state", o.State(), flex.StateFilled)
+	same(t, "close reason", o.CloseReason(), flex.CloseFilled)
+	same(t, "heads accepted", o.HeadsAccepted(), 2)
+	same(t, "version", o.Version(), 4)
+	sameTime(t, "closed at", o.ClosedAt(), at)
 	evs := o.PullEvents()
-	if len(evs) != 2 {
-		t.Fatalf("events = %+v", evs)
-	}
+	same(t, "events", len(evs), 2)
 	acc, ok1 := evs[0].(flex.FlexOfferAccepted)
 	closed, ok2 := evs[1].(flex.FlexOfferClosed)
-	if !ok1 || !ok2 || acc.Version != 3 || acc.HeadsAccepted != 2 || closed.Version != 4 || closed.HeadsAccepted != 2 || closed.Reason != flex.CloseFilled || closed.EventName() != "FlexOfferClosed" {
-		t.Fatalf("events = %+v", evs)
-	}
+	same(t, "the first event is FlexOfferAccepted", ok1, true)
+	same(t, "the second event is FlexOfferClosed", ok2, true)
+	same(t, "accepted version", acc.Version, 3)
+	same(t, "accepted heads", acc.HeadsAccepted, 2)
+	same(t, "closed version", closed.Version, 4)
+	same(t, "closed heads", closed.HeadsAccepted, 2)
+	same(t, "closed reason", closed.Reason, flex.CloseFilled)
+	same(t, "closed name", closed.EventName(), "FlexOfferClosed")
 }
 
 func TestADuplicateAcceptanceIsAReplayWhateverTheStateIs(t *testing.T) {
@@ -201,12 +212,6 @@ func TestWithdrawClosesWithTheReasonTheWindowSays(t *testing.T) {
 
 // The transitions table: every command in every state. Only OPEN moves; a command that is refused changes nothing.
 func TestTransitionsTable(t *testing.T) {
-	cov := func(o *flex.Offer) flex.Coverage {
-		if o.Kind() == flex.KindVET {
-			return flex.Coverage{Known: true, Required: 1, Published: 1} // gap closed
-		}
-		return flex.Coverage{Known: true, Required: 1, Published: 1} // surplus gone
-	}
 	states := map[flex.State]func() *flex.Offer{
 		flex.StateOpen: func() *flex.Offer { return openVET(t, 3) },
 		flex.StateFilled: func() *flex.Offer {
@@ -221,10 +226,7 @@ func TestTransitionsTable(t *testing.T) {
 		"accept":   func(o *flex.Offer) error { _, err := o.Accept("A7", now.Add(2*time.Hour)); return err },
 		"withdraw": func(o *flex.Offer) error { return o.Withdraw(now.Add(2 * time.Hour)) },
 		"stale": func(o *flex.Offer) error {
-			closed, err := o.CloseIfStale(cov(o), false, now.Add(2*time.Hour))
-			if err == nil && o.State() == flex.StateOpen && closed {
-				return errors.New("closed but still open")
-			}
+			_, err := o.CloseIfStale(flex.Coverage{Known: true, Required: 1, Published: 1}, false, now.Add(2*time.Hour)) // the gap is closed
 			return err
 		},
 	}
@@ -233,22 +235,29 @@ func TestTransitionsTable(t *testing.T) {
 			o := mk()
 			before := o.Snapshot()
 			err := run(o)
-			evs := o.PullEvents()
-			switch {
-			case state == flex.StateOpen:
-				if err != nil || len(evs) != 1 || int64(o.Version()) != before.Version+1 {
-					t.Errorf("%s from OPEN: err = %v events %d version %d", name, err, len(evs), o.Version())
-				}
-			case name == "stale":
-				// an offer that is not open is never stale: nothing happens and nothing is refused
-				if err != nil || len(evs) != 0 || o.Snapshot().Version != before.Version {
-					t.Errorf("%s from %s: err = %v events %d", name, state, err, len(evs))
-				}
-			default:
-				if !errors.Is(err, flex.ErrIllegalTransition) || len(evs) != 0 || o.Snapshot().Version != before.Version || o.State() != state {
-					t.Errorf("%s from %s: err = %v events %d", name, state, err, len(evs))
-				}
-			}
+			assertTransition(t, name, state, before, o, err)
+		}
+	}
+}
+
+// assertTransition holds one command on one state to the table: only OPEN moves, a command that is refused changes nothing, and an
+// offer that is not open is never stale, so nothing happens and nothing is refused.
+func assertTransition(t *testing.T, name string, state flex.State, before flex.Snapshot, o *flex.Offer, err error) {
+	t.Helper()
+	evs := o.PullEvents()
+	moved := o.Snapshot().Version != before.Version
+	switch {
+	case state == flex.StateOpen:
+		if err != nil || len(evs) != 1 || int64(o.Version()) != before.Version+1 {
+			t.Errorf("%s from OPEN: err = %v events %d version %d", name, err, len(evs), o.Version())
+		}
+	case name == "stale":
+		if err != nil || len(evs) != 0 || moved {
+			t.Errorf("%s from %s: err = %v events %d", name, state, err, len(evs))
+		}
+	default:
+		if !errors.Is(err, flex.ErrIllegalTransition) || len(evs) != 0 || moved || o.State() != state {
+			t.Errorf("%s from %s: err = %v events %d", name, state, err, len(evs))
 		}
 	}
 }

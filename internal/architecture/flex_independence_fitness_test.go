@@ -59,36 +59,49 @@ func flexReaches(name string, src any) ([]string, error) {
 	isFlex := strings.HasPrefix(base, "flex")
 	var found []string
 	for _, imp := range file.Imports {
-		path := strings.Trim(imp.Path.Value, "\"")
-		switch {
-		case isFlex && path == adherenceImport:
-			found = append(found, fset.Position(imp.Pos()).String()+": a flex file imports the adherence domain")
-		case !isFlex && path == flexImport && base != "schedules_commands.go" && base != "coverage_record.go":
-			found = append(found, fset.Position(imp.Pos()).String()+": imports the flex offers")
+		if msg := flexImportSmell(strings.Trim(imp.Path.Value, "\""), base, isFlex); msg != "" {
+			found = append(found, fset.Position(imp.Pos()).String()+": "+msg)
 		}
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
-		sel, ok := n.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "ports" || pkg.Name == "repository") {
-			switch {
-			case isFlex && namesAdherence(sel.Sel.Name):
-				found = append(found, fset.Position(sel.Pos()).String()+": a flex file reads "+pkg.Name+"."+sel.Sel.Name)
-			case isFlex && strings.HasPrefix(sel.Sel.Name, "Coverage") && sel.Sel.Name != "CoverageProjector":
-				// the coverage is read through the offer repository's own methods, never through the read model of the coverage
-				found = append(found, fset.Position(sel.Pos()).String()+": a flex file reads "+pkg.Name+"."+sel.Sel.Name)
-			case !isFlex && strings.HasPrefix(sel.Sel.Name, "Flex"):
-				found = append(found, fset.Position(sel.Pos()).String()+": names "+pkg.Name+"."+sel.Sel.Name)
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if msg := flexSelectorSmell(sel, isFlex); msg != "" {
+				found = append(found, fset.Position(sel.Pos()).String()+": "+msg)
 			}
-		}
-		if inner, ok := sel.X.(*ast.SelectorExpr); ok && isFlex && inner.Sel.Name == "Adherence" {
-			found = append(found, fset.Position(sel.Pos()).String()+": a flex file calls Adherence."+sel.Sel.Name)
 		}
 		return true
 	})
 	return found, nil
+}
+
+func flexImportSmell(path, base string, isFlex bool) string {
+	switch {
+	case isFlex && path == adherenceImport:
+		return "a flex file imports the adherence domain"
+	case !isFlex && path == flexImport && base != "schedules_commands.go" && base != "coverage_record.go":
+		return "imports the flex offers"
+	}
+	return ""
+}
+
+func flexSelectorSmell(sel *ast.SelectorExpr, isFlex bool) string {
+	if inner, ok := sel.X.(*ast.SelectorExpr); ok && isFlex && inner.Sel.Name == "Adherence" {
+		return "a flex file calls Adherence." + sel.Sel.Name
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || (pkg.Name != "ports" && pkg.Name != "repository") {
+		return ""
+	}
+	switch {
+	case isFlex && namesAdherence(sel.Sel.Name):
+		return "a flex file reads " + pkg.Name + "." + sel.Sel.Name
+	case isFlex && strings.HasPrefix(sel.Sel.Name, "Coverage") && sel.Sel.Name != "CoverageProjector":
+		// the coverage is read through the offer repository's own methods, never through the read model of the coverage
+		return "a flex file reads " + pkg.Name + "." + sel.Sel.Name
+	case !isFlex && strings.HasPrefix(sel.Sel.Name, "Flex"):
+		return "names " + pkg.Name + "." + sel.Sel.Name
+	}
+	return ""
 }
 
 func TestAdherenceAndTheCoverageReadModelAreNeverAnInputOfAFlexOffer(t *testing.T) {
@@ -155,29 +168,33 @@ func flexFieldSmells(src any, name string) ([]string, error) {
 	}
 	var found []string
 	ast.Inspect(file, func(n ast.Node) bool {
-		st, ok := n.(*ast.StructType)
-		if !ok {
-			return true
-		}
-		for _, f := range st.Fields.List {
-			names := []string{}
-			for _, id := range f.Names {
-				names = append(names, id.Name)
-			}
-			if f.Tag != nil {
-				names = append(names, f.Tag.Value)
-			}
-			for _, nm := range names {
-				for _, b := range flexBanned {
-					if strings.Contains(strings.ToLower(nm), b) {
-						found = append(found, name+": a field "+nm+" names "+b)
-					}
-				}
+		if st, ok := n.(*ast.StructType); ok {
+			for _, f := range st.Fields.List {
+				found = append(found, bannedNames(name, f)...)
 			}
 		}
 		return true
 	})
 	return found, nil
+}
+
+// bannedNames returns one finding for each banned word that a field's names or its tag hold.
+func bannedNames(file string, f *ast.Field) []string {
+	var names, found []string
+	for _, id := range f.Names {
+		names = append(names, id.Name)
+	}
+	if f.Tag != nil {
+		names = append(names, f.Tag.Value)
+	}
+	for _, nm := range names {
+		for _, b := range flexBanned {
+			if strings.Contains(strings.ToLower(nm), b) {
+				found = append(found, file+": a field "+nm+" names "+b)
+			}
+		}
+	}
+	return found
 }
 
 // No wage, cost, performance or adherence field exists anywhere in the flex offers: the domain package, the views, the

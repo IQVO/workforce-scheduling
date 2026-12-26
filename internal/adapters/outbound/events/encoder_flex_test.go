@@ -3,6 +3,7 @@ package events_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,40 +80,49 @@ func TestFlexOfferPayloadsHaveExactlyTheDocumentedFields(t *testing.T) {
 	evs := flexRaised(t)
 	common := []string{"site", "flex_offer_id", "scheduled_shift_id", "path", "kind", "heads_offered", "heads_accepted", "version", "occurred_at"}
 	for i, wantExtra := range []string{"", "", "", "reason"} {
-		m, err := fixedEncoder().Encode(context.Background(), evs[i])
-		check(t, err)
-		var env struct {
-			Data map[string]any `json:"data"`
-		}
-		check(t, json.Unmarshal(m.Value, &env))
-		want := append([]string(nil), common...)
+		data := flexData(t, evs[i])
+		want := slices.Clone(common)
 		if wantExtra != "" {
 			want = append(want, wantExtra)
 		}
-		if len(env.Data) != len(want) {
-			t.Fatalf("event %d: data = %v", i, env.Data)
+		if len(data) != len(want) {
+			t.Fatalf("event %d: data = %v", i, data)
 		}
 		for _, k := range want {
-			if _, ok := env.Data[k]; !ok {
-				t.Errorf("event %d: no %q in %v", i, k, env.Data)
+			if _, ok := data[k]; !ok {
+				t.Errorf("event %d: no %q in %v", i, k, data)
 			}
 		}
-		for k := range env.Data {
-			for _, banned := range []string{"associate", "wage", "cost", "score", "performance", "pay"} {
-				if strings.Contains(k, banned) {
-					t.Errorf("event %d: field %q", i, k)
-				}
-			}
+		assertNoBannedField(t, i, data)
+	}
+	data := flexData(t, evs[3])
+	for k, want := range map[string]any{"reason": "FILLED", "heads_accepted": float64(2), "heads_offered": float64(2), "version": float64(4), "kind": "VET"} {
+		if data[k] != want {
+			t.Errorf("%s = %v, want %v in %v", k, data[k], want, data)
 		}
 	}
-	m, err := fixedEncoder().Encode(context.Background(), evs[3])
+}
+
+// flexData encodes the event and returns the data of its envelope.
+func flexData(t *testing.T, ev calendar.Event) map[string]any {
+	t.Helper()
+	m, err := fixedEncoder().Encode(context.Background(), ev)
 	check(t, err)
 	var env struct {
 		Data map[string]any `json:"data"`
 	}
 	check(t, json.Unmarshal(m.Value, &env))
-	if env.Data["reason"] != "FILLED" || env.Data["heads_accepted"] != float64(2) || env.Data["heads_offered"] != float64(2) || env.Data["version"] != float64(4) || env.Data["kind"] != "VET" {
-		t.Fatalf("data = %v", env.Data)
+	return env.Data
+}
+
+func assertNoBannedField(t *testing.T, i int, data map[string]any) {
+	t.Helper()
+	for k := range data {
+		for _, banned := range []string{"associate", "wage", "cost", "score", "performance", "pay"} {
+			if strings.Contains(k, banned) {
+				t.Errorf("event %d: field %q", i, k)
+			}
+		}
 	}
 }
 
@@ -133,7 +143,7 @@ func TestAFlexOfferEventOfAnInvalidKeyIsRefused(t *testing.T) {
 		if _, err := fixedEncoder().Encode(context.Background(), closed); err == nil {
 			t.Errorf("%s: a closure was encoded", name)
 		}
-		var accepted calendar.Event = flex.FlexOfferAccepted{Header: ev.Header}
+		var accepted calendar.Event = flex.FlexOfferAccepted(ev)
 		if _, err := fixedEncoder().Encode(context.Background(), accepted); err == nil {
 			t.Errorf("%s: an acceptance was encoded", name)
 		}

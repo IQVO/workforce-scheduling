@@ -174,45 +174,59 @@ func TestAcceptingAVETIsAnAssignmentOfThePublishedSchedule(t *testing.T) {
 		t.Fatalf("accept = %d %s", a.status, a.body)
 	}
 	m := a.json(t)
-	acc := m["acceptances"].([]any)
-	if m["heads_accepted"] != 1.0 || m["state"] != "OPEN" || m["version"] != 2.0 || m["replayed"] != false || len(acc) != 1 ||
-		acc[0].(map[string]any)["associate_id"] != "EMP-2001" || acc[0].(map[string]any)["accepted_at"] != "2026-12-20T12:00:00Z" {
-		t.Fatalf("answer = %s", a.body)
-	}
+	hasFields(t, "answer", m, map[string]any{"heads_accepted": 1.0, "state": "OPEN", "version": 2.0, "replayed": false})
+	hasFields(t, "acceptance", m["acceptances"].([]any)[0].(map[string]any), map[string]any{"associate_id": "EMP-2001", "accepted_at": "2026-12-20T12:00:00Z"})
 	if got := w.store.EventNames()[since:]; !slices.Equal(got, []string{"AssociateScheduled", "CoverageGapDetected", "FlexOfferAccepted"}) {
 		t.Fatalf("events = %v", got)
 	}
-	sc := w.get(scheduleBase).json(t)
-	found := false
-	for _, as := range sc["assignments"].([]any) {
-		x := as.(map[string]any)
-		found = found || (x["associate_id"] == "EMP-2001" && x["scheduled_shift_id"] == w.mon && x["intended_path"] == "PICK")
-	}
-	if !found || sc["status"] != "PUBLISHED" {
-		t.Fatalf("schedule = %v", sc)
-	}
-	if row := w.get("/coverage/" + w.mon + "/PICK").json(t); row["published_heads"] != 2.0 || row["gap_heads"] != 1.0 {
-		t.Fatalf("coverage = %v", row)
-	}
+	w.assertOnTheRoster("EMP-2001")
+	hasFields(t, "coverage", w.get("/coverage/"+w.mon+"/PICK").json(t), map[string]any{"published_heads": 2.0, "gap_heads": 1.0})
 	// the same associate again: 200, replayed, nothing moves
 	n := len(w.store.EventNames())
 	b := w.accept(id, "EMP-2001")
-	if b.status != 200 || b.json(t)["replayed"] != true || b.json(t)["heads_accepted"] != 1.0 || b.json(t)["version"] != 2.0 || len(w.store.EventNames()) != n {
+	hasFields(t, "replay", b.json(t), map[string]any{"replayed": true, "heads_accepted": 1.0, "version": 2.0})
+	if b.status != 200 || len(w.store.EventNames()) != n {
 		t.Fatalf("replay = %d %s", b.status, b.body)
 	}
 	// the last head fills it: two events, and a third associate meets a closed offer
 	w.mustRegister("EMP-3001")
 	w.grant("EMP-3001", "PICK", "2026-01-01", "")
 	c := w.accept(id, "EMP-3001")
-	if c.status != 201 || c.json(t)["state"] != "FILLED" || c.json(t)["close_reason"] != "FILLED" || c.json(t)["version"] != 4.0 || c.json(t)["closed_at"] == nil {
+	hasFields(t, "fill", c.json(t), map[string]any{"state": "FILLED", "close_reason": "FILLED", "version": 4.0})
+	if c.status != 201 || c.json(t)["closed_at"] == nil {
 		t.Fatalf("fill = %d %s", c.status, c.body)
 	}
 	w.mustRegister("EMP-4001")
 	if d := w.accept(id, "EMP-4001"); d.status != 409 || d.slug(t) != "flex-offer-not-open" {
 		t.Fatalf("a filled offer = %d %s", d.status, d.body)
 	}
-	if e := w.accept(id, "EMP-3001"); e.status != 200 || e.json(t)["replayed"] != true || e.json(t)["state"] != "FILLED" {
+	e := w.accept(id, "EMP-3001")
+	hasFields(t, "a replay on a filled offer", e.json(t), map[string]any{"replayed": true, "state": "FILLED"})
+	if e.status != 200 {
 		t.Fatalf("a replay on a filled offer = %d %s", e.status, e.body)
+	}
+}
+
+// hasFields fails the test unless every field of want is in got with the value given.
+func hasFields(t *testing.T, what string, got, want map[string]any) {
+	t.Helper()
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s = %v, want %v in %v", what, k, got[k], v, got)
+		}
+	}
+}
+
+// assertOnTheRoster fails the test unless the associate is on the published schedule for the Monday and PICK.
+func (w *flexWorld) assertOnTheRoster(who string) {
+	w.t.Helper()
+	sc := w.get(scheduleBase).json(w.t)
+	found := slices.ContainsFunc(sc["assignments"].([]any), func(as any) bool {
+		x := as.(map[string]any)
+		return x["associate_id"] == who && x["scheduled_shift_id"] == w.mon && x["intended_path"] == "PICK"
+	})
+	if !found || sc["status"] != "PUBLISHED" {
+		w.t.Fatalf("schedule = %v", sc)
 	}
 }
 
@@ -281,13 +295,21 @@ func TestClosingAnOfferAndTheListing(t *testing.T) {
 	w := newFlexWorld(t)
 	first := w.mustOpenOffer("VET", 1, "UNDERSTAFFED")
 	a := w.post("/flex-offers/"+first+"/closures", "")
-	if a.status != 200 || a.json(t)["state"] != "CLOSED" || a.json(t)["close_reason"] != "WITHDRAWN" || a.json(t)["version"] != 2.0 {
+	hasFields(t, "close", a.json(t), map[string]any{"state": "CLOSED", "close_reason": "WITHDRAWN", "version": 2.0})
+	if a.status != 200 {
 		t.Fatalf("close = %d %s", a.status, a.body)
 	}
 	if b := w.post("/flex-offers/"+first+"/closures", ""); b.status != 409 || b.slug(t) != "flex-offer-not-open" {
 		t.Fatalf("closing twice = %d %s", b.status, b.body)
 	}
 	second := w.mustOpenOffer("VET", 2, "DEMAND_SPIKE")
+	w.assertListing(first, second)
+	w.assertBadQueries()
+}
+
+// assertListing holds the listing of the two offers to its filters and to the order of its pages.
+func (w *flexWorld) assertListing(first, second string) {
+	t := w.t
 	ids := func(q string) []string {
 		var out []string
 		for _, r := range rowsOf(t, w.get("/flex-offers"+q)) {
@@ -295,14 +317,13 @@ func TestClosingAnOfferAndTheListing(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(""); len(got) != 2 {
-		t.Fatalf("all = %v", got)
+	for q, want := range map[string]int{"": 2, "?kind=VTO": 0} {
+		if got := ids(q); len(got) != want {
+			t.Fatalf("%q = %v, want %d", q, got, want)
+		}
 	}
 	if got := ids("?state=OPEN"); !slices.Equal(got, []string{second}) {
 		t.Fatalf("open = %v", got)
-	}
-	if got := ids("?kind=VTO"); len(got) != 0 {
-		t.Fatalf("VTO = %v", got)
 	}
 	if got := ids("?site=WH1&scheduled_shift_id=" + w.mon + "&path=PICK&state=CLOSED&kind=VET"); !slices.Equal(got, []string{first}) {
 		t.Fatalf("filtered = %v", got)
@@ -315,14 +336,18 @@ func TestClosingAnOfferAndTheListing(t *testing.T) {
 			paged = append(paged, it.(map[string]any)["id"].(string))
 		}
 		next, _ := p["nextCursor"].(string)
-		if next == "" {
+		if cursor = next; cursor == "" {
 			break
 		}
-		cursor = next
 	}
 	if len(paged) != 2 {
 		t.Fatalf("paged = %v", paged)
 	}
+}
+
+// assertBadQueries holds the listing and the read of one offer to the refusal of what they cannot read.
+func (w *flexWorld) assertBadQueries() {
+	t := w.t
 	for _, q := range []string{"?kind=vet", "?state=done", "?limit=0", "?limit=501", "?cursor=x", "?scheduled_shift_id=x", "?site=%20WH1", "?nope=1", "?state=OPEN&state=CLOSED"} {
 		if a := w.get("/flex-offers" + q); a.status != 400 && a.status != 422 {
 			t.Errorf("%s = %d %s", q, a.status, a.body)

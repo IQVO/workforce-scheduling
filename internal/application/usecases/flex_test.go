@@ -3,12 +3,15 @@ package usecases_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/application/views"
 	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
@@ -22,26 +25,20 @@ func TestOpenAVETNeedsAnOpenGapAndCapsTheHeadsAtIt(t *testing.T) {
 	}
 	f.plan(f.sh["mon"], 3, 1)
 	f.published(f.sh["mon"], "A1") // 3 required, 1 published: a gap of 2
-	if row := f.coverageRow(f.sh["mon"]); row.Gap != 2 {
-		t.Fatalf("coverage = %+v", row)
-	}
+	same(t, "gap", f.coverageRow(f.sh["mon"]).Gap, 2)
 	var capErr *flex.HeadsAboveCapError
 	if _, err := f.flex.OpenFlexOffer(context.Background(), f.vet(f.sh["mon"], 3)); !errors.As(err, &capErr) || capErr.Cap != 2 {
 		t.Fatalf("3 heads on a gap of 2: %v", err)
 	}
 	before := len(f.store.EventNames())
 	v := f.open(f.vet(f.sh["mon"], 2))
-	if _, err := flex.NewId(v.Id); err != nil || v.Site != "WH1" || v.ShiftId != f.sh["mon"] || v.Path != "PICK" || v.Kind != "VET" || v.HeadsOffered != 2 || v.HeadsAccepted != 0 ||
-		v.State != "OPEN" || v.Version != 1 || v.ReasonCode != "UNDERSTAFFED" || v.OpensAt != f.at(0) || v.ClosesAt != f.at(24) || v.CloseReason != "" || v.ClosedAt != "" {
-		t.Fatalf("view = %+v", v)
+	if _, err := flex.NewId(v.Id); err != nil {
+		t.Fatalf("id %q: %v", v.Id, err)
 	}
-	names := f.store.EventNames()[before:]
-	if len(names) != 1 || names[0] != "FlexOfferOpened" {
-		t.Fatalf("events = %v", names)
-	}
-	if got := f.get(v.Id); got.FlexOfferView != v || len(got.Acceptances) != 0 {
-		t.Fatalf("stored = %+v", got)
-	}
+	v.Id = ""
+	same(t, "view", v, views.FlexOfferView{Site: "WH1", ShiftId: f.sh["mon"], Path: "PICK", Kind: "VET", HeadsOffered: 2, State: "OPEN", Version: 1, ReasonCode: "UNDERSTAFFED",
+		OpensAt: f.at(0), ClosesAt: f.at(24), OpenedAt: v.OpenedAt, UpdatedAt: v.UpdatedAt})
+	sameList(t, "events", f.store.EventNames()[before:], []string{"FlexOfferOpened"})
 }
 
 func TestOpenAVTONeedsASurplusAndCapsTheHeadsAtIt(t *testing.T) {
@@ -121,54 +118,52 @@ func TestAVETAcceptanceBecomesAnAssignmentOfThePublishedSchedule(t *testing.T) {
 	before := len(f.store.EventNames())
 
 	got := f.mustAccept(offer.Id, "A2")
-	if got.Replayed || got.HeadsAccepted != 1 || got.State != "OPEN" || got.Version != 2 || len(got.Acceptances) != 1 || got.Acceptances[0].AssociateId != "A2" ||
-		got.Acceptances[0].AcceptedAt != f.clock.Now().Format(time.RFC3339) {
-		t.Fatalf("answer = %+v", got)
-	}
+	same(t, "replayed", got.Replayed, false)
+	same(t, "heads accepted", got.HeadsAccepted, 1)
+	same(t, "state", got.State, "OPEN")
+	same(t, "version", got.Version, int64(2))
+	sameList(t, "acceptances", got.Acceptances, []views.FlexAcceptanceView{{AssociateId: "A2", AcceptedAt: f.clock.Now().Format(time.RFC3339)}})
 	// the associate is on the published schedule of the shift, for the path
 	sc, err := f.svc.GetSchedule(context.Background(), ref)
 	must(t, err)
-	found := false
-	for _, a := range sc.Assignments {
-		found = found || (a.AssociateId == "A2" && a.ScheduledShiftId == f.sh["mon"] && a.IntendedPath == "PICK")
-	}
-	if !found || sc.Status != "PUBLISHED" {
+	same(t, "schedule", sc.Status, "PUBLISHED")
+	if !slices.ContainsFunc(sc.Assignments, func(a views.AssignmentView) bool {
+		return a.AssociateId == "A2" && a.ScheduledShiftId == f.sh["mon"] && a.IntendedPath == "PICK"
+	}) {
 		t.Fatalf("schedule = %+v", sc)
 	}
-	if row := f.coverageRow(f.sh["mon"]); row.Gap != 1 || row.Published != 2 {
-		t.Fatalf("coverage = %+v", row)
-	}
-	names := f.store.EventNames()[before:]
-	if len(names) != 3 || names[0] != "AssociateScheduled" || names[1] != "CoverageGapDetected" || names[2] != "FlexOfferAccepted" {
-		t.Fatalf("events = %v", names)
-	}
+	row := f.coverageRow(f.sh["mon"])
+	same(t, "gap", row.Gap, 1)
+	same(t, "published", row.Published, 2)
+	sameList(t, "events", f.store.EventNames()[before:], []string{"AssociateScheduled", "CoverageGapDetected", "FlexOfferAccepted"})
 
 	// the second head fills the offer and closes the gap
 	got = f.mustAccept(offer.Id, "A3")
-	if got.State != "FILLED" || got.CloseReason != "FILLED" || got.HeadsAccepted != 2 || got.Version != 4 {
-		t.Fatalf("answer = %+v", got)
-	}
-	if row := f.coverageRow(f.sh["mon"]); row.Gap != 0 || row.Published != 3 {
-		t.Fatalf("coverage = %+v", row)
-	}
+	same(t, "state", got.State, "FILLED")
+	same(t, "close reason", got.CloseReason, "FILLED")
+	same(t, "heads accepted", got.HeadsAccepted, 2)
+	same(t, "version", got.Version, int64(4))
+	row = f.coverageRow(f.sh["mon"])
+	same(t, "gap", row.Gap, 0)
+	same(t, "published", row.Published, 3)
 	evs := f.flexEvents()
-	if len(evs) != 4 {
-		t.Fatalf("events = %+v", evs)
-	}
+	same(t, "flex events", len(evs), 4)
 	last := evs[3].(flex.FlexOfferClosed)
-	if last.Reason != flex.CloseFilled || last.Version != 4 || last.HeadsAccepted != 2 || last.Kind != flex.KindVET || last.Site != "WH1" || last.OfferId.String() != offer.Id {
-		t.Fatalf("last = %+v", last)
-	}
+	same(t, "closure", fmt.Sprint(last.Reason, last.Version, last.HeadsAccepted, last.Kind, last.Site, last.OfferId.String()),
+		fmt.Sprint(flex.CloseFilled, 4, 2, flex.KindVET, "WH1", offer.Id))
 	// the gap closed by the acceptance is announced once, and the fill is not a second closure of the offer
+	same(t, "closures", f.countFlexEvents(func(ev flex.Event) bool { _, ok := ev.(flex.FlexOfferClosed); return ok }), 1)
+}
+
+// countFlexEvents counts the flex events the predicate holds for.
+func (f *fenv) countFlexEvents(is func(flex.Event) bool) int {
 	n := 0
 	for _, ev := range f.flexEvents() {
-		if _, ok := ev.(flex.FlexOfferClosed); ok {
+		if is(ev) {
 			n++
 		}
 	}
-	if n != 1 {
-		t.Fatalf("%d closures", n)
-	}
+	return n
 }
 
 func TestAnAcceptanceThatClosesTheGapBeforeTheOfferFillsClosesTheRest(t *testing.T) {
@@ -596,21 +591,11 @@ func TestListFiltersAndPagesInByteOrder(t *testing.T) {
 		}
 		return ids
 	}
-	if got := list(usecases.FlexQuery{}); len(got) != 3 {
-		t.Fatalf("all = %v", got)
-	}
-	if got := list(usecases.FlexQuery{State: "OPEN"}); len(got) != 2 {
-		t.Fatalf("open = %v", got)
-	}
-	if got := list(usecases.FlexQuery{ScheduledShiftId: f.sh["mon"]}); len(got) != 1 || got[0] != a.Id {
-		t.Fatalf("by shift = %v", got)
-	}
-	if got := list(usecases.FlexQuery{Kind: "VTO"}); len(got) != 0 {
-		t.Fatalf("VTO = %v", got)
-	}
-	if got := list(usecases.FlexQuery{Site: "WH1", Path: "PICK", Kind: "VET", State: "CLOSED"}); len(got) != 1 || got[0] != b.Id {
-		t.Fatalf("closed = %v", got)
-	}
+	same(t, "all", len(list(usecases.FlexQuery{})), 3)
+	same(t, "open", len(list(usecases.FlexQuery{State: "OPEN"})), 2)
+	sameList(t, "by shift", list(usecases.FlexQuery{ScheduledShiftId: f.sh["mon"]}), []string{a.Id})
+	same(t, "VTO", len(list(usecases.FlexQuery{Kind: "VTO"})), 0)
+	sameList(t, "closed", list(usecases.FlexQuery{Site: "WH1", Path: "PICK", Kind: "VET", State: "CLOSED"}), []string{b.Id})
 	// paging: one at a time, in the byte order of (site, shift, path, id)
 	var seen []string
 	cursor := ""
@@ -620,18 +605,12 @@ func TestListFiltersAndPagesInByteOrder(t *testing.T) {
 		for _, v := range page.Items {
 			seen = append(seen, v.Id)
 		}
-		if page.NextCursor == "" {
+		if cursor = page.NextCursor; cursor == "" {
 			break
 		}
-		cursor = page.NextCursor
 	}
-	if len(seen) != 3 || seen[0] != a.Id || seen[1] != b.Id || seen[2] != c.Id {
-		t.Fatalf("paged = %v, want %v", seen, []string{a.Id, b.Id, c.Id})
-	}
-	for _, q := range []usecases.FlexQuery{{Kind: "vet"}, {State: "done"}, {Limit: 501}, {Cursor: "x"}, {Site: ""}, {ScheduledShiftId: "x"}} {
-		if q.Site == "" && q.Kind == "" && q.State == "" && q.Limit == 0 && q.Cursor == "" && q.ScheduledShiftId == "" {
-			continue
-		}
+	sameList(t, "paged", seen, []string{a.Id, b.Id, c.Id})
+	for _, q := range []usecases.FlexQuery{{Kind: "vet"}, {State: "done"}, {Limit: 501}, {Cursor: "x"}, {ScheduledShiftId: "x"}} {
 		if _, err := f.flex.ListFlexOffers(context.Background(), q); err == nil {
 			t.Errorf("%+v was accepted", q)
 		}

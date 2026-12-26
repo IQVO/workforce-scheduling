@@ -3,10 +3,12 @@
 package postgres_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
@@ -200,6 +202,13 @@ func TestOneOpenFlexOfferPerShiftAndPathAndOneHeadPerAssociate(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	assertHeadConstraints(t, ctx, conn, constraintOf)
+}
+
+// assertHeadConstraints holds the table of the heads to its keys and checks: one head for each associate, one for each position, a
+// position of 1 to 100, and the heads go with the offer.
+func assertHeadConstraints(t *testing.T, ctx context.Context, conn *pgx.Conn, constraintOf func(error) string) {
+	t.Helper()
 	const offer = "'0194f3c2-7b1a-7c3e-8a5f-000000000001'"
 	ins := func(who string, pos int) error {
 		_, err := conn.Exec(ctx, fmt.Sprintf(`INSERT INTO flex_offer_acceptances (flex_offer_id, associate_id, accepted_at, position) VALUES (%s, %s, '2026-12-26 10:00+00', %d)`, offer, who, pos))

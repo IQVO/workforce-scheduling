@@ -57,21 +57,7 @@ func (w *world) assertFlex(list string) error {
 }
 
 func registerFlexOffers(sc *godog.ScenarioContext, w *world) {
-	sc.Step(`^a (VET|VTO) of (\d+) heads? for "([^"]*)" on the "([^"]*)" shift of "([^"]*)" is opened$`, func(kind string, heads int, path, code, date string) error {
-		shift, err := w.shiftOf(code, date)
-		if err != nil {
-			return err
-		}
-		reason := map[string]string{"VET": "UNDERSTAFFED", "VTO": "OVERSTAFFED"}[kind]
-		a := w.freshKey("POST", "/sites/WH1/flex-offers", jsonBody(map[string]any{
-			"scheduled_shift_id": shift, "path": path, "kind": kind, "heads_offered": heads,
-			"opens_at": "2026-12-20T12:00:00Z", "closes_at": "2026-12-21T12:00:00Z", "reason_code": reason,
-		}))
-		if id, ok := w.object()["id"].(string); ok && a.status == http.StatusCreated {
-			w.flexState().id = id
-		}
-		return nil
-	})
+	sc.Step(`^a (VET|VTO) of (\d+) heads? for "([^"]*)" on the "([^"]*)" shift of "([^"]*)" is opened$`, w.openFlexOffer)
 	sc.Step(`^"([^"]*)" accepts the flex offer$`, func(who string) error {
 		w.freshKey("POST", "/flex-offers/"+w.flexState().id+"/acceptances", jsonBody(map[string]string{"associate_id": who}))
 		return nil
@@ -80,50 +66,73 @@ func registerFlexOffers(sc *godog.ScenarioContext, w *world) {
 		w.freshKey("POST", "/flex-offers/"+w.flexState().id+"/closures", "")
 		return nil
 	})
-	sc.Step(`^the flex offer is (OPEN|FILLED|CLOSED) with (\d+) of (\d+) heads at version (\d+)$`, func(state string, taken, offered, version int) error {
-		got, err := w.readFlex()
-		if err != nil {
-			return err
-		}
-		if got["state"] != state || got["heads_accepted"] != float64(taken) || got["heads_offered"] != float64(offered) || got["version"] != float64(version) {
-			return fmt.Errorf("the offer is %v with %v of %v heads at version %v, want %s with %d of %d at %d", got["state"], got["heads_accepted"], got["heads_offered"], got["version"], state, taken, offered, version)
-		}
-		return nil
-	})
+	sc.Step(`^the flex offer is (OPEN|FILLED|CLOSED) with (\d+) of (\d+) heads at version (\d+)$`, w.assertFlexOffer)
 	sc.Step(`^the flex offer announcements are "([^"]*)"$`, w.assertFlex)
 	sc.Step(`^no flex offer announcement besides "FlexOfferOpened" was made$`, func() error { return w.assertFlex("FlexOfferOpened") })
-	sc.Step(`^the last flex offer announcement closes the offer with "([^"]*)" at version (\d+)$`, func(reason string, version int) error {
-		evs, err := w.flexEvents()
-		if err != nil || len(evs) == 0 {
-			return fmt.Errorf("no flex offer announcement: %v", err)
+	sc.Step(`^the last flex offer announcement closes the offer with "([^"]*)" at version (\d+)$`, w.assertFlexClosure)
+	sc.Step(`^"([^"]*)" is not on the "([^"]*)" shift of "([^"]*)"$`, w.assertNotOnShift)
+}
+
+func (w *world) openFlexOffer(kind string, heads int, path, code, date string) error {
+	shift, err := w.shiftOf(code, date)
+	if err != nil {
+		return err
+	}
+	reason := map[string]string{"VET": "UNDERSTAFFED", "VTO": "OVERSTAFFED"}[kind]
+	a := w.freshKey("POST", "/sites/WH1/flex-offers", jsonBody(map[string]any{
+		"scheduled_shift_id": shift, "path": path, "kind": kind, "heads_offered": heads,
+		"opens_at": "2026-12-20T12:00:00Z", "closes_at": "2026-12-21T12:00:00Z", "reason_code": reason,
+	}))
+	if id, ok := w.object()["id"].(string); ok && a.status == http.StatusCreated {
+		w.flexState().id = id
+	}
+	return nil
+}
+
+func (w *world) assertFlexOffer(state string, taken, offered, version int) error {
+	got, err := w.readFlex()
+	if err != nil {
+		return err
+	}
+	have := fmt.Sprint(got["state"], got["heads_accepted"], got["heads_offered"], got["version"])
+	if want := fmt.Sprint(state, float64(taken), float64(offered), float64(version)); have != want {
+		return fmt.Errorf("the offer is (state, taken, offered, version) %s, want %s", have, want)
+	}
+	return nil
+}
+
+func (w *world) assertFlexClosure(reason string, version int) error {
+	evs, err := w.flexEvents()
+	if err != nil || len(evs) == 0 {
+		return fmt.Errorf("no flex offer announcement: %v", err)
+	}
+	last := evs[len(evs)-1]
+	d := last["data"].(map[string]any)
+	have := fmt.Sprint(last["name"], d["reason"], d["version"], d["flex_offer_id"])
+	if want := fmt.Sprint("FlexOfferClosed", reason, float64(version), w.flexState().id); have != want {
+		return fmt.Errorf("the last announcement is %v, want %s", last, want)
+	}
+	for k := range d {
+		if strings.Contains(k, "associate") {
+			return fmt.Errorf("the announcement names an associate: %v", d)
 		}
-		last := evs[len(evs)-1]
-		d := last["data"].(map[string]any)
-		if last["name"] != "FlexOfferClosed" || d["reason"] != reason || d["version"] != float64(version) || d["flex_offer_id"] != w.flexState().id {
-			return fmt.Errorf("the last announcement is %v, want FlexOfferClosed with %s at version %d", last, reason, version)
+	}
+	return nil
+}
+
+func (w *world) assertNotOnShift(who, code, date string) error {
+	shift, err := w.shiftOf(code, date)
+	if err != nil {
+		return err
+	}
+	got, err := w.readRoster()
+	if err != nil {
+		return err
+	}
+	for _, a := range got["assignments"].([]any) {
+		if m := a.(map[string]any); m["associate_id"] == who && m["scheduled_shift_id"] == shift {
+			return fmt.Errorf("%s is on the shift: %v", who, m)
 		}
-		for k := range d {
-			if strings.Contains(k, "associate") {
-				return fmt.Errorf("the announcement names an associate: %v", d)
-			}
-		}
-		return nil
-	})
-	sc.Step(`^"([^"]*)" is not on the "([^"]*)" shift of "([^"]*)"$`, func(who, code, date string) error {
-		shift, err := w.shiftOf(code, date)
-		if err != nil {
-			return err
-		}
-		got, err := w.readRoster()
-		if err != nil {
-			return err
-		}
-		for _, a := range got["assignments"].([]any) {
-			m := a.(map[string]any)
-			if m["associate_id"] == who && m["scheduled_shift_id"] == shift {
-				return fmt.Errorf("%s is on the shift: %v", who, m)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }

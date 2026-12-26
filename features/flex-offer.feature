@@ -19,7 +19,7 @@ Feature: Flex offers fill a coverage gap with extra time and free a surplus with
     And the "DAY" shift of "2026-12-28" is scheduled
     And the roster of "WH1" from "2026-12-21" to "2027-01-17" is opened
 
-  Scenario: A VET fills the gap and fills itself with the last head
+  Scenario: A VET fills a gap and fills itself with the last head
     Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
     And "A100" is assigned to the "DAY" shift of "2026-12-28" for the path "PICK"
     And the roster is published
@@ -48,7 +48,7 @@ Feature: Flex offers fill a coverage gap with extra time and free a surplus with
     And the coverage of the "DAY" shift of "2026-12-28" for "PICK" requires 1, has 1 published and 0 in draft, and is short by 0
     And the roster announcements are "SchedulePublished, AssociateScheduled, AssociateScheduled, AssociateUnscheduled"
 
-  Scenario: A refused acceptance leaves the offer where it was
+  Scenario: A refused acceptance leaves the offer unchanged
     Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
     And the roster is published
     And a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened
@@ -60,7 +60,7 @@ Feature: Flex offers fill a coverage gap with extra time and free a surplus with
     And the flex offer is OPEN with 0 of 2 heads at version 1
     And the flex offer announcements are "FlexOfferOpened"
 
-  Scenario: Approved time off blocks an acceptance
+  Scenario: Time off blocks an acceptance
     Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
     And the roster is published
     And a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened
@@ -72,7 +72,7 @@ Feature: Flex offers fill a coverage gap with extra time and free a surplus with
     When "A300" accepts the flex offer
     Then the answer is 201
 
-  Scenario: Two associates race for the last head and one wins
+  Scenario: Two associates race for the last head: one wins
     Given a labour plan requires 2 heads of "PICK" on the "DAY" shift of "2026-12-28"
     And the roster is published
     And a VET of 1 head for "PICK" on the "DAY" shift of "2026-12-28" is opened
@@ -102,7 +102,7 @@ Feature: Flex offers fill a coverage gap with extra time and free a surplus with
     Then the answer is 409 "associate-not-scheduled"
     And the flex offer is OPEN with 0 of 1 heads at version 1
 
-  Scenario: A closed offer refuses and a withdrawal is announced once
+  Scenario: A closed offer refuses
     Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
     And the roster is published
     And a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened

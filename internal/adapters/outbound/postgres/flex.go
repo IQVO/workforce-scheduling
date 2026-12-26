@@ -39,32 +39,48 @@ func (r *FlexOfferRepo) Save(ctx context.Context, o *flex.Offer, expectedVersion
 	snap := o.Snapshot()
 	q := queryFor(ctx, r.pool)
 	stored := 0
+	var err error
 	if expectedVersion == 0 {
-		tag, err := q.Exec(ctx, `INSERT INTO flex_offers (`+flexInsertColumns+`) VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-			ON CONFLICT (id) DO NOTHING`,
-			snap.Id, snap.Site, snap.ShiftId, snap.Path, snap.Kind, snap.Heads, len(snap.Acceptances), snap.Opens, snap.Closes, snap.Reason, snap.State,
-			closeText(snap.CloseReason), snap.Version, snap.OpenedAt, stamp(snap.ClosedAt), snap.UpdatedAt)
-		if err != nil {
-			return flexSaveError(err, "insert", snap.Id)
-		}
-		if tag.RowsAffected() == 0 {
-			return flex.ErrConcurrentUpdate
-		}
+		err = r.insert(ctx, q, snap)
 	} else {
-		// The old count of heads is read in the statement that updates, as the row it replaces: the heads beyond it are the new ones.
-		err := q.QueryRow(ctx, `WITH old AS (SELECT heads_accepted FROM flex_offers WHERE id = $1::uuid AND version = $8 FOR UPDATE),
-			upd AS (UPDATE flex_offers SET heads_accepted = $2, state = $3, close_reason = $4, version = $5, closed_at = $6, updated_at = $7
-				WHERE id = $1::uuid AND version = $8 RETURNING 1)
-			SELECT old.heads_accepted FROM old, upd`,
-			snap.Id, len(snap.Acceptances), snap.State, closeText(snap.CloseReason), snap.Version, stamp(snap.ClosedAt), snap.UpdatedAt, expectedVersion).Scan(&stored)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return flex.ErrConcurrentUpdate
-		}
-		if err != nil {
-			return flexSaveError(err, "update", snap.Id)
-		}
+		stored, err = r.update(ctx, q, snap, expectedVersion)
+	}
+	if err != nil {
+		return err
 	}
 	return r.addAcceptances(ctx, q, snap, stored)
+}
+
+func (r *FlexOfferRepo) insert(ctx context.Context, q querier, snap flex.Snapshot) error {
+	tag, err := q.Exec(ctx, `INSERT INTO flex_offers (`+flexInsertColumns+`) VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		ON CONFLICT (id) DO NOTHING`,
+		snap.Id, snap.Site, snap.ShiftId, snap.Path, snap.Kind, snap.Heads, len(snap.Acceptances), snap.Opens, snap.Closes, snap.Reason, snap.State,
+		closeText(snap.CloseReason), snap.Version, snap.OpenedAt, stamp(snap.ClosedAt), snap.UpdatedAt)
+	if err != nil {
+		return flexSaveError(err, "insert", snap.Id)
+	}
+	if tag.RowsAffected() == 0 {
+		return flex.ErrConcurrentUpdate
+	}
+	return nil
+}
+
+// update replaces the row still holding expectedVersion and returns how many heads it held. The old count of heads is read in the
+// statement that updates, as the row it replaces: the heads beyond it are the new ones.
+func (r *FlexOfferRepo) update(ctx context.Context, q querier, snap flex.Snapshot, expectedVersion int64) (int, error) {
+	var stored int
+	err := q.QueryRow(ctx, `WITH old AS (SELECT heads_accepted FROM flex_offers WHERE id = $1::uuid AND version = $8 FOR UPDATE),
+		upd AS (UPDATE flex_offers SET heads_accepted = $2, state = $3, close_reason = $4, version = $5, closed_at = $6, updated_at = $7
+			WHERE id = $1::uuid AND version = $8 RETURNING 1)
+		SELECT old.heads_accepted FROM old, upd`,
+		snap.Id, len(snap.Acceptances), snap.State, closeText(snap.CloseReason), snap.Version, stamp(snap.ClosedAt), snap.UpdatedAt, expectedVersion).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, flex.ErrConcurrentUpdate
+	}
+	if err != nil {
+		return 0, flexSaveError(err, "update", snap.Id)
+	}
+	return stored, nil
 }
 
 // addAcceptances writes the heads beyond the first `stored` ones, with their positions. A second head of one associate is refused

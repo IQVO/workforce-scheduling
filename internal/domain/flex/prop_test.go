@@ -19,96 +19,133 @@ func TestPropAnOfferHoldsItsInvariantsWhateverTheCommands(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		kind := rapid.SampledFrom([]flex.Kind{flex.KindVET, flex.KindVTO}).Draw(t, "kind")
 		heads := rapid.IntRange(1, 6).Draw(t, "heads")
-		var o *flex.Offer
-		if kind == flex.KindVET {
-			o = openWith(t, kind, heads, flex.ReasonOther, flex.Coverage{Known: true, Required: 10, Published: 3})
-		} else {
-			o = openWith(t, kind, heads, flex.ReasonOther, flex.Coverage{Known: true, Required: 3, Published: 10})
+		cov := flex.Coverage{Known: true, Required: 10, Published: 3}
+		if kind == flex.KindVTO {
+			cov = flex.Coverage{Known: true, Required: 3, Published: 10}
 		}
+		o := openWith(t, kind, heads, flex.ReasonOther, cov)
 		o.PullEvents()
-		m := struct {
-			state    flex.State
-			accepted map[shared.AssociateId]bool
-			version  int64
-			last     time.Time
-		}{state: flex.StateOpen, accepted: map[shared.AssociateId]bool{}, version: 1}
-		clock := now
+		m := &propModel{o: o, heads: heads, state: flex.StateOpen, accepted: map[shared.AssociateId]bool{}, version: 1, clock: now}
 		for range rapid.IntRange(1, 30).Draw(t, "steps") {
-			clock = clock.Add(time.Duration(rapid.IntRange(-30, 90).Draw(t, "minutes")) * time.Minute)
-			who := shared.AssociateId(rapid.SampledFrom([]string{"A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"}).Draw(t, "who"))
+			m.clock = m.clock.Add(time.Duration(rapid.IntRange(-30, 90).Draw(t, "minutes")) * time.Minute)
 			before := o.Snapshot()
-			var err error
-			var wantEvents int
-			switch rapid.IntRange(0, 2).Draw(t, "command") {
-			case 0:
-				var replayed bool
-				replayed, err = o.Accept(who, clock)
-				switch {
-				case m.accepted[who]:
-					if err != nil || !replayed {
-						t.Fatalf("a replay: %v %v", replayed, err)
-					}
-				case m.state != flex.StateOpen:
-					if !errors.Is(err, flex.ErrIllegalTransition) {
-						t.Fatalf("accept on %s: %v", m.state, err)
-					}
-				case !o.Window().Contains(clock):
-					if !errors.Is(err, flex.ErrOutsideWindow) {
-						t.Fatalf("accept outside the window: %v", err)
-					}
-				default:
-					if err != nil || replayed {
-						t.Fatalf("accept refused: %v %v", replayed, err)
-					}
-					m.accepted[who] = true
-					m.version++
-					wantEvents = 1
-					if len(m.accepted) == heads {
-						m.state, m.version, wantEvents = flex.StateFilled, m.version+1, 2
-					}
-				}
-			case 1:
-				err = o.Withdraw(clock)
-				if m.state != flex.StateOpen {
-					if !errors.Is(err, flex.ErrIllegalTransition) {
-						t.Fatalf("withdraw on %s: %v", m.state, err)
-					}
-				} else if err != nil {
-					t.Fatalf("withdraw: %v", err)
-				} else {
-					m.state, m.version, wantEvents = flex.StateClosed, m.version+1, 1
-				}
-			default:
-				cov := flex.Coverage{Known: rapid.Bool().Draw(t, "known"), Required: rapid.IntRange(0, 12).Draw(t, "required"), Published: rapid.IntRange(0, 12).Draw(t, "published")}
-				var closed bool
-				closed, err = o.CloseIfStale(cov, rapid.IntRange(0, 9).Draw(t, "cancelled") == 0, clock)
-				if err != nil {
-					t.Fatalf("close if stale: %v", err)
-				}
-				if closed {
-					if m.state != flex.StateOpen {
-						t.Fatalf("an offer that is %s was closed", m.state)
-					}
-					m.state, m.version, wantEvents = flex.StateClosed, m.version+1, 1
-				}
-			}
-			evs := o.PullEvents()
-			if len(evs) != wantEvents {
-				t.Fatalf("%d events, want %d", len(evs), wantEvents)
-			}
-			assertEvents(t, evs, before.Version, &m.last)
-			if o.State() != m.state || int64(o.Version()) != m.version || o.HeadsAccepted() != len(m.accepted) || o.HeadsAccepted() > o.HeadsOffered() {
-				t.Fatalf("offer %+v, model %s v%d accepted %d", o.Snapshot(), m.state, m.version, len(m.accepted))
-			}
-			if wantEvents == 0 && o.Snapshot().Version != before.Version {
-				t.Fatalf("a command that raised nothing moved the version")
-			}
-			back, rerr := flex.Restore(o.Snapshot())
-			if rerr != nil || back.Version() != o.Version() {
-				t.Fatalf("snapshot does not restore: %v", rerr)
-			}
+			wantEvents := m.step(t)
+			m.check(t, before, wantEvents)
 		}
 	})
+}
+
+// propModel is the offer as the property sees it, written without the production code.
+type propModel struct {
+	o        *flex.Offer
+	heads    int
+	state    flex.State
+	accepted map[shared.AssociateId]bool
+	version  int64
+	last     time.Time
+	clock    time.Time
+}
+
+// step draws one command, runs it on the offer and the model and returns how many events it must have raised.
+func (m *propModel) step(t *rapid.T) int {
+	who := shared.AssociateId(rapid.SampledFrom([]string{"A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"}).Draw(t, "who"))
+	switch rapid.IntRange(0, 2).Draw(t, "command") {
+	case 0:
+		return m.accept(t, who)
+	case 1:
+		return m.withdraw(t)
+	}
+	return m.stale(t)
+}
+
+func (m *propModel) ends(events int) int {
+	m.state, m.version = flex.StateClosed, m.version+1
+	return events
+}
+
+func (m *propModel) accept(t *rapid.T, who shared.AssociateId) int {
+	replayed, err := m.o.Accept(who, m.clock)
+	switch {
+	case m.accepted[who]:
+		if err != nil || !replayed {
+			t.Fatalf("a replay: %v %v", replayed, err)
+		}
+		return 0
+	case m.state != flex.StateOpen:
+		wantErr(t, "accept on "+string(m.state), err, flex.ErrIllegalTransition)
+		return 0
+	case !m.o.Window().Contains(m.clock):
+		wantErr(t, "accept outside the window", err, flex.ErrOutsideWindow)
+		return 0
+	}
+	if err != nil || replayed {
+		t.Fatalf("accept refused: %v %v", replayed, err)
+	}
+	m.accepted[who] = true
+	m.version++
+	if len(m.accepted) < m.heads {
+		return 1
+	}
+	m.state, m.version = flex.StateFilled, m.version+1
+	return 2
+}
+
+func (m *propModel) withdraw(t *rapid.T) int {
+	err := m.o.Withdraw(m.clock)
+	if m.state != flex.StateOpen {
+		wantErr(t, "withdraw on "+string(m.state), err, flex.ErrIllegalTransition)
+		return 0
+	}
+	if err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	return m.ends(1)
+}
+
+func (m *propModel) stale(t *rapid.T) int {
+	cov := flex.Coverage{Known: rapid.Bool().Draw(t, "known"), Required: rapid.IntRange(0, 12).Draw(t, "required"), Published: rapid.IntRange(0, 12).Draw(t, "published")}
+	closed, err := m.o.CloseIfStale(cov, rapid.IntRange(0, 9).Draw(t, "cancelled") == 0, m.clock)
+	if err != nil {
+		t.Fatalf("close if stale: %v", err)
+	}
+	if !closed {
+		return 0
+	}
+	if m.state != flex.StateOpen {
+		t.Fatalf("an offer that is %s was closed", m.state)
+	}
+	return m.ends(1)
+}
+
+// check holds the offer to the model after a command: the events, the state, the version, the heads and the snapshot.
+func (m *propModel) check(t *rapid.T, before flex.Snapshot, wantEvents int) {
+	evs := m.o.PullEvents()
+	if len(evs) != wantEvents {
+		t.Fatalf("%d events, want %d", len(evs), wantEvents)
+	}
+	assertEvents(t, evs, before.Version, &m.last)
+	same(t, "state", m.o.State(), m.state)
+	same(t, "version", int64(m.o.Version()), m.version)
+	same(t, "heads accepted", m.o.HeadsAccepted(), len(m.accepted))
+	if m.o.HeadsAccepted() > m.o.HeadsOffered() {
+		t.Fatalf("offer %+v holds more heads than offered", m.o.Snapshot())
+	}
+	if wantEvents == 0 {
+		same(t, "version of a command that raised nothing", m.o.Snapshot().Version, before.Version)
+	}
+	back, err := flex.Restore(m.o.Snapshot())
+	if err != nil {
+		t.Fatalf("snapshot does not restore: %v", err)
+	}
+	same(t, "restored version", back.Version(), m.o.Version())
+}
+
+// wantErr fails the test unless err is want.
+func wantErr(t tb, what string, err, want error) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Fatalf("%s: %v, want %v", what, err, want)
+	}
 }
 
 // assertEvents checks that the events of a command carry the versions after the version the offer had, one above the other.
