@@ -14,9 +14,11 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
-// lockOpenOrder is the order every statement that locks open offers takes them in. The sort sits below the lock, so a caller that
-// locks a set locks it in this order, and two callers never wait for each other in a circle (ADR 0019).
-const lockOpenOrder = ` ORDER BY scheduled_shift_id, path_id COLLATE "C", id FOR UPDATE`
+// lockOpenOrder is the order every statement that locks open offers takes them in: the shift, then the path in byte order, then the
+// id. The sort sits below the lock, so a caller that locks a set locks it in this order, and two callers never wait for each other
+// in a circle (ADR 0019). The columns are named with the table: the select list turns the ids into text under the same names, and a
+// bare name in an ORDER BY is the OUTPUT column first, which would sort by the text of the id and let no index serve the order.
+const lockOpenOrder = ` ORDER BY flex_offers.scheduled_shift_id, flex_offers.path_id COLLATE "C", flex_offers.id FOR UPDATE`
 
 // LockOpen implements ports.FlexOfferRepo: the OPEN offers of the keys, locked in one statement in the byte order of their keys.
 func (r *FlexOfferRepo) LockOpen(ctx context.Context, keys []flex.Key) ([]*flex.Offer, error) {
@@ -167,6 +169,10 @@ func (r *FlexOfferRepo) List(ctx context.Context, f repository.FlexFilter) ([]re
 	return out, nil
 }
 
+// flexListOrder is the order of the listing, with the columns named with the table for the reason lockOpenOrder gives: the select
+// list has `id::text` and `scheduled_shift_id::text`, and a bare `id` in the ORDER BY would be those texts.
+const flexListOrder = `flex_offers.site COLLATE "C", flex_offers.scheduled_shift_id, flex_offers.path_id COLLATE "C", flex_offers.id`
+
 // flexListQuery builds the listing from constant predicates, one per field the filter sets, with every value bound as a parameter.
 // The key comparison and the order name the "C" collation again, so the page boundary is a byte comparison whatever the column
 // is declared as (the migration also pins it).
@@ -205,5 +211,5 @@ func flexListQuery(f repository.FlexFilter) (string, []any) {
 		sql += ` WHERE ` + strings.Join(where, ` AND `)
 	}
 	args = append(args, f.Limit)
-	return sql + ` ORDER BY site COLLATE "C", scheduled_shift_id, path_id COLLATE "C", id LIMIT $` + strconv.Itoa(len(args)), args
+	return sql + ` ORDER BY ` + flexListOrder + ` LIMIT $` + strconv.Itoa(len(args)), args
 }
