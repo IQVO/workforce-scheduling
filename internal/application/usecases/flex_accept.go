@@ -18,7 +18,7 @@ func (s *FlexService) accept(ctx context.Context, now time.Time, id flex.Id, who
 		return views.FlexAcceptedView{}, flexNotFound(err, id)
 	}
 	if o.Has(who) {
-		return replayed(o), nil
+		return replayed(o, now), nil
 	}
 	skey, shift, err := s.scheduleOf(ctx, o)
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *FlexService) accept(ctx context.Context, now time.Time, id flex.Id, who
 		return views.FlexAcceptedView{}, flexNotFound(err, id)
 	}
 	if o.Has(who) {
-		return replayed(o), nil
+		return replayed(o, now), nil
 	}
 	// The aggregate's own judgement of state and window, on a copy, before anything of the roster is touched.
 	if err := judge(o, shift, who, now); err != nil {
@@ -147,9 +147,9 @@ func (s *FlexService) record(ctx context.Context, now time.Time, read *flex.Offe
 	if err := s.d.Closer.evaluate(ctx, now, locked, false); err != nil {
 		return views.FlexAcceptedView{}, err
 	}
-	return views.FlexAcceptedView{FlexOfferDetailView: toFlexDetail(o)}, nil
+	return views.FlexAcceptedView{FlexOfferDetailView: toFlexDetail(o, now)}, nil
 }
 
-func replayed(o *flex.Offer) views.FlexAcceptedView {
-	return views.FlexAcceptedView{FlexOfferDetailView: toFlexDetail(o), Replayed: true}
+func replayed(o *flex.Offer, now time.Time) views.FlexAcceptedView {
+	return views.FlexAcceptedView{FlexOfferDetailView: toFlexDetail(o, now), Replayed: true}
 }

@@ -19,6 +19,8 @@ type FlexOfferView struct {
 	OpenedAt      string
 	ClosedAt      string
 	UpdatedAt     string
+	// Expired is derived at the read: the offer is OPEN and its closing instant has come. It is not stored and no event says it.
+	Expired bool
 }
 
 // FlexAcceptanceView is a head taken: the associate and when.

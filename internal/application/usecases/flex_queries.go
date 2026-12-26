@@ -34,7 +34,7 @@ func (s *FlexService) GetFlexOffer(ctx context.Context, rawId string) (views.Fle
 	if err != nil {
 		return views.FlexOfferDetailView{}, flexNotFound(err, id)
 	}
-	return toFlexDetail(o), nil
+	return toFlexDetail(o, s.d.Clock.Now()), nil
 }
 
 // ListFlexOffers serves one keyset page ordered by site, scheduled shift, path and id in byte order, strictly after the opaque
@@ -56,8 +56,9 @@ func (s *FlexService) ListFlexOffers(ctx context.Context, q FlexQuery) (views.Fl
 		page.NextCursor = encodeFlexCursor(repository.FlexCursor{Site: last.Site, Shift: last.Shift, Path: last.Path, Id: last.Id})
 		rows = rows[:n]
 	}
+	now := s.d.Clock.Now()
 	for _, r := range rows {
-		page.Items = append(page.Items, flexSummaryView(r))
+		page.Items = append(page.Items, flexSummaryView(r, now))
 	}
 	return page, nil
 }

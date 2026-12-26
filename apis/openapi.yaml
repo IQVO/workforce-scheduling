@@ -3191,7 +3191,7 @@ components:
         associate_id: { type: string, minLength: 1, maxLength: 64, description: The opaque id of the associate who takes a head. }
     FlexOffer:
       type: object
-      required: [id, site, scheduled_shift_id, path, kind, heads_offered, heads_accepted, opens_at, closes_at, reason_code, state, version, opened_at, updated_at]
+      required: [id, site, scheduled_shift_id, path, kind, heads_offered, heads_accepted, opens_at, closes_at, reason_code, state, version, opened_at, updated_at, expired]
       properties:
         id: { $ref: "#/components/schemas/FlexOfferId" }
         site: { type: string }
@@ -3209,6 +3209,14 @@ components:
         opened_at: { type: string, format: date-time }
         closed_at: { type: string, format: date-time, description: Present once the offer is `FILLED` or `CLOSED`. }
         updated_at: { type: string, format: date-time }
+        expired:
+          type: boolean
+          description: >-
+            Derived when the offer is read, from the clock of the service, and never stored: `true` when the offer is `OPEN` and
+            `closes_at` has come (the closing instant is excluded from the window, so it is `true` from it). Nothing closes an
+            offer by the passing of time: it stays `OPEN` until a planner closes it, the next opening of the key or a change of
+            the coverage does, and an acceptance of an expired offer is `409 flex-offer-outside-window`. A planner's screen lists
+            `state=OPEN` and drops the rows that say `expired`; no event announces it.
     FlexAcceptance:
       type: object
       required: [associate_id, accepted_at]

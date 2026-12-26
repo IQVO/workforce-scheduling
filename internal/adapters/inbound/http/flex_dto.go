@@ -27,6 +27,8 @@ type flexOfferBody struct {
 	OpenedAt      string `json:"opened_at"`
 	ClosedAt      string `json:"closed_at,omitempty"`
 	UpdatedAt     string `json:"updated_at"`
+	// Expired is derived at the read from the clock (OPEN and the closing instant has come); it is never stored.
+	Expired bool `json:"expired"`
 }
 
 // flexAcceptanceBody is a head taken.
@@ -57,7 +59,7 @@ func toFlexBody(v views.FlexOfferView) flexOfferBody {
 	return flexOfferBody{
 		ID: v.Id, Site: v.Site, ShiftID: v.ShiftId, Path: v.Path, Kind: v.Kind, HeadsOffered: v.HeadsOffered, HeadsAccepted: v.HeadsAccepted, OpensAt: v.OpensAt,
 		ClosesAt: v.ClosesAt, ReasonCode: v.ReasonCode, State: v.State, CloseReason: v.CloseReason, Version: v.Version, OpenedAt: v.OpenedAt, ClosedAt: v.ClosedAt,
-		UpdatedAt: v.UpdatedAt,
+		UpdatedAt: v.UpdatedAt, Expired: v.Expired,
 	}
 }
 

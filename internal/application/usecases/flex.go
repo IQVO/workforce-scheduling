@@ -91,72 +91,94 @@ func (c OpenFlexOfferCmd) window() (flex.Window, error) {
 // its row held in SHARE mode: a VET needs an open gap and a VTO a surplus, and the heads may not exceed either. An open offer
 // of the same key whose window is over is closed first (WINDOW_ENDED); one that still stands is flex.ErrOpenOfferExists.
 func (s *FlexService) OpenFlexOffer(ctx context.Context, cmd OpenFlexOfferCmd) (views.FlexOfferView, error) {
-	site, err := shared.NewSiteCode(cmd.Site)
-	if err != nil {
-		return views.FlexOfferView{}, err
-	}
-	shift, err := shared.NewScheduledShiftId(cmd.ScheduledShiftId)
-	if err != nil {
-		return views.FlexOfferView{}, err
-	}
-	path, err := shared.NewQualificationName(cmd.Path)
-	if err != nil {
-		return views.FlexOfferView{}, err
-	}
-	kind, err := flex.ParseKind(cmd.Kind)
-	if err != nil {
-		return views.FlexOfferView{}, err
-	}
-	reason, err := flex.ParseReason(kind, cmd.Reason)
-	if err != nil {
-		return views.FlexOfferView{}, err
-	}
-	window, err := cmd.window()
+	p, err := cmd.parse()
 	if err != nil {
 		return views.FlexOfferView{}, err
 	}
 	var out views.FlexOfferView
 	err = s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
-		// The row of the shift first, in SHARE mode: a cancellation or a reschedule holds it exclusively and closes the offers it can
-		// see, so an opening that is judged by the shift as it was before them either commits before they run (and they close it) or
-		// runs after them (and sees the shift as they left it).
-		fact, ok, err := s.d.Finder.ShareShift(ctx, shift)
+		o, err := s.openIn(ctx, now, p)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return fmt.Errorf("%w: scheduled shift %s", ports.ErrNotFound, shift)
-		}
-		// What the request says by itself is judged before anything is done for it: a request that can never be valid is refused as
-		// what it is whatever the state of the key, and does not close what it found.
-		flexShift := flex.Shift{Site: fact.Site, Start: fact.Window.Start, End: fact.Window.End, Cancelled: fact.Cancelled}
-		if _, err := flex.CheckOpening(site, shift, path, kind, cmd.Heads, window, reason, flexShift, now); err != nil {
-			return err
-		}
-		key := flex.Key{Shift: shift, Path: path}
-		// Then the coverage row (rank 5) and the offers (rank 6): a recompute of the row and this opening take turns.
-		cov, err := s.d.Offers.ShareCoverage(ctx, key)
-		if err != nil {
-			return err
-		}
-		if err := s.closeStale(ctx, now, key, cov, fact.Cancelled); err != nil {
-			return err
-		}
-		o, err := flex.Open(s.d.Ids.NewFlexOfferId(), site, shift, path, kind, cmd.Heads, window, reason,
-			flexShift, cov, now)
-		if err != nil {
-			return err
-		}
-		out = toFlexView(o)
-		if err := s.d.Offers.Save(ctx, o, 0); err != nil {
-			return err
-		}
-		return s.d.Closer.emit(ctx, o)
+		out = toFlexView(o, now)
+		return nil
 	})
 	if err != nil {
 		return views.FlexOfferView{}, err
 	}
 	return out, nil
+}
+
+// opening is a command whose fields are parsed.
+type opening struct {
+	site   shared.SiteCode
+	shift  shared.ScheduledShiftId
+	path   shared.QualificationName
+	kind   flex.Kind
+	reason flex.Reason
+	heads  int
+	window flex.Window
+}
+
+func (c OpenFlexOfferCmd) parse() (opening, error) {
+	var p opening
+	var err error
+	if p.site, err = shared.NewSiteCode(c.Site); err != nil {
+		return p, err
+	}
+	if p.shift, err = shared.NewScheduledShiftId(c.ScheduledShiftId); err != nil {
+		return p, err
+	}
+	if p.path, err = shared.NewQualificationName(c.Path); err != nil {
+		return p, err
+	}
+	if p.kind, err = flex.ParseKind(c.Kind); err != nil {
+		return p, err
+	}
+	if p.reason, err = flex.ParseReason(p.kind, c.Reason); err != nil {
+		return p, err
+	}
+	p.heads = c.Heads
+	p.window, err = c.window()
+	return p, err
+}
+
+// openIn runs the opening in the unit of work: the row of the shift in SHARE mode first, then what the request says by itself,
+// then the coverage row (rank 5) and the offers of the key (rank 6), and last the offer is saved and announced.
+func (s *FlexService) openIn(ctx context.Context, now time.Time, p opening) (*flex.Offer, error) {
+	// The row of the shift first, in SHARE mode: a cancellation or a reschedule holds it exclusively and closes the offers it can
+	// see, so an opening that is judged by the shift as it was before them either commits before they run (and they close it) or
+	// runs after them (and sees the shift as they left it).
+	fact, ok, err := s.d.Finder.ShareShift(ctx, p.shift)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: scheduled shift %s", ports.ErrNotFound, p.shift)
+	}
+	// What the request says by itself is judged before anything is done for it: a request that can never be valid is refused as
+	// what it is whatever the state of the key, and does not close what it found.
+	flexShift := flex.Shift{Site: fact.Site, Start: fact.Window.Start, End: fact.Window.End, Cancelled: fact.Cancelled}
+	if _, err := flex.CheckOpening(p.site, p.shift, p.path, p.kind, p.heads, p.window, p.reason, flexShift, now); err != nil {
+		return nil, err
+	}
+	key := flex.Key{Shift: p.shift, Path: p.path}
+	cov, err := s.d.Offers.ShareCoverage(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.closeStale(ctx, now, key, cov, fact.Cancelled); err != nil {
+		return nil, err
+	}
+	o, err := flex.Open(s.d.Ids.NewFlexOfferId(), p.site, p.shift, p.path, p.kind, p.heads, p.window, p.reason, flexShift, cov, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.d.Offers.Save(ctx, o, 0); err != nil {
+		return nil, err
+	}
+	return o, s.d.Closer.emit(ctx, o)
 }
 
 // closeStale locks the open offers of the key and closes the ones that no longer stand; one that still stands is
@@ -236,7 +258,7 @@ func (s *FlexService) CloseFlexOffer(ctx context.Context, rawId string) (views.F
 		if err := s.d.Offers.Save(ctx, o, loaded); err != nil {
 			return err
 		}
-		out = toFlexDetail(o)
+		out = toFlexDetail(o, now)
 		return s.d.Closer.emit(ctx, o)
 	})
 	if err != nil {

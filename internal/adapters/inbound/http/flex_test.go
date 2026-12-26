@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
@@ -99,7 +100,7 @@ func TestOpeningAVETAnswers201WithTheOfferAndRaisesOneEvent(t *testing.T) {
 	}
 	want := map[string]any{
 		"site": "WH1", "scheduled_shift_id": w.mon, "path": "PICK", "kind": "VET", "heads_offered": 2.0, "heads_accepted": 0.0, "opens_at": "2026-12-20T12:00:00Z",
-		"closes_at": "2026-12-21T12:00:00Z", "reason_code": "UNDERSTAFFED", "state": "OPEN", "version": 1.0, "opened_at": "2026-12-20T12:00:00Z", "updated_at": "2026-12-20T12:00:00Z",
+		"closes_at": "2026-12-21T12:00:00Z", "reason_code": "UNDERSTAFFED", "state": "OPEN", "version": 1.0, "opened_at": "2026-12-20T12:00:00Z", "updated_at": "2026-12-20T12:00:00Z", "expired": false,
 	}
 	for k, v := range want {
 		if m[k] != v {
@@ -412,5 +413,23 @@ func TestAnAssociateIdOfAnAcceptanceIsReadExactly(t *testing.T) {
 	}
 	if a := w.accept(id, "EMP-2001"); a.status != 201 {
 		t.Fatalf("the same id written exactly = %d %s", a.status, a.body)
+	}
+}
+
+// The reads say an OPEN offer whose closing instant has come is expired; the state stays OPEN and the field is on the one and on
+// the list.
+func TestTheReadsSayAnOpenOfferPastItsClosingInstantIsExpired(t *testing.T) {
+	w := newFlexWorld(t)
+	id, _ := w.open("VET", 2, "UNDERSTAFFED").json(t)["id"].(string)
+	closes := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		at   time.Time
+		want bool
+	}{"before": {closes.Add(-time.Second), false}, "at the closing instant": {closes, true}, "after": {closes.Add(time.Hour), true}} {
+		w.clock.Set(tc.at)
+		one := w.get("/flex-offers/" + id).json(t)
+		hasFields(t, name+": one", one, map[string]any{"expired": tc.want, "state": "OPEN"})
+		page := w.get("/flex-offers?state=OPEN").json(t)
+		hasFields(t, name+": list", page["items"].([]any)[0].(map[string]any), map[string]any{"expired": tc.want, "state": "OPEN"})
 	}
 }

@@ -79,43 +79,57 @@ func TestNoWageCostOrPerformanceNamesTheMigrationTheSQLOrTheContractsOfTheFlexOf
 		filepath.Join("..", "..", "migrations", "*_flex_offers.*.sql"),
 		filepath.Join("..", "adapters", "outbound", "postgres", "flex*.go"),
 	} {
-		paths, err := filepath.Glob(glob)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range paths {
-			if strings.HasSuffix(path, "_test.go") {
-				continue
-			}
-			src, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			texts++
-			for _, f := range bannedWords(path, string(src)) {
-				t.Errorf("%s (ADR 0019: no wage, cost or performance is an input of a flex offer)", f)
-			}
-		}
+		texts += checkFlexSQLFiles(t, glob)
 	}
 	if texts < 4 {
 		t.Fatalf("the sensor looked at %d files: it is not looking where the flex SQL is", texts)
 	}
 	for file, prefix := range map[string]string{"openapi.yaml": "Flex", "asyncapi.yaml": "FlexOffer"} {
-		src, err := os.ReadFile(filepath.Join("..", "..", "apis", file))
+		checkFlexContract(t, file, prefix)
+	}
+}
+
+// checkFlexSQLFiles reports the banned words of the non-test files of the glob and returns how many files it read.
+func checkFlexSQLFiles(t *testing.T, glob string) int {
+	t.Helper()
+	paths, err := filepath.Glob(glob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		props, err := flexSchemaProperties(src, prefix)
-		if err != nil {
-			t.Fatal(err)
+		read++
+		for _, f := range bannedWords(path, string(src)) {
+			t.Errorf("%s (ADR 0019: no wage, cost or performance is an input of a flex offer)", f)
 		}
-		if len(props) < 10 {
-			t.Fatalf("%s: the sensor read %d properties of the flex schemas: it is not looking where they are", file, len(props))
-		}
-		for _, p := range props {
-			for _, f := range bannedWords(file+" property "+p, p) {
-				t.Errorf("%s (ADR 0019)", f)
-			}
+	}
+	return read
+}
+
+// checkFlexContract reports the banned words among the property names of the flex schemas of one contract.
+func checkFlexContract(t *testing.T, file, prefix string) {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "..", "apis", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	props, err := flexSchemaProperties(src, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(props) < 10 {
+		t.Fatalf("%s: the sensor read %d properties of the flex schemas: it is not looking where they are", file, len(props))
+	}
+	for _, p := range props {
+		for _, f := range bannedWords(file+" property "+p, p) {
+			t.Errorf("%s (ADR 0019)", f)
 		}
 	}
 }

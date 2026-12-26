@@ -314,3 +314,15 @@ func (o *Offer) UpdatedAt() time.Time { return o.updatedAt }
 
 // Acceptances returns the heads taken, in the order they were taken.
 func (o *Offer) Acceptances() []Acceptance { return append([]Acceptance(nil), o.acceptances...) }
+
+// ExpiredAt reports whether the offer has run out of time at now: it is still OPEN (nothing closes an offer by the passing of
+// time) and the closing instant, which the window excludes, has come. It is read from a clock when an offer is shown and is
+// neither stored nor announced.
+func (o *Offer) ExpiredAt(now time.Time) bool {
+	return o.state == StateOpen && !now.Before(o.window.Closes)
+}
+
+// SummaryExpiredAt is ExpiredAt for the columns of a listing: the state and the closing instant.
+func SummaryExpiredAt(s State, closes, now time.Time) bool {
+	return s == StateOpen && !now.Before(closes)
+}
