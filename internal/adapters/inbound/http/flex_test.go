@@ -395,3 +395,22 @@ func TestACancelledShiftClosesItsOffer(t *testing.T) {
 		t.Fatalf("an offer on a cancelled shift = %d %s", a.status, a.body)
 	}
 }
+
+// An associate id is read exactly as written: one with blanks round it or no id at all is 422 and leaves the offer as it was, and
+// is not trimmed into the id of someone who is qualified.
+func TestAnAssociateIdOfAnAcceptanceIsReadExactly(t *testing.T) {
+	w := newFlexWorld(t)
+	id := w.mustOpenOffer("VET", 2, "UNDERSTAFFED")
+	before := w.get("/flex-offers/" + id).body
+	for _, who := range []string{" EMP-2001", "EMP-2001 ", ""} {
+		if a := w.accept(id, who); a.status != 422 || a.slug(t) != "invalid-associate-id" {
+			t.Errorf("accept %q = %d %s", who, a.status, a.body)
+		}
+	}
+	if string(w.get("/flex-offers/"+id).body) != string(before) {
+		t.Fatal("a refused acceptance changed the offer")
+	}
+	if a := w.accept(id, "EMP-2001"); a.status != 201 {
+		t.Fatalf("the same id written exactly = %d %s", a.status, a.body)
+	}
+}

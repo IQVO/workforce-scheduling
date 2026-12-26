@@ -2,7 +2,6 @@ package usecases
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
@@ -107,8 +106,9 @@ func closeReasonOf(ev flex.Event) string {
 	return "none"
 }
 
-// normaliseKeys returns the keys without repeats in the byte order of their keys. A publication hands it one key for each
-// assignment, up to 5000, so the repeats are found with a set and not by comparing each key with the ones kept.
+// normaliseKeys returns the keys without repeats. A publication hands it one key for each assignment, up to 5000, so the repeats
+// are found with a set and not by comparing each key with the ones kept. The order of the locks is the repository's, not the
+// caller's: LockOpen takes the rows of the keys in one statement in the byte order of the keys.
 func normaliseKeys(keys []flex.Key) []flex.Key {
 	seen := make(map[flex.Key]struct{}, len(keys))
 	out := make([]flex.Key, 0, len(keys))
@@ -118,6 +118,5 @@ func normaliseKeys(keys []flex.Key) []flex.Key {
 			out = append(out, k)
 		}
 	}
-	slices.SortFunc(out, func(a, b flex.Key) int { return a.Compare(b) })
 	return out
 }

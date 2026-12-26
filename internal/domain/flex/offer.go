@@ -68,22 +68,28 @@ func Open(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path share
 }
 
 func checkOpening(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, reason Reason, now time.Time) error {
-	switch {
-	case !id.Valid():
+	if !id.Valid() {
 		return ErrInvalidId
-	case !site.Valid():
+	}
+	if !site.Valid() {
 		return shared.ErrInvalidSiteCode
-	case !shift.Valid():
+	}
+	if !shift.Valid() {
 		return shared.ErrInvalidScheduledShiftId
-	case !path.Valid():
+	}
+	if !path.Valid() {
 		return shared.ErrInvalidQualificationName
-	case !kind.Valid():
+	}
+	if !kind.Valid() {
 		return ErrInvalidKind
-	case !validReason(kind, reason):
+	}
+	if !validReason(kind, reason) {
 		return ErrInvalidReason
-	case heads < 1 || heads > MaxHeads:
+	}
+	if heads < 1 || heads > MaxHeads {
 		return ErrInvalidHeads
-	case now.IsZero():
+	}
+	if now.IsZero() {
 		return ErrInvalidInstant
 	}
 	return nil
@@ -160,14 +166,16 @@ func (o *Offer) ClosureReason(cov Coverage, shiftCancelled bool, now time.Time) 
 	if o.state != StateOpen {
 		return "", false
 	}
-	switch {
-	case shiftCancelled:
+	if shiftCancelled {
 		return CloseShiftCancelled, true
-	case o.kind == KindVET && cov.Gap() < 1:
+	}
+	if o.kind == KindVET && cov.Gap() < 1 {
 		return CloseGapClosed, true
-	case o.kind == KindVTO && cov.Surplus() < 1:
+	}
+	if o.kind == KindVTO && cov.Surplus() < 1 {
 		return CloseSurplusGone, true
-	case !now.Before(o.window.Closes):
+	}
+	if !now.Before(o.window.Closes) {
 		return CloseWindowEnded, true
 	}
 	return "", false

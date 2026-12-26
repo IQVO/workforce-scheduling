@@ -580,3 +580,41 @@ func TestPublishingFiveThousandAssignmentsWithAnOpenOfferAddsAFixedNumberOfState
 // flexPublicationStatements is what the closer may add to a publication: the read of the open offers of the keys, the read of the
 // coverage of the offers found and the save of each that closed; none for each assignment.
 const flexPublicationStatements = 6
+
+// Opening an offer reads the coverage row in SHARE mode and holds it to the end of the unit of work: while the unit is open the row
+// cannot be taken FOR UPDATE (a recompute of the row waits for the offer), and once it has ended the row is free again.
+func TestShareCoverageHoldsTheRowUntilTheUnitOfWorkEnds(t *testing.T) {
+	w := newFlexRacer(t)
+	_, shift := w.world(t)
+	repo := postgres.NewFlexOfferRepo(w.pool)
+	uow := watched(t, w.pool)
+	held, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	var cov flex.Coverage
+	go func() {
+		done <- uow.Do(context.Background(), func(ctx context.Context) error {
+			var err error
+			cov, err = repo.ShareCoverage(ctx, flex.Key{Shift: shared.ScheduledShiftId(shift), Path: "PICK"})
+			close(held)
+			<-release
+			return err
+		})
+	}()
+	<-held
+	lock := fmt.Sprintf(`SELECT 1 FROM coverage WHERE scheduled_shift_id = '%s'::uuid AND path_id = 'PICK' FOR UPDATE NOWAIT`, shift)
+	w.assertHeldByTheWaiter(t, "the coverage row of the offer being opened", lock)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !cov.Known || cov.Required != 6 || cov.Published != 1 {
+		t.Fatalf("coverage = %+v, want 6 required and 1 published", cov)
+	}
+	tx, err := w.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(context.Background(), lock); err != nil {
+		t.Fatalf("the row is still held after the unit of work ended: %v", err)
+	}
+}

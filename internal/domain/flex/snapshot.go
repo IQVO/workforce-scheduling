@@ -60,24 +60,31 @@ func Restore(snap Snapshot) (*Offer, error) {
 	for _, a := range snap.Acceptances {
 		o.acceptances = append(o.acceptances, Acceptance{Associate: shared.AssociateId(a.AssociateId), At: a.At})
 	}
-	switch {
-	case !o.id.Valid():
+	if !o.id.Valid() {
 		return nil, snapshotError(ErrInvalidId)
-	case !o.site.Valid():
+	}
+	if !o.site.Valid() {
 		return nil, snapshotError(shared.ErrInvalidSiteCode)
-	case !o.shift.Valid():
+	}
+	if !o.shift.Valid() {
 		return nil, snapshotError(shared.ErrInvalidScheduledShiftId)
-	case !o.path.Valid():
+	}
+	if !o.path.Valid() {
 		return nil, snapshotError(shared.ErrInvalidQualificationName)
-	case !o.kind.Valid():
+	}
+	if !o.kind.Valid() {
 		return nil, snapshotError(ErrInvalidKind)
-	case !validReason(o.kind, o.reason):
+	}
+	if !validReason(o.kind, o.reason) {
 		return nil, snapshotError(ErrInvalidReason)
-	case o.heads < 1 || o.heads > MaxHeads:
+	}
+	if o.heads < 1 || o.heads > MaxHeads {
 		return nil, snapshotError(ErrInvalidHeads)
-	case !o.window.valid():
+	}
+	if !o.window.valid() {
 		return nil, snapshotError(ErrInvalidWindow)
-	case !o.validLifecycle():
+	}
+	if !o.validLifecycle() {
 		return nil, ErrInvalidSnapshot
 	}
 	return o, nil
