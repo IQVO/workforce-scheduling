@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -644,8 +645,8 @@ func TestShareCoverageHoldsTheRowUntilTheUnitOfWorkEnds(t *testing.T) {
 }
 
 // An acceptance reads the offer again once it holds the row of the schedule: an offer withdrawn while the acceptance waited for
-// the row is refused as closed, never accepted on what was read before the wait (which the version guard would turn into a
-// conflict the caller can do nothing about).
+// the row is refused as closed before the roster is touched, never accepted on what was read before the wait (the last step would
+// refuse it too, but only after an assignment that is then rolled back).
 func TestAnAcceptanceReadsTheOfferAgainAfterTheRowOfTheSchedule(t *testing.T) {
 	w := newFlexRacer(t)
 	ctx := context.Background()
@@ -655,6 +656,8 @@ func TestAnAcceptanceReadsTheOfferAgainAfterTheRowOfTheSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assigned := &assignmentCounter{}
+	w.sched.Observer = assigned
 	pid, release := w.holdScheduleRow(t)
 	defer release()
 	done := make(chan error, 1)
@@ -666,6 +669,9 @@ func TestAnAcceptanceReadsTheOfferAgainAfterTheRowOfTheSchedule(t *testing.T) {
 	release()
 	if err := <-done; !errors.Is(err, flex.ErrIllegalTransition) {
 		t.Fatalf("an acceptance of an offer withdrawn while it waited = %v, want %v", err, flex.ErrIllegalTransition)
+	}
+	if n := assigned.n.Load(); n != 0 {
+		t.Fatalf("the roster was asked for %d assignments before the acceptance learned the offer had ended", n)
 	}
 	if state, why, _, taken, _, _ := w.storedOffer(t, id); fmt.Sprintf("%s %d", state, taken) != "CLOSED 0" || why != "WITHDRAWN" {
 		t.Fatalf("offer = %s %s with %d heads", state, why, taken)
@@ -749,3 +755,9 @@ func TestAWithdrawalReadsTheOfferAfterItsRowIsFree(t *testing.T) {
 		t.Fatalf("offer = %s %s with %d heads at %d", state, why, taken, version)
 	}
 }
+
+// assignmentCounter counts the assignments the roster was asked for.
+type assignmentCounter struct{ n atomic.Int32 }
+
+func (c *assignmentCounter) AssociateAssigned(context.Context, error) { c.n.Add(1) }
+func (c *assignmentCounter) SchedulePublished(context.Context, error) {}
