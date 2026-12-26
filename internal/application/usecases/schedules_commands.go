@@ -76,6 +76,11 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (o
 			return scheduleNotFound(err, key)
 		}
 		loaded := int64(sc.Version())
+		// The associate is locked before any fact is read: an approval of time off of the associate that is in flight
+		// commits before this reads, or after this commits and then sees the assignment (ADR 0018).
+		if err := s.d.Roster.LockAssociates(ctx, []shared.AssociateId{a.Associate}); err != nil {
+			return err
+		}
 		facts, err := s.assignFacts(ctx, key, a)
 		if err != nil {
 			return err
@@ -176,6 +181,12 @@ func (s *ScheduleService) PublishScheduleInitiatedBy(ctx context.Context, ref Sc
 // rosterFacts reads the shifts, the associates and the policy of the whole roster.
 func (s *ScheduleService) rosterFacts(ctx context.Context, sc *schedule.WorkSchedule) (schedule.Facts, error) {
 	entries := sc.Entries()
+	// The publication holds the lock of the time off decisions, shared, before any fact is read (ADR 0018): an approval of
+	// time off in flight commits before the facts are read, or waits for this publication and then finds the assignments
+	// published. One lock whatever the size of the roster: a lock for each associate would fill the lock table of the cluster.
+	if err := s.d.Roster.LockForPublication(ctx); err != nil {
+		return schedule.Facts{}, err
+	}
 	shiftIds := make([]shared.ScheduledShiftId, 0, len(entries))
 	for _, e := range entries {
 		shiftIds = append(shiftIds, e.Shift)

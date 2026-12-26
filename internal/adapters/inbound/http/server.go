@@ -34,6 +34,8 @@ type Server struct {
 	Rules *usecases.RulesService
 	// Schedules runs the commands and queries of the work schedules (the roster). It must be set, like Profiles.
 	Schedules *usecases.ScheduleService
+	// TimeOff runs the commands and queries of the time off requests. It must be set, like Profiles.
+	TimeOff *usecases.TimeOffService
 	// Coverage answers the reads of the coverage read model. It must be set, like Profiles.
 	Coverage *usecases.CoverageService
 	// Adherence answers the reads of the adherence read model. It must be set, like Coverage.
@@ -94,6 +96,12 @@ var routes = []route{
 	{"assignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/assignments", func(s *Server) http.HandlerFunc { return s.handleAssignAssociate }, true},
 	{"unassignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/unassignments", func(s *Server) http.HandlerFunc { return s.handleUnassignAssociate }, true},
 	{"publishSchedule", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/publications", func(s *Server) http.HandlerFunc { return s.handlePublishSchedule }, true},
+	{"requestTimeOff", http.MethodPost, "/sites/{site}/time-off-requests", func(s *Server) http.HandlerFunc { return s.handleRequestTimeOff }, true},
+	{"listTimeOff", http.MethodGet, "/time-off-requests", func(s *Server) http.HandlerFunc { return s.handleListTimeOff }, false},
+	{"getTimeOff", http.MethodGet, "/time-off-requests/{id}", func(s *Server) http.HandlerFunc { return s.handleGetTimeOff }, false},
+	{"approveTimeOff", http.MethodPost, "/time-off-requests/{id}/approvals", func(s *Server) http.HandlerFunc { return s.handleApproveTimeOff }, true},
+	{"declineTimeOff", http.MethodPost, "/time-off-requests/{id}/declinations", func(s *Server) http.HandlerFunc { return s.handleDeclineTimeOff }, true},
+	{"cancelTimeOff", http.MethodPost, "/time-off-requests/{id}/cancellations", func(s *Server) http.HandlerFunc { return s.handleCancelTimeOff }, true},
 	{"listCoverage", http.MethodGet, "/coverage", func(s *Server) http.HandlerFunc { return s.handleListCoverage }, false},
 	{"listUnmatchedPlans", http.MethodGet, "/coverage/unmatched", func(s *Server) http.HandlerFunc { return s.handleListUnmatchedPlans }, false},
 	{"getCoverage", http.MethodGet, "/coverage/{scheduled_shift_id}/{path_id}", func(s *Server) http.HandlerFunc { return s.handleGetCoverage }, false},
@@ -119,6 +127,9 @@ func NewRouter(s *Server) http.Handler {
 	}
 	if s.Schedules == nil {
 		panic("http: the router needs the work schedule service")
+	}
+	if s.TimeOff == nil {
+		panic("http: the router needs the time off service")
 	}
 	if s.Coverage == nil {
 		panic("http: the router needs the coverage service")

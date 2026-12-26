@@ -46,6 +46,10 @@ func drawWorld(t *rapid.T) (*world, []shared.ScheduledShiftId) {
 	w.edit("A1", func(f *schedule.AssociateFact) {
 		f.Blocked = []schedule.Window{{Start: blockStart, End: blockStart.Add(20 * time.Hour)}}
 	})
+	away := w.local(day(t, "2026-12-20").AddDays(rapid.IntRange(0, 12).Draw(t, "away")), "00:00")
+	w.edit("A2", func(f *schedule.AssociateFact) {
+		f.TimeOff = []schedule.Window{{Start: away, End: away.Add(time.Duration(rapid.IntRange(1, 40).Draw(t, "awayHours")) * time.Hour)}}
+	})
 	for i := range rapid.IntRange(0, 3).Draw(t, "others") {
 		d := day(t, "2026-12-19").AddDays(rapid.IntRange(0, 16).Draw(t, fmt.Sprintf("od%d", i)))
 		w.elsewhere(people[rapid.IntRange(0, 2).Draw(t, fmt.Sprintf("ow%d", i))], d.String(), fmt.Sprintf("%02d:00", rapid.IntRange(0, 20).Draw(t, fmt.Sprintf("os%d", i))), "23:30")
@@ -108,7 +112,7 @@ func (m *model) expectAssign(a shared.AssociateId, sh shared.ScheduledShiftId, p
 	for _, q := range af.Qualifications {
 		held = held || (q.Name == path && !f.Date.Before(q.ValidFrom) && !f.Date.After(q.ValidUntil))
 	}
-	if bs := naiveBreaks(af.HomeSite, site, naiveShift{f.Date, f.Window}, path, held, af.Blocked, m.slots(a, k), m.w.facts.Rules); len(bs) > 0 {
+	if bs := naiveBreaks(af.HomeSite, site, naiveShift{f.Date, f.Window}, path, held, af.Blocked, af.TimeOff, m.slots(a, k), m.w.facts.Rules); len(bs) > 0 {
 		return bs[0]
 	}
 	return nil
@@ -131,7 +135,7 @@ func (m *model) expectPublish() int {
 			for _, q := range af.Qualifications {
 				held = held || (q.Name == path && !f.Date.Before(q.ValidFrom) && !f.Date.After(q.ValidUntil))
 			}
-			total += len(naiveBreaks(af.HomeSite, site, naiveShift{f.Date, f.Window}, path, held, af.Blocked, m.slots(a, k), m.w.facts.Rules))
+			total += len(naiveBreaks(af.HomeSite, site, naiveShift{f.Date, f.Window}, path, held, af.Blocked, af.TimeOff, m.slots(a, k), m.w.facts.Rules))
 		}
 	}
 	return total

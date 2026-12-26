@@ -32,7 +32,7 @@ func naiveOverlap(a, b schedule.Window) bool {
 
 // naiveBreaks lists, in the order of the rules, the rules the candidate breaks next to the other shifts of
 // the associate.
-func naiveBreaks(home shared.SiteCode, site shared.SiteCode, cand naiveShift, path shared.QualificationName, held bool, blocked []schedule.Window, others []naiveShift, p *rules.Rules) []error {
+func naiveBreaks(home shared.SiteCode, site shared.SiteCode, cand naiveShift, path shared.QualificationName, held bool, blocked, timeOff []schedule.Window, others []naiveShift, p *rules.Rules) []error {
 	var out []error
 	if home != site {
 		out = append(out, schedule.ErrHomeSiteMismatch)
@@ -43,6 +43,12 @@ func naiveBreaks(home shared.SiteCode, site shared.SiteCode, cand naiveShift, pa
 	for _, b := range blocked {
 		if naiveOverlap(b, cand.w) {
 			out = append(out, schedule.ErrAssociateUnavailable)
+			break
+		}
+	}
+	for _, b := range timeOff {
+		if naiveOverlap(b, cand.w) {
+			out = append(out, schedule.ErrAssignmentInsideTimeOff)
 			break
 		}
 	}

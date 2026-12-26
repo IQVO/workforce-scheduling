@@ -189,7 +189,10 @@ func TestEveryCommandRouteIsWrappedByTheKeyMiddleware(t *testing.T) {
 		// changed because: the work profile commands are keyed routes too, and so is the PUT of the work rules.
 		"setWorkRules",
 		// changed because: the work schedule commands are keyed routes too.
-		"openSchedule", "assignAssociate", "unassignAssociate", "publishSchedule", "registerProfile", "changeContract", "grantQualification", "revokeQualification"}
+		"openSchedule", "assignAssociate", "unassignAssociate", "publishSchedule",
+		// changed because: the time off commands (request, approve, decline, cancel) are keyed routes too.
+		"requestTimeOff", "approveTimeOff", "declineTimeOff", "cancelTimeOff",
+		"registerProfile", "changeContract", "grantQualification", "revokeQualification"}
 	got := inboundhttp.KeyedOperations()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("keyed operations = %v, want %v", got, want)

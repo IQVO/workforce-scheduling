@@ -10,6 +10,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
 
 // Clock is the real ports.Clock: the wall clock in UTC.
@@ -44,9 +45,16 @@ const (
 // generator panic, because no id can be minted without entropy and a duplicate must never be
 // handed out.
 func (g *IdGenerator) NewScheduledShiftId() shared.ScheduledShiftId {
+	return shared.ScheduledShiftId(g.uuid7("a scheduled shift id"))
+}
+
+// NewTimeOffId returns a new id of a time off request: a canonical lower-case UUIDv7 like the id of a scheduled shift.
+func (g *IdGenerator) NewTimeOffId() timeoff.Id { return timeoff.Id(g.uuid7("a time off id")) }
+
+func (g *IdGenerator) uuid7(what string) string {
 	var b [uuidBytes]byte
 	if _, err := io.ReadFull(g.rand, b[timestampBytes:]); err != nil {
-		panic(fmt.Sprintf("system: no entropy for a scheduled shift id: %v", err))
+		panic(fmt.Sprintf("system: no entropy for %s: %v", what, err))
 	}
 	ms := uint64(g.clock.Now().UnixMilli())
 	for i := 0; i < timestampBytes; i++ {
@@ -54,5 +62,5 @@ func (g *IdGenerator) NewScheduledShiftId() shared.ScheduledShiftId {
 	}
 	b[6] = b[6]&0x0f | 0x70
 	b[8] = b[8]&0x3f | 0x80
-	return shared.ScheduledShiftId(fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]))
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

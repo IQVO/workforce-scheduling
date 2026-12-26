@@ -10,6 +10,7 @@ var (
 	_ ports.RulePolicyRepo    = (*RulePolicyRepo)(nil)
 	_ ports.ScheduleRepo      = (*ScheduleRepo)(nil)
 	_ ports.RosterFacts       = (*RosterRepo)(nil)
+	_ ports.TimeOffRepo       = (*TimeOffRepo)(nil)
 	_ ports.UnitOfWork        = (*UnitOfWork)(nil)
 	_ ports.IdempotencyStore  = (*IdempotencyStore)(nil)
 	_ ports.EventSink         = (*OutboxWriter)(nil)

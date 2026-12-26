@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
 
 // FixedClock is a ports.Clock a test moves by hand.
@@ -38,11 +39,12 @@ func (c *FixedClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// SeqIds is a ports.IdGenerator that mints 1, 2, 3, ... as lower-case version 7 UUIDs, so a
+// SeqIds is a ports.IdGenerator (and a ports.TimeOffIds) that mints 1, 2, 3, ... as lower-case version 7 UUIDs, so a
 // test can predict every id.
 type SeqIds struct {
-	mu sync.Mutex
-	n  int
+	mu      sync.Mutex
+	n       int
+	timeoff int
 }
 
 // NewSeqIds returns a generator whose first id is SeqId(1).
@@ -66,4 +68,17 @@ func (g *SeqIds) Minted() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.n
+}
+
+// SeqTimeOffId returns the n-th id a SeqIds mints for a time off request.
+func SeqTimeOffId(n int) timeoff.Id {
+	return timeoff.Id(fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5e-%012x", n))
+}
+
+// NewTimeOffId returns the next id of a time off request, from a count of its own.
+func (g *SeqIds) NewTimeOffId() timeoff.Id {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.timeoff++
+	return SeqTimeOffId(g.timeoff)
 }

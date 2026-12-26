@@ -31,6 +31,10 @@ type problemDetail struct {
 	// there are in all. Every other problem leaves them out.
 	Violations     []violationBody `json:"violations,omitempty"`
 	ViolationCount int             `json:"violation_count,omitempty"`
+	// Assignments and AssignmentCount are the extension of an approval refused for the published assignments inside the
+	// window: the first of them (schedule and scheduled shift) and how many there are in all.
+	Assignments     []assignmentRefBody `json:"assignments,omitempty"`
+	AssignmentCount int                 `json:"assignment_count,omitempty"`
 }
 
 // writeJSON encodes v as the response body with the given status code.
@@ -71,9 +75,10 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Retry-After", p.retryAfter)
 	}
 	violations, total := violationsOf(err)
+	assignments, assignmentTotal := overlapsOf(err)
 	writeProblemBody(w, p, problemDetail{
 		Type: problemBaseURI + p.slug, Title: p.title, Status: p.status, Detail: detail, Instance: r.URL.EscapedPath(),
-		Violations: violations, ViolationCount: total,
+		Violations: violations, ViolationCount: total, Assignments: assignments, AssignmentCount: assignmentTotal,
 	})
 }
 
