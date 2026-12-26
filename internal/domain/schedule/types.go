@@ -76,7 +76,7 @@ var (
 	// ErrAssociateUnavailable is returned when the shift overlaps a window the associate cannot work.
 	ErrAssociateUnavailable = errors.New("the associate is unavailable during the shift")
 	// ErrAssignmentInsideTimeOff is returned when the shift overlaps the window of an approved time off request of the
-	// associate (ADR 0017). The time off ends where the shift may begin: windows that only touch do not overlap.
+	// associate (ADR 0018). The time off ends where the shift may begin: windows that only touch do not overlap.
 	ErrAssignmentInsideTimeOff = errors.New("the shift overlaps approved time off of the associate")
 	// ErrDoubleBooked is returned when the shift overlaps another shift of the associate, in any schedule of any site.
 	ErrDoubleBooked = errors.New("the associate is booked on an overlapping shift")

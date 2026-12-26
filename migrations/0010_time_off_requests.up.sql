@@ -19,7 +19,7 @@
 --
 -- There is no foreign key and no exclusion constraint between this table and the roster: a request and a schedule are
 -- aggregates saved on their own. The rule that an approved request and a live assignment never overlap is kept by the
--- application under the advisory lock of the associate (ADR 0017), the same lock the save of an assignment takes (ADR 0013).
+-- application under the advisory lock of the associate (ADR 0018), the same lock the save of an assignment takes (ADR 0013).
 -- Every opaque key is COLLATE "C": the ORDER BY and the keyset comparison of the listing follow byte order, the order the
 -- in-memory twin and the domain use.
 

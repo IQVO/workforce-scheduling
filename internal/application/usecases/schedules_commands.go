@@ -56,7 +56,12 @@ func ids(associate, shift string) (schedule.Assignment, error) {
 // refusal is the aggregate's, the first rule the assignment breaks (see schedule.WorkSchedule.Assign), or
 // schedule.ErrDoubleBooked from the store when another request booked the associate over the same hours first. An
 // assignment that is already there is schedule.ErrAlreadyAssigned.
-func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (views.AssignedView, error) {
+func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (out views.AssignedView, err error) {
+	defer func() {
+		if s.Observer != nil {
+			s.Observer.AssociateAssigned(ctx, err)
+		}
+	}()
 	key, err := cmd.key()
 	if err != nil {
 		return views.AssignedView{}, err
@@ -65,7 +70,6 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (v
 	if err != nil {
 		return views.AssignedView{}, err
 	}
-	var out views.AssignedView
 	err = s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
 		sc, err := s.d.Schedules.GetForUpdate(ctx, key)
 		if err != nil {
@@ -73,7 +77,7 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (v
 		}
 		loaded := int64(sc.Version())
 		// The associate is locked before any fact is read: an approval of time off of the associate that is in flight
-		// commits before this reads, or after this commits and then sees the assignment (ADR 0017).
+		// commits before this reads, or after this commits and then sees the assignment (ADR 0018).
 		if err := s.d.Roster.LockAssociates(ctx, []shared.AssociateId{a.Associate}); err != nil {
 			return err
 		}
@@ -155,7 +159,12 @@ func (s *ScheduleService) PublishSchedule(ctx context.Context, ref ScheduleRef) 
 
 // PublishScheduleInitiatedBy is PublishSchedule for a call an agent made: the SchedulePublished event carries the
 // initiator. The zero Initiator is PublishSchedule (nothing is stamped), which is what the REST adapter runs.
-func (s *ScheduleService) PublishScheduleInitiatedBy(ctx context.Context, ref ScheduleRef, by shared.Initiator) (views.ScheduleView, error) {
+func (s *ScheduleService) PublishScheduleInitiatedBy(ctx context.Context, ref ScheduleRef, by shared.Initiator) (out views.ScheduleView, err error) {
+	defer func() {
+		if s.Observer != nil {
+			s.Observer.SchedulePublished(ctx, err)
+		}
+	}()
 	key, err := ref.key()
 	if err != nil {
 		return views.ScheduleView{}, err
@@ -172,7 +181,7 @@ func (s *ScheduleService) PublishScheduleInitiatedBy(ctx context.Context, ref Sc
 // rosterFacts reads the shifts, the associates and the policy of the whole roster.
 func (s *ScheduleService) rosterFacts(ctx context.Context, sc *schedule.WorkSchedule) (schedule.Facts, error) {
 	entries := sc.Entries()
-	// The publication holds the lock of the time off decisions, shared, before any fact is read (ADR 0017): an approval of
+	// The publication holds the lock of the time off decisions, shared, before any fact is read (ADR 0018): an approval of
 	// time off in flight commits before the facts are read, or waits for this publication and then finds the assignments
 	// published. One lock whatever the size of the roster: a lock for each associate would fill the lock table of the cluster.
 	if err := s.d.Roster.LockForPublication(ctx); err != nil {

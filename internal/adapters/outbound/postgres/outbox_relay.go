@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 )
 
 // Defaults of the relay.
@@ -79,7 +80,7 @@ func WithBatchSize(n int) RelayOption {
 }
 
 // WithMaxAttempts caps the failed sends of one row: from that many attempts on the relay stops
-// claiming it, logs it once at ERROR with its id, topic, type and key, and an operator re-arms it
+// claiming it, logs it once at ERROR with its id, topic and type, and an operator re-arms it
 // with `UPDATE outbox_events SET attempts = 0 WHERE id = ...`. Zero or less means unlimited. Every
 // composition root passes it (TestOutboxRelaysPassAttemptCap).
 func WithMaxAttempts(n int) RelayOption { return func(r *OutboxRelay) { r.maxAttempts = n } }
@@ -137,7 +138,7 @@ func (r *OutboxRelay) Run(ctx context.Context) error {
 		case err != nil:
 			failures++
 			wait = Backoff(r.interval, failures)
-			r.logger.ErrorContext(ctx, "outbox relay pass failed", "error", err.Error(), "published", n, "retry_in", wait.String())
+			r.logger.ErrorContext(ctx, "outbox relay pass failed", "error", errdesc.Describe(err), "published", n, "retry_in", wait.String())
 		case n >= r.batchSize:
 			failures, wait = 0, 0
 		default:
@@ -260,8 +261,8 @@ func (r *OutboxRelay) park(ctx context.Context, tx pgx.Tx, p pendingRow, sendErr
 		return errors.Join(fmt.Errorf("outbox relay: send %s (row %d): %w", p.msg.EventType, p.id, sendErr), fmt.Errorf("outbox relay: park: %w", err))
 	}
 	r.logger.ErrorContext(ctx, "outbox relay: row is undeliverable, parked at the attempt cap and no longer claimed",
-		"outbox_id", p.id, "topic", p.msg.Topic, "event_type", p.msg.EventType, "key", string(p.msg.Key),
-		"attempts", attempts, "max_attempts", r.maxAttempts, "error", sendErr.Error(),
+		"outbox_id", p.id, "topic", p.msg.Topic, "event_type", p.msg.EventType,
+		"attempts", attempts, "max_attempts", r.maxAttempts, "error", errdesc.Describe(sendErr),
 		"rearm", "UPDATE outbox_events SET attempts = 0 WHERE id = <outbox_id>")
 	if r.observer != nil {
 		r.observer.OutboxFailed()
@@ -282,8 +283,8 @@ func (r *OutboxRelay) fail(ctx context.Context, tx pgx.Tx, p pendingRow, sendErr
 		err = errors.Join(err, fmt.Errorf("outbox relay: commit: %w", cerr))
 	} else if r.maxAttempts > 0 && attempts >= r.maxAttempts {
 		r.logger.ErrorContext(ctx, "outbox relay: row reached the attempt cap and is no longer claimed",
-			"outbox_id", p.id, "topic", p.msg.Topic, "event_type", p.msg.EventType, "key", string(p.msg.Key),
-			"attempts", attempts, "max_attempts", r.maxAttempts, "error", sendErr.Error(),
+			"outbox_id", p.id, "topic", p.msg.Topic, "event_type", p.msg.EventType,
+			"attempts", attempts, "max_attempts", r.maxAttempts, "error", errdesc.Describe(sendErr),
 			"rearm", "UPDATE outbox_events SET attempts = 0 WHERE id = <outbox_id>")
 	}
 	if r.observer != nil {

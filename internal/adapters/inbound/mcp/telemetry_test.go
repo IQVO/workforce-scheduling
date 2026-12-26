@@ -67,3 +67,19 @@ func TestEveryToolCallRunsInASpanWithItsAuthority(t *testing.T) {
 		t.Errorf("%d spans carry an error, want the one refusal", errored)
 	}
 }
+
+// A call the SDK refuses before its handler has a span too, without the caller's text.
+func TestARefusedCallHasASpanWithoutTheCallersText(t *testing.T) {
+	r := seeded(t)
+	sr := recordSpans(t)
+	r.call("get_work_rules", map[string]any{"ASSOC-SECRET": 1})
+	var found bool
+	for _, s := range sr.Ended() {
+		if s.Name() == "mcp.tool refused" {
+			found = s.Status().Code == codes.Error && s.Status().Description == "invalid-request"
+		}
+	}
+	if !found {
+		t.Fatalf("spans = %v, want one errored mcp.tool refused", sr.Ended())
+	}
+}

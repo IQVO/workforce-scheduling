@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry"
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 	"github.com/claudioed/workforce-scheduling/internal/application/housekeeping"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
@@ -101,7 +103,7 @@ func newSweeper(cfg config, pass housekeeping.Passer, metrics *telemetry.Metrics
 	if cfg.attendanceGroup == "" || cfg.sweepInterval <= 0 {
 		return nil
 	}
-	return &housekeeping.AdherenceSweeper{Sweep: pass, Observer: metrics.Attendance(), Logger: logger, Bound: inboundkafka.BoundCause}
+	return &housekeeping.AdherenceSweeper{Sweep: pass, Observer: metrics.Attendance(), Logger: logger, Bound: func(err error) string { return inboundkafka.BoundCause(errors.New(errdesc.Describe(err))) }}
 }
 
 // runnable is a consumer the composition root can run and close.

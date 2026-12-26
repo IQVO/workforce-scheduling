@@ -56,7 +56,7 @@ var attendanceKinds = map[string]struct {
 func decodeAttendance(raw, key []byte) (decodedAttendance, error) {
 	e, err := cloudevents.Decode(raw)
 	if err != nil {
-		return decodedAttendance{}, fmt.Errorf("attendance: decode event: %w", err)
+		return decodedAttendance{}, fmt.Errorf("attendance: decode event: %w", cloudevents.ErrNotCloudEvent)
 	}
 	want, ok := attendanceKinds[e.Type()]
 	if !ok {
@@ -70,7 +70,7 @@ func decodeAttendance(raw, key []byte) (decodedAttendance, error) {
 	}
 	var d attendanceData
 	if err := e.DataAs(&d); err != nil {
-		return bad("decode data: %v", err)
+		return bad("decode data: %s", decodeReason(e.Data(), new(attendanceData)))
 	}
 	if d.AssociateId == nil {
 		return bad("associate_id is missing")

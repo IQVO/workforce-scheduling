@@ -15,6 +15,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
@@ -73,11 +74,11 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		Rules: usecases.NewRulesService(usecases.RulesDeps{
 			Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: clock, Events: sink(),
 		}),
-		Schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: observed(usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
-			// The windows nobody can work apart from time off, which the roster reads through its own facts (ADR 0017): none.
+			// The windows nobody can work apart from time off, which the roster reads through its own facts (ADR 0018): none.
 			Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool), Adherence: projector,
-		}),
+		})),
 		TimeOff: usecases.NewTimeOffService(usecases.TimeOffDeps{
 			Requests: postgres.NewTimeOffRepo(pool), Roster: postgres.NewRosterRepo(pool), UoW: uow, Clock: clock, Ids: system.NewIdGenerator(), Events: sink(),
 		}),
@@ -94,4 +95,10 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		Idempotency:    postgres.NewIdempotencyStore(pool),
 		UoW:            uow,
 	}
+}
+
+// observed attaches the business counters to the schedule service both binaries share.
+func observed(s *usecases.ScheduleService) *usecases.ScheduleService {
+	s.Observer = telemetry.NewScheduleCounters()
+	return s
 }

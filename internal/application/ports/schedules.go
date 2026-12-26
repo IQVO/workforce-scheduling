@@ -34,7 +34,7 @@ type ScheduleRepo interface {
 // RosterFacts reads, from the other aggregates, the facts the rules of a roster are judged by. Every read is a
 // plain read inside the unit of work: it takes no lock. The exceptions are LockAssociates, LockForPublication and
 // LockForApproval, which take the locks that make a decision about the time off of an associate and a write that rests on it
-// happen one way only (ADR 0017).
+// happen one way only (ADR 0018).
 type RosterFacts interface {
 	// Shifts returns the scheduled shifts with those ids; an id that is not stored is missing from the map.
 	Shifts(ctx context.Context, ids []shared.ScheduledShiftId) (map[shared.ScheduledShiftId]schedule.ShiftFact, error)
@@ -52,7 +52,7 @@ type RosterFacts interface {
 	LockAssociates(ctx context.Context, associates []shared.AssociateId) error
 	// LockForPublication takes, until the unit of work ends, the lock of the time off decisions in SHARED mode: any number of
 	// publications hold it together, and no approval does while one does. It is the one lock a publication takes, whatever
-	// the size of the roster, BEFORE it reads the facts (ADR 0017).
+	// the size of the roster, BEFORE it reads the facts (ADR 0018).
 	LockForPublication(ctx context.Context) error
 	// LockForApproval takes the same lock EXCLUSIVELY, after the lock of the associate and before the published assignments
 	// are read: it waits for the publications in flight and makes the ones that come later wait for the approval.

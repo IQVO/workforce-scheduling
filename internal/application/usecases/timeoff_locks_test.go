@@ -53,7 +53,7 @@ func (l logRoster) PublishedAssignments(ctx context.Context, who shared.Associat
 }
 
 // An approval takes the lock of the associate, then the lock of the decisions exclusively, before it reads the published
-// assignments, in that order always (it is the order the deadlock argument of ADR 0017 rests on), and a decision that the
+// assignments, in that order always (it is the order the deadlock argument of ADR 0018 rests on), and a decision that the
 // state refuses takes no lock at all.
 func TestAnApprovalLocksTheAssociateBeforeItReadsThePublishedAssignments(t *testing.T) {
 	e, _ := ready(t)

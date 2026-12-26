@@ -1,4 +1,4 @@
-# ADR 0017: Time off requests: the aggregate, the rule it adds to the roster and the one event it raises
+# ADR 0018: Time off requests: the aggregate, the rule it adds to the roster and the one event it raises
 
 ## Status
 

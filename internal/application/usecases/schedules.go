@@ -38,7 +38,11 @@ type ScheduleDeps struct {
 // loads the schedule under lock, fetches the facts the rules need with plain reads, calls the aggregate, saves
 // it over the version it loaded and appends the events it raised in the same unit; a command the aggregate
 // refuses saves nothing and appends nothing. The domain never reads a repository: it gets the facts as values.
-type ScheduleService struct{ d ScheduleDeps }
+type ScheduleService struct {
+	d ScheduleDeps
+	// Observer, when set, is told how each assignment and publication ended.
+	Observer ports.ScheduleObserver
+}
 
 // NewScheduleService returns a ScheduleService over the ports; it panics without one of the fact readers.
 func NewScheduleService(d ScheduleDeps) *ScheduleService {

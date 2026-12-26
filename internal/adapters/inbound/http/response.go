@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 )
 
 // maxBodyBytes bounds a request body; every body here is a few KB at most.
@@ -66,7 +68,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	p := problemFor(err)
 	detail := err.Error()
 	if p.status >= http.StatusInternalServerError {
-		slog.ErrorContext(r.Context(), "request failed", "error", logReplacer.Replace(err.Error()), "method", logReplacer.Replace(r.Method), "path", logReplacer.Replace(r.URL.Path))
+		slog.ErrorContext(r.Context(), "request failed", "error", logReplacer.Replace(errdesc.Describe(err)), "method", logReplacer.Replace(r.Method), "route", routePattern(r))
 		detail = p.detail
 	}
 	if p.retryAfter != "" {

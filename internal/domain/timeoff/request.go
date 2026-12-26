@@ -137,7 +137,7 @@ func (r *Request) Decline(now time.Time) error {
 }
 
 // Cancel withdraws a REQUESTED or APPROVED request. It is terminal and raises nothing: whoever read TimeOffApproved is told
-// nothing (ADR 0017 records why no consumer needs it yet).
+// nothing (ADR 0018 records why no consumer needs it yet).
 func (r *Request) Cancel(now time.Time) error {
 	if err := r.check(StateCancelled, now); err != nil {
 		return err

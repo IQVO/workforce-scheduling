@@ -71,7 +71,7 @@ func waitUntilBlocked(t *testing.T, pool *pgxpool.Pool, holderPid int) (granted,
 	return 0, 0
 }
 
-// LockAssociates takes the key the save of a schedule takes (ADR 0017): another session must not be able to take
+// LockAssociates takes the key the save of a schedule takes (ADR 0018): another session must not be able to take
 // `work_schedule_associate:<id>` while LockAssociates holds it, and must be able to take one nobody locked.
 func TestLockAssociatesTakesTheKeyTheScheduleSaveTakes(t *testing.T) {
 	pool := pgtest.NewPool(t)
@@ -214,7 +214,7 @@ func TestAPublicationDoesNotWaitForAnotherPublication(t *testing.T) {
 }
 
 // An assignment takes the lock of its associate and nothing of the decisions: it goes through at once while an approval of
-// another associate holds the lock of the decisions (ADR 0017: assign unchanged).
+// another associate holds the lock of the decisions (ADR 0018: assign unchanged).
 func TestAnAssignmentDoesNotTakeTheLockOfTheDecisions(t *testing.T) {
 	pool := pgtest.NewPool(t)
 	w := &racer{rosterWired: newRosterWiredOn(t, pool, nil)}

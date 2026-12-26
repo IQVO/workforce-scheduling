@@ -46,7 +46,7 @@ info:
     once as `ScheduleAdherenceMissed`. A fact that names no site is only listed (`/adherence/unmatched`). Adherence is a report: it
     is never an input of the schedule.
 
-    The **time off requests** (ADR 0017): an associate is away for a window (two instants in UTC, or whole days in a zone, at most 366
+    The **time off requests** (ADR 0018): an associate is away for a window (two instants in UTC, or whole days in a zone, at most 366
     days) for a reason that is a code of a closed list, never free text. A request is `REQUESTED`, then `APPROVED`, `DECLINED` or
     `CANCELLED` (an approved one can be cancelled); the decisions are resources (`approvals`, `declinations`, `cancellations`) and
     every other transition is `409 illegal-time-off-transition`. An approved request blocks the roster: an assignment inside its window is
@@ -1597,7 +1597,7 @@ paths:
       description: |
         Cancels a `REQUESTED` or an `APPROVED` request. `CANCELLED` is terminal, and the roster is free of the window as soon as
         the cancellation commits. It raises nothing, the cancellation of an approved request included: no event tells a
-        consumer of `TimeOffApproved` that the window ended (ADR 0017). A request in another state is `409
+        consumer of `TimeOffApproved` that the window ended (ADR 0018). A request in another state is `409
         illegal-time-off-transition` (FINAL). Requires an `Idempotency-Key`. The request takes no body: one that is sent is not read.
       tags: [Time off]
       parameters:
@@ -2322,7 +2322,7 @@ components:
         and `violation_count`, how many there are in all), `no-work-profile`, `shift-not-schedulable` (the shift is
         cancelled), `shift-outside-site` (FINAL), `shift-outside-period` (FINAL), `home-site-mismatch`,
         `qualification-missing`, `associate-unavailable`, `rest-rule-broken`, `weekly-minutes-exceeded`,
-        `consecutive-days-exceeded`, `assignment-inside-time-off` (the shift overlaps approved time off of the associate, ADR 0017), `invalid-period` (FINAL), `invalid-site-code`, `invalid-local-date`,
+        `consecutive-days-exceeded`, `assignment-inside-time-off` (the shift overlaps approved time off of the associate, ADR 0018), `invalid-period` (FINAL), `invalid-site-code`, `invalid-local-date`,
         `invalid-associate-id`, `invalid-qualification-name`, `invalid-scheduled-shift-id`.
       content:
         application/problem+json:

@@ -11,7 +11,7 @@ import (
 	"github.com/arch-go/arch-go/api/configuration"
 )
 
-// ADR 0017 keeps the time off requests apart from the rest of the domain. The roster learns of an approved window through the
+// ADR 0018 keeps the time off requests apart from the rest of the domain. The roster learns of an approved window through the
 // facts it is handed (schedule.AssociateFact.TimeOff, plain windows), never by importing the aggregate; the aggregate reads
 // the roster through a port, never by importing it; and the coverage and the adherence, which read the published roster, know
 // nothing of it.
@@ -78,7 +78,7 @@ func TestTheTimeOffUseCasesAndTheReadModelsNeverReachForEachOther(t *testing.T) 
 		}
 		checked++
 		for _, f := range crossReads(path, read(path)) {
-			t.Errorf("%s: the time off, the coverage and the adherence never read each other (ADR 0017)", f)
+			t.Errorf("%s: the time off, the coverage and the adherence never read each other (ADR 0018)", f)
 		}
 		return nil
 	})

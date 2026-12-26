@@ -14,7 +14,7 @@ type Event interface {
 
 // TimeOffApproved is raised when a request is approved: the associate is away from From to To (UTC, To excluded). It is the
 // only event of the aggregate. A request, a decline and a cancellation are internal, and so is the cancellation of an
-// approved request, because no consumer of this event exists yet (ADR 0017). A consumer keeps the highest version per
+// approved request, because no consumer of this event exists yet (ADR 0018). A consumer keeps the highest version per
 // time off id.
 type TimeOffApproved struct {
 	Site        shared.SiteCode

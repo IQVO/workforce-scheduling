@@ -123,7 +123,7 @@
   of the clock is applied as of the clock (`Record.Clamped`).
   Adherence is a report, never an input: `schedule`, `rules`, `calendar`, `profile` and `coverage` do not import it
   (`TestAdherenceIsNeverAnInputOfTheSchedule`), and it holds no name, wage, cost or score.
-- The time off request (ADR 0017, package `internal/domain/timeoff`) is the `TimeOffRequest` aggregate: a window of two
+- The time off request (ADR 0018, package `internal/domain/timeoff`) is the `TimeOffRequest` aggregate: a window of two
   whole-minute UTC instants (at most 366 days, the years 2000 to 2100; `DateWindow` writes it as local days through the
   calendar's DST rules), a reason that is a code of a closed list (no free text, no health reason), four states
   (`REQUESTED` to `APPROVED`, `DECLINED` or `CANCELLED`; `APPROVED` to `CANCELLED`) and a `version` of one plus the decisions

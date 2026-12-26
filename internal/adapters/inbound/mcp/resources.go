@@ -35,7 +35,7 @@ func (d Deps) registerResources(server *mcp.Server) {
 		}
 		out, err := d.getCoverage(ctx, getCoverageInput{ScheduledShiftID: shift, PathID: path})
 		if err != nil {
-			return nil, mapError(err)
+			return nil, mapErrorContext(ctx, err)
 		}
 		body, err := json.Marshal(out)
 		if err != nil {
