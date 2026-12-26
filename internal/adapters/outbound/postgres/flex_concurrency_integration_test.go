@@ -269,6 +269,7 @@ func TestAnOfferAndEveryChangeOfTheCoverageNeverDeadlockOrLeaveAStaleOffer(t *te
 		if err := w.plan(shift, 6); err != nil {
 			t.Fatal(err)
 		}
+		earlier := w.offerIds(t) // the offers of the rounds before: the roster they stood over is gone
 		id, err := w.offer(shift, "VET", 1+round%4)
 		if err != nil {
 			t.Fatalf("round %d: open: %v", round, err)
@@ -282,7 +283,7 @@ func TestAnOfferAndEveryChangeOfTheCoverageNeverDeadlockOrLeaveAStaleOffer(t *te
 		if t.Failed() {
 			return
 		}
-		w.invariants(t, round, ref, shift)
+		w.invariants(t, round, ref, shift, earlier)
 		w.reset(t, ref, shift, pool)
 	}
 }
@@ -346,9 +347,31 @@ func (w *flexRacer) reset(t *testing.T, ref usecases.ScheduleRef, shift string, 
 	}
 }
 
+// offerIds is the set of the ids of every offer stored.
+func (w *flexRacer) offerIds(t *testing.T) map[string]bool {
+	t.Helper()
+	rows, err := w.pool.Query(context.Background(), `SELECT id::text FROM flex_offers`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		out[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // invariants reads everything stored and fails on an offer that breaks one of the rules of the aggregate or that the coverage no
 // longer supports.
-func (w *flexRacer) invariants(t *testing.T, round int, ref usecases.ScheduleRef, shift string) {
+func (w *flexRacer) invariants(t *testing.T, round int, ref usecases.ScheduleRef, shift string, earlier map[string]bool) {
 	t.Helper()
 	ctx := context.Background()
 	sc, err := w.schedules.GetSchedule(ctx, ref)
@@ -384,6 +407,9 @@ func (w *flexRacer) invariants(t *testing.T, round int, ref usecases.ScheduleRef
 	rows.Close()
 	open := 0
 	for _, r := range all {
+		if earlier[r.id] { // reset took its heads off the roster at the end of its round; it is not what this round did
+			continue
+		}
 		w.assertHeads(t, round, r.id, r.offered, published)
 		if r.state != "OPEN" {
 			continue
