@@ -227,7 +227,7 @@ func (w *flexRacer) race(t *testing.T, round int, id string, who []string) (won,
 func (w *flexRacer) assertFilled(t *testing.T, round int, id string, ref usecases.ScheduleRef, shift string) []string {
 	t.Helper()
 	state, why, offered, taken, version, heads := w.storedOffer(t, id)
-	if fmt.Sprint(state, why, offered, taken, version, len(heads)) != "FILLED FILLED 3 3 5 3" {
+	if got := fmt.Sprintf("%s %s %d %d %d %d", state, why, offered, taken, version, len(heads)); got != "FILLED FILLED 3 3 5 3" {
 		t.Fatalf("round %d: stored %s %s %d/%d v%d %v", round, state, why, taken, offered, version, heads)
 	}
 	sc, err := w.schedules.GetSchedule(context.Background(), ref)
