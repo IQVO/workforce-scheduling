@@ -142,3 +142,32 @@ Feature: Flex offers fill a coverage gap with extra time and free a surplus with
     When a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened
     Then the answer is 201
     And no flex offer announcement besides "FlexOfferOpened" was made
+
+  Scenario: A reschedule that leaves the window past the new start closes the offer
+    Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
+    And the roster is published
+    And a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened until the shift starts
+    When the "DAY" shift of "2026-12-28" is rescheduled to start "2026-12-28T04:00:00Z" and end "2026-12-28T12:00:00Z"
+    Then the flex offer is CLOSED with 0 of 2 heads at version 2
+    And the last flex offer announcement closes the offer with "SHIFT_RESCHEDULED" at version 2
+    When "A200" accepts the flex offer
+    Then the answer is 409 "flex-offer-not-open"
+
+  Scenario: A reschedule that keeps the bound leaves the offer open
+    Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
+    And the roster is published
+    And a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened until the shift starts
+    When the "DAY" shift of "2026-12-28" is rescheduled to start "2026-12-28T07:00:00Z" and end "2026-12-28T13:00:00Z"
+    Then the flex offer is OPEN with 0 of 2 heads at version 1
+    And the flex offer announcements are "FlexOfferOpened"
+
+  Scenario: An offer whose window is over says it is expired and stays open
+    Given a labour plan requires 3 heads of "PICK" on the "DAY" shift of "2026-12-28"
+    And the roster is published
+    And a VET of 2 heads for "PICK" on the "DAY" shift of "2026-12-28" is opened
+    Then the flex offer is not expired
+    When the clock reads "2026-12-21T12:00:00Z"
+    Then the flex offer is expired
+    And the flex offer is OPEN with 0 of 2 heads at version 1
+    When "A200" accepts the flex offer
+    Then the answer is 409 "flex-offer-outside-window"

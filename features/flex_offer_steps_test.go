@@ -62,6 +62,9 @@ func registerFlexOffers(sc *godog.ScenarioContext, w *world) {
 		w.freshKey("POST", "/flex-offers/"+w.flexState().id+"/acceptances", jsonBody(map[string]string{"associate_id": who}))
 		return nil
 	})
+	sc.Step(`^a VET of (\d+) heads? for "([^"]*)" on the "([^"]*)" shift of "([^"]*)" is opened until the shift starts$`, w.openFlexOfferUntilTheStart)
+	sc.Step(`^the "([^"]*)" shift of "([^"]*)" is rescheduled to start "([^"]*)" and end "([^"]*)"$`, w.rescheduleShiftOf)
+	sc.Step(`^the flex offer is (not )?expired$`, w.assertFlexExpired)
 	sc.Step(`^the flex offer is withdrawn$`, func() error {
 		w.freshKey("POST", "/flex-offers/"+w.flexState().id+"/closures", "")
 		return nil
@@ -133,6 +136,45 @@ func (w *world) assertNotOnShift(who, code, date string) error {
 		if m := a.(map[string]any); m["associate_id"] == who && m["scheduled_shift_id"] == shift {
 			return fmt.Errorf("%s is on the shift: %v", who, m)
 		}
+	}
+	return nil
+}
+
+// openFlexOfferUntilTheStart opens a VET whose window runs to the start of the shift: the DAY pattern starts at 06:00 in Lisbon,
+// which is 06:00 UTC in December.
+func (w *world) openFlexOfferUntilTheStart(heads int, path, code, date string) error {
+	shift, err := w.shiftOf(code, date)
+	if err != nil {
+		return err
+	}
+	a := w.freshKey("POST", "/sites/WH1/flex-offers", jsonBody(map[string]any{
+		"scheduled_shift_id": shift, "path": path, "kind": "VET", "heads_offered": heads,
+		"opens_at": "2026-12-20T12:00:00Z", "closes_at": date + "T06:00:00Z", "reason_code": "UNDERSTAFFED",
+	}))
+	if id, ok := w.object()["id"].(string); ok && a.status == http.StatusCreated {
+		w.flexState().id = id
+	}
+	return nil
+}
+
+func (w *world) rescheduleShiftOf(code, date, start, end string) error {
+	shift, err := w.shiftOf(code, date)
+	if err != nil {
+		return err
+	}
+	if a := w.freshKey("POST", "/scheduled-shifts/"+shift+"/reschedules", jsonBody(map[string]string{"start": start, "end": end})); a.status != http.StatusOK {
+		return fmt.Errorf("reschedule = %d %s", a.status, a.body)
+	}
+	return nil
+}
+
+func (w *world) assertFlexExpired(not string) error {
+	got, err := w.readFlex()
+	if err != nil {
+		return err
+	}
+	if want := not == ""; got["expired"] != want {
+		return fmt.Errorf("expired = %v, want %v in %v", got["expired"], want, got)
 	}
 	return nil
 }
