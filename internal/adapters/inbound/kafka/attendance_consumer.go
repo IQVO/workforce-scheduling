@@ -12,6 +12,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/producespan"
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
@@ -133,9 +135,14 @@ func (c *AttendanceConsumer) Close() error {
 // contract failure, and a write the store refuses because of the data (SQLSTATE class 22 or 23), is dead-lettered at once:
 // no retry can fix it. Any other apply failure is retried until it succeeds or the consumer is stopped: it is never
 // dead-lettered and its offset is never committed before it is applied.
-func (c *AttendanceConsumer) handleFetched(ctx context.Context, msg segmentio.Message) error {
+func (c *AttendanceConsumer) handleFetched(ctx context.Context, msg segmentio.Message) (failure error) {
 	ctx, span := startLabourPlanSpan(ctx, msg)
 	defer span.End()
+	defer func() {
+		if failure != nil && ctx.Err() == nil {
+			span.SetStatus(codes.Error, "message not committed")
+		}
+	}()
 
 	m, err := decodeAttendance(msg.Value, msg.Key)
 	if err != nil {
@@ -185,7 +192,7 @@ func (c *AttendanceConsumer) applyWithRetry(ctx context.Context, rec adherence.R
 			return "", err
 		}
 		c.observe(ctx, usecases.OutcomeRetried)
-		reason := strings.ReplaceAll(strings.ReplaceAll(BoundCause(err), "\r", ""), "\n", "")
+		reason := strings.ReplaceAll(strings.ReplaceAll(BoundCause(errors.New(errdesc.Describe(err))), "\r", ""), "\n", "")
 		c.logger.WarnContext(ctx, "attendance: applying the message failed, retrying; the offset stays uncommitted",
 			"attempt", attempt, "retry_in", wait, "error", reason)
 		select {
@@ -202,11 +209,19 @@ func (c *AttendanceConsumer) applyWithRetry(ctx context.Context, rec adherence.R
 // function, before the logger sees it.
 func (c *AttendanceConsumer) deadLetter(ctx context.Context, span trace.Span, msg segmentio.Message, cause error) error {
 	reason := strings.ReplaceAll(strings.ReplaceAll(BoundCause(cause), "\r", ""), "\n", "")
-	span.RecordError(errors.New(reason))
-	span.SetStatus(codes.Error, reason)
+	shown := reason
+	if errors.Is(cause, ports.ErrStoreRejected) {
+		shown = errdesc.Describe(cause) // a database message quotes the values of the row
+	}
+	span.RecordError(errors.New(shown))
+	span.SetStatus(codes.Error, shown)
 	c.logger.ErrorContext(ctx, "attendance: sending message to the dead-letter topic",
-		"dlq_topic", c.topic+AttendanceDLQTopicSuffix, "offset", msg.Offset, "partition", msg.Partition, "reason", reason)
-	if err := c.dlq.WriteMessages(ctx, segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, reason, c.now())}); err != nil {
+		"dlq_topic", c.topic+AttendanceDLQTopicSuffix, "offset", msg.Offset, "partition", msg.Partition, "reason", shown)
+	dead := segmentio.Message{Key: msg.Key, Value: msg.Value, Headers: dlqHeaders(msg, reason, c.now())}
+	sendCtx, end := producespan.Start(ctx, c.topic+AttendanceDLQTopicSuffix, &dead)
+	err := c.dlq.WriteMessages(sendCtx, dead)
+	end(err)
+	if err != nil {
 		return fmt.Errorf("attendance: publish to dead-letter topic: %w", err)
 	}
 	c.observe(ctx, usecases.OutcomePoison)

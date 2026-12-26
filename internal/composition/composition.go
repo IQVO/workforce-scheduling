@@ -15,6 +15,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
@@ -71,11 +72,11 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		Rules: usecases.NewRulesService(usecases.RulesDeps{
 			Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: clock, Events: sink(),
 		}),
-		Schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: observed(usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
 			// Time off is not a concept of this service yet: nobody is ever blocked. A later adapter replaces this one.
 			Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool), Adherence: projector,
-		}),
+		})),
 		Coverage:  usecases.NewCoverageService(postgres.NewCoverageReader(pool)),
 		Adherence: usecases.NewAdherenceService(postgres.NewAdherenceReader(pool)),
 		RecordLabour: &usecases.RecordLabourRequirement{
@@ -89,4 +90,10 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		Idempotency:    postgres.NewIdempotencyStore(pool),
 		UoW:            uow,
 	}
+}
+
+// observed attaches the business counters to the schedule service both binaries share.
+func observed(s *usecases.ScheduleService) *usecases.ScheduleService {
+	s.Observer = telemetry.NewScheduleCounters()
+	return s
 }

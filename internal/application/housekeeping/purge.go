@@ -10,6 +10,8 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
+
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 )
 
 const (
@@ -107,7 +109,7 @@ func (p *IdempotencyPurger) logPass(ctx context.Context) {
 func logPurge(ctx context.Context, logger *slog.Logger, what string, n int, err error) {
 	switch {
 	case err != nil && ctx.Err() == nil:
-		logger.WarnContext(ctx, what+" failed", "purged", n, "error", err.Error())
+		logger.WarnContext(ctx, what+" failed", "purged", n, "error", errdesc.Describe(err))
 	case n > 0:
 		logger.InfoContext(ctx, what, "purged", n)
 	}

@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // bigPoison is a valid CloudEvent whose data has a wrongly typed field and 600 KB of padding: the decoder's own error
@@ -81,7 +82,13 @@ func TestTheBoundedCauseIsWhatTheLogAndTheSpanCarry(t *testing.T) {
 	if len(reasons) != 1 || len(reasons[0]) > MaxCauseBytes+len(CauseMarker) {
 		t.Fatalf("log reasons = %d of the lengths %v, want one of at most %d bytes", len(reasons), lengths(reasons), MaxCauseBytes+len(CauseMarker))
 	}
-	spans := exporter.GetSpans()
+	// changed because: the dead-letter write now has a producer span beside the consume span.
+	var spans tracetest.SpanStubs
+	for _, s := range exporter.GetSpans() {
+		if s.SpanKind == trace.SpanKindConsumer {
+			spans = append(spans, s)
+		}
+	}
 	if len(spans) != 1 {
 		t.Fatalf("spans = %d, want one", len(spans))
 	}

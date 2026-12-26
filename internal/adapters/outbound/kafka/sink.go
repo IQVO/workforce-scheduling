@@ -12,6 +12,7 @@ import (
 
 	kafkago "github.com/segmentio/kafka-go"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/producespan"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/events"
 )
 
@@ -86,7 +87,10 @@ func (s *Sink) Send(ctx context.Context, m events.Message) error {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	msg := kafkago.Message{Topic: m.Topic, Key: m.Key, Value: m.Value, Headers: events.KafkaHeaders(m.Headers)}
-	if err := s.writer.WriteMessages(ctx, msg); err != nil {
+	ctx, end := producespan.Start(ctx, m.Topic, &msg)
+	err := s.writer.WriteMessages(ctx, msg)
+	end(err)
+	if err != nil {
 		if permanent(err) {
 			return fmt.Errorf("%w: kafka: write %s to %s: %w", events.ErrUndeliverable, m.EventType, m.Topic, err)
 		}

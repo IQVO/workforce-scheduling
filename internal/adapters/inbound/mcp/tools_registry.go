@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel"
@@ -50,6 +51,9 @@ func (d Deps) registerTools(server *mcp.Server) {
 // startSpan opens the span of one tool call: mcp.tool <name>, with the authority of the tool and the operation, as the
 // fleet's agent telemetry names them.
 func startSpan(ctx context.Context, tool *mcp.Tool) (context.Context, trace.Span) {
+	if opened, ok := ctx.Value(spanOpenedKey{}).(*bool); ok {
+		*opened = true
+	}
 	level, _ := tool.Meta[authorityMetaKey].(string)
 	return otel.Tracer(tracerName).Start(ctx, "mcp.tool "+tool.Name, trace.WithAttributes(
 		attribute.String("mcp.tool.name", tool.Name),
@@ -58,9 +62,31 @@ func startSpan(ctx context.Context, tool *mcp.Tool) (context.Context, trace.Span
 	))
 }
 
+// spanOpenedKey carries the flag a handler sets when it opens its span.
+type spanOpenedKey struct{}
+
+// traceRefusedCalls gives a tool call the SDK refused before its handler (an unknown tool, arguments outside the
+// schema) a span too. The name and the error text are the caller's, so neither is recorded.
+func traceRefusedCalls(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method != "tools/call" {
+			return next(ctx, method, req)
+		}
+		opened, start := false, time.Now()
+		res, err := next(context.WithValue(ctx, spanOpenedKey{}, &opened), method, req)
+		if !opened {
+			_, span := otel.Tracer(tracerName).Start(ctx, "mcp.tool refused", trace.WithTimestamp(start),
+				trace.WithAttributes(attribute.String("gen_ai.operation.name", "execute_tool")))
+			span.SetStatus(codes.Error, "invalid-request")
+			span.End()
+		}
+		return res, err
+	}
+}
+
 // refuse is the tool result of a failed call and marks the span with the slug of the problem (a bounded value).
 func refuse(span trace.Span, err error) *mcp.CallToolResult {
-	res, te := failed(err)
+	res, te := failed(trace.ContextWithSpan(context.Background(), span), err)
 	span.SetStatus(codes.Error, te.slug)
 	return res
 }

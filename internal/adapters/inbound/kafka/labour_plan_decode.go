@@ -56,7 +56,7 @@ type decodedPlan struct {
 func decodeLabourPlan(raw, key []byte) (decodedPlan, error) {
 	e, err := cloudevents.Decode(raw)
 	if err != nil {
-		return decodedPlan{}, fmt.Errorf("labour plan: decode event: %w", err)
+		return decodedPlan{}, fmt.Errorf("labour plan: decode event: %w", cloudevents.ErrNotCloudEvent)
 	}
 	if e.Type() != typeLabourPlanCommitted {
 		return decodedPlan{}, nil
@@ -69,7 +69,7 @@ func decodeLabourPlan(raw, key []byte) (decodedPlan, error) {
 	}
 	var d labourPlanCommittedData
 	if err := e.DataAs(&d); err != nil {
-		return bad("decode data: %v", err)
+		return bad("decode data: %s", decodeReason(e.Data(), new(labourPlanCommittedData)))
 	}
 	req, err := d.requirement()
 	if err != nil {
