@@ -35,6 +35,7 @@ var scheduleCatalogue = []catalogueEntry{
 	{schedule.ErrHomeSiteMismatch, entry(422, "home-site-mismatch", "The associate is based at another site"), replayRetryable},
 	{schedule.ErrQualificationMissing, entry(422, "qualification-missing", "The associate does not hold the qualification of the intended path"), replayRetryable},
 	{schedule.ErrAssociateUnavailable, entry(422, "associate-unavailable", "The associate is unavailable during the shift"), replayRetryable},
+	{schedule.ErrAssignmentInsideTimeOff, entry(422, "assignment-inside-time-off", "The shift overlaps approved time off of the associate"), replayRetryable},
 	{schedule.ErrRestRule, entry(422, "rest-rule-broken", "Less than the minimum rest lies between two shifts of the associate"), replayRetryable},
 	{schedule.ErrWeeklyMinutes, entry(422, "weekly-minutes-exceeded", "The associate would work more than the maximum minutes of the week"), replayRetryable},
 	{schedule.ErrConsecutiveDays, entry(422, "consecutive-days-exceeded", "The associate would work more than the maximum consecutive days"), replayRetryable},

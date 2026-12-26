@@ -9,7 +9,8 @@
 // fidelity_contract.go the snapshot round trip across zones and offset changes;
 // concurrency_contract.go racing writers; profiles_contract.go, profiles_paging_contract.go and
 // profiles_concurrency_contract.go the work profile repository; schedules_*_contract.go and roster_contract.go the work schedule
-// repository and the facts read for it; uow_contract.go the unit of work, its panics and the
+// repository and the facts read for it; timeoff_contract.go and timeoff_facts_contract.go the time off repository and the facts
+// of the roster that rest on it; uow_contract.go the unit of work, its panics and the
 // event sink; idempotency_contract.go the store of answers kept under an Idempotency-Key; outbox_contract.go the
 // messages the event sink encodes and when they exist.
 package repocontract
@@ -40,8 +41,12 @@ type Env struct {
 	// implementation that has none cannot pass.
 	Schedules ports.ScheduleRepo
 	Roster    ports.RosterFacts
-	UoW       ports.UnitOfWork
-	Events    ports.EventSink
+	// TimeOff is the time off request repository; Run exercises it (RunTimeOffContract) together with the facts of the roster
+	// that rest on time off (Roster.ApprovedTimeOff, PublishedAssignments, LockAssociates, LockForPublication, LockForApproval), so an implementation that has
+	// none cannot pass.
+	TimeOff ports.TimeOffRepo
+	UoW     ports.UnitOfWork
+	Events  ports.EventSink
 	// Idempotency is the store of answers kept under an Idempotency-Key.
 	Idempotency ports.IdempotencyStore
 	// Coverage is the projector of the coverage rows, Requirements the local copy of the labour plans, Consumed the
@@ -72,6 +77,7 @@ func Run(t *testing.T, f Factory) {
 	RunProfileRepoContract(t, f)
 	RunRulePolicyRepoContract(t, f)
 	RunScheduleRepoContract(t, f)
+	RunTimeOffContract(t, f)
 	RunCoverageContract(t, f)
 	RunAdherenceContract(t, f)
 	RunUnitOfWorkContract(t, f)

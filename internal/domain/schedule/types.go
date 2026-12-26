@@ -75,6 +75,9 @@ var (
 	ErrQualificationMissing = errors.New("the associate does not hold the qualification of the intended path on the day of the shift")
 	// ErrAssociateUnavailable is returned when the shift overlaps a window the associate cannot work.
 	ErrAssociateUnavailable = errors.New("the associate is unavailable during the shift")
+	// ErrAssignmentInsideTimeOff is returned when the shift overlaps the window of an approved time off request of the
+	// associate (ADR 0018). The time off ends where the shift may begin: windows that only touch do not overlap.
+	ErrAssignmentInsideTimeOff = errors.New("the shift overlaps approved time off of the associate")
 	// ErrDoubleBooked is returned when the shift overlaps another shift of the associate, in any schedule of any site.
 	ErrDoubleBooked = errors.New("the associate is booked on an overlapping shift")
 	// ErrRestRule is returned when less than the minimum rest lies between two shifts of the associate.

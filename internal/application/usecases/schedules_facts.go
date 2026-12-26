@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
@@ -52,9 +53,23 @@ func (sp span) widen(w schedule.Window, day shared.LocalDate) span {
 	return sp
 }
 
+// widest is the span of time that holds every span: the earliest start and the latest end.
+func widest(spans map[shared.AssociateId]span) (time.Time, time.Time) {
+	var from, to time.Time
+	for _, sp := range spans {
+		if from.IsZero() || sp.window.Start.Before(from) {
+			from = sp.window.Start
+		}
+		if sp.window.End.After(to) {
+			to = sp.window.End
+		}
+	}
+	return from, to
+}
+
 // associateFacts reads, for each associate and the span it is judged over, the profile (all of them in one read; an associate with none is
-// left out, which the domain reads as ErrNoProfile), the bookings in the other schedules and the windows it
-// cannot work.
+// left out, which the domain reads as ErrNoProfile), the bookings in the other schedules, the windows it
+// cannot work and the windows of its approved time off.
 func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.ScheduleKey, spans map[shared.AssociateId]span) (map[shared.AssociateId]schedule.AssociateFact, error) {
 	out := make(map[shared.AssociateId]schedule.AssociateFact, len(spans))
 	if len(spans) == 0 {
@@ -80,6 +95,11 @@ func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.Sched
 	if err != nil {
 		return nil, err
 	}
+	from, to := widest(spans)
+	timeOff, err := s.d.Roster.ApprovedTimeOff(ctx, ids, from, to)
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range ids {
 		p, ok := profiles[a]
 		if !ok {
@@ -89,7 +109,7 @@ func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.Sched
 		if err != nil {
 			return nil, err
 		}
-		out[a] = schedule.AssociateFact{HomeSite: p.HomeSite(), Qualifications: p.Qualifications(), Others: bookings[a], Blocked: blocked}
+		out[a] = schedule.AssociateFact{HomeSite: p.HomeSite(), Qualifications: p.Qualifications(), Others: bookings[a], Blocked: blocked, TimeOff: timeOff[a]}
 	}
 	return out, nil
 }

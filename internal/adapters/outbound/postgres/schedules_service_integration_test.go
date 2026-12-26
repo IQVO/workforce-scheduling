@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
@@ -16,6 +18,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
+	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
 
 var period = usecases.ScheduleRef{Site: "WH1", From: "2026-12-21", To: "2027-01-17"}
@@ -26,11 +29,18 @@ type rosterWired struct {
 	*wired
 	profiles  *usecases.ProfileService
 	schedules *usecases.ScheduleService
+	timeOff   *usecases.TimeOffService
 }
 
 func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *rosterWired {
 	t.Helper()
-	w := newWired(t)
+	return newRosterWiredOn(t, pgtest.NewPool(t), sink)
+}
+
+// newRosterWiredOn is newRosterWired over a pool the test made (one that counts statements, for example).
+func newRosterWiredOn(t *testing.T, pool *pgxpool.Pool, sink func(ports.EventSink) ports.EventSink) *rosterWired {
+	t.Helper()
+	w := wire(t, pool)
 	var events ports.EventSink = w.sink
 	if sink != nil {
 		events = sink(events)
@@ -39,6 +49,7 @@ func newRosterWired(t *testing.T, sink func(ports.EventSink) ports.EventSink) *r
 	uow := watched(t, w.pool)
 	return &rosterWired{
 		wired:    w,
+		timeOff:  usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: postgres.NewTimeOffRepo(w.pool), Roster: postgres.NewRosterRepo(w.pool), UoW: uow, Clock: clock, Ids: memory.NewSeqIds(), Events: events}),
 		profiles: usecases.NewProfileService(usecases.ProfileDeps{Profiles: postgres.NewProfileRepo(w.pool), UoW: uow, Clock: clock, Events: w.sink}),
 		schedules: usecases.NewScheduleService(usecases.ScheduleDeps{
 			Schedules: postgres.NewScheduleRepo(w.pool), Roster: postgres.NewRosterRepo(w.pool), Profiles: postgres.NewProfileRepo(w.pool),

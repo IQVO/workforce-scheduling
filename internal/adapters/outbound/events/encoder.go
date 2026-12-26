@@ -17,6 +17,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
+	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
 
 // The entity segment of the `type` of an event: the shift events say "shift", the qualification events,
@@ -132,6 +133,7 @@ func EncodedEventNames() []string {
 		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
 		rules.WorkRulePolicyChanged{}.EventName(), schedule.SchedulePublished{}.EventName(),
 		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(), adherence.ScheduleAdherenceMissed{}.EventName(),
+		timeoff.TimeOffApproved{}.EventName(),
 	}
 	sort.Strings(names)
 	return names

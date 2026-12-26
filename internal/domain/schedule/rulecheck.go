@@ -27,8 +27,8 @@ type slot struct {
 }
 
 // check judges one entry against the facts and the other shifts of its associate, in the order of the
-// rules: the shift, the profile, the home site, the qualification, the unavailable windows, the double
-// booking, the rest, the weekly minutes and the consecutive days. It returns every breach; a shift that is
+// rules: the shift, the profile, the home site, the qualification, the unavailable windows, the approved time
+// off, the double booking, the rest, the weekly minutes and the consecutive days. It returns every breach; a shift that is
 // not schedulable or an associate with no profile stops the check, since nothing else can be said.
 func check(site shared.SiteCode, e Entry, peers []slot, f Facts) []breach {
 	if shift, ok := f.Shifts[e.Shift]; !ok || shift.Cancelled {
@@ -48,6 +48,12 @@ func check(site shared.SiteCode, e Entry, peers []slot, f Facts) []breach {
 	for _, w := range af.Blocked {
 		if w.Overlaps(e.Window) {
 			out = append(out, breach{ErrAssociateUnavailable, "the shift overlaps a window the associate cannot work"})
+			break
+		}
+	}
+	for _, w := range af.TimeOff {
+		if w.Overlaps(e.Window) {
+			out = append(out, breach{ErrAssignmentInsideTimeOff, "the shift overlaps approved time off of the associate"})
 			break
 		}
 	}
