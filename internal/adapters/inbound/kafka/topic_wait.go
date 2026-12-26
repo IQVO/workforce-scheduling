@@ -8,6 +8,8 @@ import (
 	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
+
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 )
 
 // topicWait delays the consumer group join until every topic the consumer
@@ -82,7 +84,7 @@ func (w topicWait) await(ctx context.Context) error {
 		if time.Since(lastLog) >= logEvery {
 			reason := ""
 			if err != nil {
-				reason = strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", ""), "\n", "")
+				reason = strings.ReplaceAll(strings.ReplaceAll(errdesc.Describe(err), "\r", ""), "\n", "")
 			}
 			logger.InfoContext(ctx, "consumed topics do not exist yet; the consumer group has not joined",
 				"missing_topics", missing, "error", reason)

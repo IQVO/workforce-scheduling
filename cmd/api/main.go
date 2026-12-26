@@ -43,6 +43,7 @@ import (
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/system"
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/composition"
 )
@@ -55,7 +56,7 @@ func main() { os.Exit(realMain()) }
 // realMain is main with a return code, so deferred cleanups run before the exit.
 func realMain() int {
 	if err := run(context.Background()); err != nil {
-		newLogger("info").Error("workforce-scheduling api exited with error", "error", err)
+		newLogger("info").Error("workforce-scheduling api exited with error", "error", errdesc.Describe(err))
 		return 1
 	}
 	return 0

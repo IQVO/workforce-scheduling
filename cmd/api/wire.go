@@ -145,7 +145,7 @@ func startConsumer(ctx context.Context, c runnable, sup consumerSupervision) (st
 		if err == nil || ctx.Err() != nil {
 			return
 		}
-		reason := strings.ReplaceAll(strings.ReplaceAll(inboundkafka.BoundCause(err), "\r", ""), "\n", "")
+		reason := strings.ReplaceAll(strings.ReplaceAll(inboundkafka.BoundCause(errors.New(errdesc.Describe(err))), "\r", ""), "\n", "")
 		sup.logger.Error(sup.name+" consumer stopped; exiting so the pod restarts", "error", reason)
 		sup.stopped()
 		sup.exit(1)

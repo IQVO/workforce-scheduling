@@ -209,10 +209,8 @@ func (c *AttendanceConsumer) applyWithRetry(ctx context.Context, rec adherence.R
 // function, before the logger sees it.
 func (c *AttendanceConsumer) deadLetter(ctx context.Context, span trace.Span, msg segmentio.Message, cause error) error {
 	reason := strings.ReplaceAll(strings.ReplaceAll(BoundCause(cause), "\r", ""), "\n", "")
-	shown := reason
-	if errors.Is(cause, ports.ErrStoreRejected) {
-		shown = errdesc.Describe(cause) // a database message quotes the values of the row
-	}
+	// The dead letter keeps the cause; the log and the span must not quote its values.
+	shown := strings.ReplaceAll(strings.ReplaceAll(BoundCause(errors.New(errdesc.Describe(cause))), "\r", ""), "\n", "")
 	span.RecordError(errors.New(shown))
 	span.SetStatus(codes.Error, shown)
 	c.logger.ErrorContext(ctx, "attendance: sending message to the dead-letter topic",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/golang-migrate/migrate/v4/database"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres" // the postgres:// driver
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
@@ -39,7 +40,17 @@ func RunMigrations(databaseURL string) error {
 	}
 	defer func() { _, _ = m.Close() }()
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
+		return fmt.Errorf("apply migrations: %w", unwrappable(err))
 	}
 	return nil
+}
+
+// unwrappable exposes the driver error inside golang-migrate's database.Error, whose text quotes it but which has no
+// Unwrap: without this, redaction of a failed migration cannot tell that it is a Postgres error.
+func unwrappable(err error) error {
+	var dbErr database.Error
+	if errors.As(err, &dbErr) && dbErr.OrigErr != nil {
+		return fmt.Errorf("migration failed at line %d: %w", dbErr.Line, dbErr.OrigErr)
+	}
+	return err
 }
