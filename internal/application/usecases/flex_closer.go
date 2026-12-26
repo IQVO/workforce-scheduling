@@ -107,11 +107,14 @@ func closeReasonOf(ev flex.Event) string {
 	return "none"
 }
 
-// normaliseKeys returns the keys without repeats in the byte order of their keys.
+// normaliseKeys returns the keys without repeats in the byte order of their keys. A publication hands it one key for each
+// assignment, up to 5000, so the repeats are found with a set and not by comparing each key with the ones kept.
 func normaliseKeys(keys []flex.Key) []flex.Key {
+	seen := make(map[flex.Key]struct{}, len(keys))
 	out := make([]flex.Key, 0, len(keys))
 	for _, k := range keys {
-		if !slices.Contains(out, k) {
+		if _, dup := seen[k]; !dup {
+			seen[k] = struct{}{}
 			out = append(out, k)
 		}
 	}

@@ -38,7 +38,13 @@ type flexRacer struct {
 
 func newFlexRacer(t *testing.T) *flexRacer {
 	t.Helper()
-	r := newRacer(t)
+	return newFlexRacerOn(t, &racer{rosterWired: newRosterWired(t, nil)})
+}
+
+// newFlexRacerOn wires the flex offers over the roster of r, which defines its pattern here.
+func newFlexRacerOn(t *testing.T, r *racer) *flexRacer {
+	t.Helper()
+	r.define(t, "DAY", lisbonDays())
 	pool := r.pool
 	uow := watched(t, pool)
 	clock := memory.NewFixedClock(now)
@@ -503,3 +509,46 @@ func TestCancellingAShiftRacingAcceptancesLeavesNoOpenOffer(t *testing.T) {
 	}
 	_ = ref
 }
+
+// A publication sends a fixed number of statements however many assignments it holds, and the closer adds a fixed number to it:
+// publishing 5000 assignments of one path with an open offer on the key sends the statements of a publication without flex
+// offers plus a handful (one read of the open offers of every key, one of the coverage, the save of the closed offer), not one
+// for each assignment. Counted on the work done, never on the clock.
+func TestPublishingFiveThousandAssignmentsWithAnOpenOfferAddsAFixedNumberOfStatements(t *testing.T) {
+	pool, counter := countingPool(t)
+	w := newFlexRacerOn(t, &racer{rosterWired: newRosterWiredOn(t, pool, nil)})
+	ctx := context.Background()
+	ref := w.bigPublication(t, "WH1")
+	if _, err := w.pool.Exec(ctx, `UPDATE work_schedule_assignments SET intended_path = 'PICK' WHERE site = 'WH1'`); err != nil {
+		t.Fatal(err)
+	}
+	var shift string
+	if err := w.pool.QueryRow(ctx, `SELECT scheduled_shift_id::text FROM work_schedule_assignments WHERE site = 'WH1' LIMIT 1`).Scan(&shift); err != nil {
+		t.Fatal(err)
+	}
+	// a plan that wants more than the roster holds, so the publication leaves a gap open and the offer stands
+	if err := w.plan(shift, bigRosterSize+10); err != nil {
+		t.Fatal(err)
+	}
+	// no roster is published yet, so the whole plan is the gap and the offer opens over it
+	id, err := w.offer(shift, "VET", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter.n.Store(0)
+	if _, err := w.sched.PublishSchedule(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _, _, _, _ := w.storedOffer(t, id); state != "OPEN" {
+		t.Fatalf("the offer is %s: the publication left a gap of 10", state)
+	}
+	got := counter.n.Load()
+	t.Logf("publishing %d assignments with the closer wired sent %d statements", bigRosterSize, got)
+	if want := int64(publicationStatements + publicationStatementSlack + flexPublicationStatements); got > want {
+		t.Fatalf("publishing %d assignments sent %d statements, more than the %d + %d + %d of the head: a statement for each assignment or each key?", bigRosterSize, got, publicationStatements, publicationStatementSlack, flexPublicationStatements)
+	}
+}
+
+// flexPublicationStatements is what the closer may add to a publication: the read of the open offers of the keys, the read of the
+// coverage of the offers found and the save of each that closed; none for each assignment.
+const flexPublicationStatements = 6
