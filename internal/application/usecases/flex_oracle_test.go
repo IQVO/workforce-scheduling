@@ -22,11 +22,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
 
 var oracleWho = []string{"A1", "A2", "A3", "A4", "A5", "A6"}
@@ -48,7 +50,8 @@ type mModel struct {
 	on        map[string][]string // shift -> associates on the published roster, for the path
 	offers    []*mOffer
 	cancelled map[string]bool
-	events    []string // names of the flex events expected so far
+	timeOff   map[[2]string]string // (associate, shift) -> id of the approved request that keeps the associate off that day
+	events    []string             // names of the flex events expected so far
 	stats     *oracleStats
 }
 
@@ -106,9 +109,10 @@ func (m *mModel) settle() {
 }
 
 // oracleStats counts what the sequences reached, so a run that never opened or filled an offer cannot pass for a proof.
-type oracleStats struct{ opened, vet, vto, accepted, filled, gap, surplus, cancelledShift, withdrawn, replays int }
+type oracleStats struct{ opened, vet, vto, accepted, filled, gap, surplus, cancelledShift, withdrawn, replays, timeOffApproved, timeOffRefusedApproval, timeOffRefused int }
 
 type oracle struct {
+	off *usecases.TimeOffService
 	st  *oracleStats
 	t   *testing.T
 	f   *fenv
@@ -141,7 +145,7 @@ func setupOracle(t *testing.T, seed int64, st *oracleStats) *oracle {
 		f.person(w, "WH1")
 		f.qualify(w, "PICK", "2026-01-01", "")
 	}
-	o := &oracle{t: t, f: f, st: st, rng: rand.New(rand.NewSource(seed)), m: &mModel{required: map[string]int{}, on: map[string][]string{}, cancelled: map[string]bool{}, stats: st}}
+	o := &oracle{t: t, f: f, st: st, off: usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: f.store.TimeOff(), Roster: f.store.Roster(), UoW: f.store, Clock: f.clock, Ids: memory.NewSeqIds(), Events: f.store}), rng: rand.New(rand.NewSource(seed)), m: &mModel{required: map[string]int{}, on: map[string][]string{}, cancelled: map[string]bool{}, timeOff: map[[2]string]string{}, stats: st}}
 	// the roster is published with A1 on the Monday and A2 on the Tuesday
 	f.published(f.sh["mon"], "A1")
 	o.m.on[f.sh["mon"]] = []string{"A1"}
@@ -153,7 +157,9 @@ func setupOracle(t *testing.T, seed int64, st *oracleStats) *oracle {
 }
 
 func (o *oracle) step() {
-	switch op := o.rng.Intn(10); {
+	switch op := o.rng.Intn(12); {
+	case op >= 10:
+		o.timeOffOp()
 	case op < 2:
 		o.plan()
 	case op < 4:
@@ -200,6 +206,10 @@ func (o *oracle) assign() {
 	case o.m.cancelled[shift]:
 		if !errors.Is(err, schedule.ErrShiftNotSchedulable) {
 			o.fail("assign on a cancelled shift: %v", err)
+		}
+	case o.m.timeOff[[2]string{who, shift}] != "":
+		if !errors.Is(err, schedule.ErrAssignmentInsideTimeOff) {
+			o.fail("assign inside approved time off: %v", err)
 		}
 	default:
 		if err != nil {
@@ -307,6 +317,16 @@ func (o *oracle) acceptOffer() {
 			}
 			return
 		}
+		if o.m.cancelled[shift] {
+			o.fail("the model offers a VET on a cancelled shift")
+		}
+		if o.m.timeOff[[2]string{who, shift}] != "" {
+			if !errors.Is(err, schedule.ErrAssignmentInsideTimeOff) {
+				o.fail("VET acceptance inside approved time off: %v", err)
+			}
+			o.st.timeOffRefused++
+			return
+		}
 		if err != nil {
 			o.fail("VET acceptance: %v", err)
 		}
@@ -356,6 +376,41 @@ func (o *oracle) withdraw() {
 	off.state, off.closeWhy = "CLOSED", "WITHDRAWN"
 	off.version++
 	o.m.events = append(o.m.events, "FlexOfferClosed")
+}
+
+// timeOffOp asks for the whole day of a shift off for an associate and approves it, or cancels an approved request. The approval is
+// refused whole while the associate is on the published roster that day (ADR 0018); a time off that stands makes the VET acceptance
+// of the associate, and a planner's assignment, refused as inside time off.
+func (o *oracle) timeOffOp() {
+	shift, who := o.pickShift(), o.pickWho()
+	key := [2]string{who, shift}
+	day := map[string]string{o.f.sh["mon"]: "2026-12-28", o.f.sh["tue"]: "2026-12-29"}[shift]
+	if id := o.m.timeOff[key]; id != "" {
+		o.log = append(o.log, fmt.Sprintf("canceltimeoff(%s,%s)", who, short(o.f, shift)))
+		if _, err := o.off.CancelTimeOff(context.Background(), id); err != nil {
+			o.fail("cancel time off: %v", err)
+		}
+		delete(o.m.timeOff, key)
+		return
+	}
+	o.log = append(o.log, fmt.Sprintf("timeoff(%s,%s)", who, short(o.f, shift)))
+	req, err := o.off.RequestTimeOff(context.Background(), usecases.RequestTimeOffCmd{Site: "WH1", AssociateId: who, Reason: "OTHER", Zone: "UTC", FromDate: day, ToDate: day})
+	if err != nil {
+		o.fail("request time off: %v", err)
+	}
+	_, err = o.off.ApproveTimeOff(context.Background(), req.Id)
+	if o.m.has(shift, who) {
+		if !errors.Is(err, timeoff.ErrOverlapsSchedule) {
+			o.fail("approving time off over a published assignment: %v", err)
+		}
+		o.st.timeOffRefusedApproval++
+		return
+	}
+	if err != nil {
+		o.fail("approve time off: %v", err)
+	}
+	o.st.timeOffApproved++
+	o.m.timeOff[key] = req.Id
 }
 
 func (o *oracle) cancelShift() {
@@ -466,7 +521,7 @@ func TestFlexOracle(t *testing.T) {
 		}
 	}
 	t.Logf("%d sequences of %d steps: %+v", seqs, steps, st)
-	if st.vet == 0 || st.vto == 0 || st.accepted == 0 || st.filled == 0 || st.gap == 0 || st.surplus == 0 || st.cancelledShift == 0 || st.withdrawn == 0 || st.replays == 0 {
+	if st.vet == 0 || st.vto == 0 || st.accepted == 0 || st.filled == 0 || st.gap == 0 || st.surplus == 0 || st.cancelledShift == 0 || st.withdrawn == 0 || st.replays == 0 || st.timeOffApproved == 0 || st.timeOffRefusedApproval == 0 || st.timeOffRefused == 0 {
 		t.Fatalf("the sequences never reached part of the state space: %+v", st)
 	}
 }
