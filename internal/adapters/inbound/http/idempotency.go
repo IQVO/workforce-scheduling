@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/application/errdesc"
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 )
@@ -195,7 +196,7 @@ func (m *idempotency) reread(ctx context.Context, key string, res *attempt) {
 func (m *idempotency) keep4xx(ctx context.Context, key, fp string, res *attempt) {
 	err := m.uow.Do(ctx, func(ctx context.Context) error { return m.keep(ctx, key, fp, res.fresh, res) })
 	if err != nil && !errors.Is(err, errDiscard) {
-		slog.WarnContext(ctx, "idempotency: could not store a client-error answer", "error", logReplacer.Replace(err.Error()))
+		slog.WarnContext(ctx, "idempotency: could not store a client-error answer", "error", logReplacer.Replace(errdesc.Describe(err)))
 	}
 }
 
