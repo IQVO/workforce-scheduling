@@ -3169,8 +3169,8 @@ components:
       enum: [UNDERSTAFFED, ABSENCES, DEMAND_SPIKE, PLAN_CHANGE, OVERSTAFFED, LOW_VOLUME, OTHER]
     FlexCloseReason:
       type: string
-      description: "How the offer ended: `FILLED` (the last head was taken), `GAP_CLOSED` (a VET whose gap the roster or a plan closed), `SURPLUS_GONE` (a VTO whose surplus is gone), `SHIFT_CANCELLED`, `WITHDRAWN` or `WINDOW_ENDED`."
-      enum: [FILLED, GAP_CLOSED, SURPLUS_GONE, SHIFT_CANCELLED, WITHDRAWN, WINDOW_ENDED]
+      description: "How the offer ended: `FILLED` (the last head was taken), `GAP_CLOSED` (a VET whose gap the roster or a plan closed), `SURPLUS_GONE` (a VTO whose surplus is gone), `SHIFT_CANCELLED`, `SHIFT_RESCHEDULED` (the shift moved and the window is past its bound), `WITHDRAWN` or `WINDOW_ENDED`."
+      enum: [FILLED, GAP_CLOSED, SURPLUS_GONE, SHIFT_CANCELLED, SHIFT_RESCHEDULED, WITHDRAWN, WINDOW_ENDED]
     OpenFlexOfferRequest:
       type: object
       additionalProperties: false

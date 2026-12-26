@@ -108,9 +108,23 @@ func (o *Offer) validEnd() bool {
 	case StateOpen:
 		return o.closeReason == "" && o.closedAt.IsZero() && len(o.acceptances) < o.heads
 	case StateFilled:
-		return o.closeReason == CloseFilled && !o.closedAt.IsZero() && len(o.acceptances) == o.heads
+		return o.closeReason == CloseFilled && !o.closedAt.IsZero() && len(o.acceptances) == o.heads && o.endFitsTheWindow()
 	}
-	return o.closeReason.validFor(o.kind) && !o.closedAt.IsZero() && len(o.acceptances) < o.heads
+	return o.closeReason.validFor(o.kind) && !o.closedAt.IsZero() && len(o.acceptances) < o.heads && o.endFitsTheWindow()
+}
+
+// endFitsTheWindow checks the close reasons that say where the end is in the window: a fill and a withdrawal come before the
+// closing instant (an acceptance and a withdrawal inside the window), the end of the window at or after it. The other reasons come
+// when the change that causes them does, so the window says nothing of them.
+func (o *Offer) endFitsTheWindow() bool {
+	before := o.closedAt.Before(o.window.Closes)
+	switch o.closeReason {
+	case CloseFilled, CloseWithdrawn:
+		return before
+	case CloseWindowEnded:
+		return !before
+	}
+	return true
 }
 
 func (o *Offer) endTransitions() int {

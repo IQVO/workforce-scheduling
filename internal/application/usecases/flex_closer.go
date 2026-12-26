@@ -49,6 +49,33 @@ func (c *FlexCloser) ShiftCancelled(ctx context.Context, now time.Time, shift sh
 	return c.evaluate(ctx, now, offers, true)
 }
 
+// ShiftRescheduled closes the open offers of the shift whose window ends after the bound of the shift as it is now (a VET must
+// close by the start and a VTO by the end), with the reason SHIFT_RESCHEDULED, in the unit of work of the reschedule. An offer
+// whose window still ends by the bound stands.
+func (c *FlexCloser) ShiftRescheduled(ctx context.Context, now time.Time, shift shared.ScheduledShiftId, start, end time.Time) error {
+	sh := flex.Shift{Start: start, End: end}
+	offers, err := c.Offers.LockOpenOfShift(ctx, shift)
+	if err != nil || len(offers) == 0 {
+		return err
+	}
+	var closed []*flex.Offer
+	for _, o := range offers {
+		loaded := int64(o.Version())
+		did, err := o.CloseIfOutsideShift(sh, now)
+		if err != nil {
+			return err
+		}
+		if !did {
+			continue
+		}
+		if err := c.Offers.Save(ctx, o, loaded); err != nil {
+			return err
+		}
+		closed = append(closed, o)
+	}
+	return c.emit(ctx, closed...)
+}
+
 // evaluate closes the offers that no longer stand and saves and announces them, in the order of their keys. The offers are
 // locked by the caller. The coverage is read once for all of them, as the unit of work that recomputed it left it.
 func (c *FlexCloser) evaluate(ctx context.Context, now time.Time, offers []*flex.Offer, cancelled bool) error {

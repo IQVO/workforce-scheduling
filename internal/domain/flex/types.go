@@ -150,6 +150,9 @@ const (
 	CloseSurplusGone CloseReason = "SURPLUS_GONE"
 	// CloseShiftCancelled is the closure by the cancellation of the shift.
 	CloseShiftCancelled CloseReason = "SHIFT_CANCELLED"
+	// CloseShiftRescheduled is the closure by a reschedule of the shift that left the window of the offer past its bound: a VET
+	// must close by the start of the shift and a VTO by its end.
+	CloseShiftRescheduled CloseReason = "SHIFT_RESCHEDULED"
 	// CloseWithdrawn is the closure by a planner while the window is open.
 	CloseWithdrawn CloseReason = "WITHDRAWN"
 	// CloseWindowEnded is the closure of an offer whose window is over.
@@ -167,7 +170,7 @@ func (c CloseReason) validFor(k Kind) bool {
 		return k == KindVET
 	case CloseSurplusGone:
 		return k == KindVTO
-	case CloseShiftCancelled, CloseWithdrawn, CloseWindowEnded:
+	case CloseShiftCancelled, CloseShiftRescheduled, CloseWithdrawn, CloseWindowEnded:
 		return true
 	}
 	return false

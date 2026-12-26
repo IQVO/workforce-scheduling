@@ -8,8 +8,11 @@
 --
 -- The state says which fields the row has, and the CHECK constraints below refuse every combination the code never writes: an
 -- OPEN offer has no close reason and no close stamp and has heads left; a FILLED one says FILLED and holds every head it offered;
--- a CLOSED one says a reason that fits its kind (a gap closes a VET and a surplus gone ends a VTO, a shift cancelled, a
--- withdrawal and an ended window end either) and has heads left. The version is one plus the heads accepted plus one for the end:
+-- a CLOSED one says a reason that fits its kind (a gap closes a VET and a surplus gone ends a VTO; a shift cancelled or
+-- rescheduled past the bound of the window, a withdrawal and an ended window end either) and has heads left. The reasons that
+-- say where the end is in the window are checked against it: a fill and a withdrawal come before the closing instant, the end
+-- of the window at or after it. What needs another row (the acceptances against the count, the positions with no gap) is kept by
+-- the code and a test, not by a CHECK. The version is one plus the heads accepted plus one for the end:
 -- each head and the end are transitions, each a version.
 --
 -- The rule "at most one OPEN offer for one scheduled shift and path" is a partial unique index, the database's own guard behind
@@ -60,11 +63,15 @@ CREATE TABLE flex_offers (
     CONSTRAINT flex_offers_end_check CHECK (
         CASE state
             WHEN 'OPEN' THEN close_reason IS NULL AND closed_at IS NULL AND heads_accepted < heads_offered
-            WHEN 'FILLED' THEN close_reason = 'FILLED' AND closed_at IS NOT NULL AND heads_accepted = heads_offered
+            WHEN 'FILLED' THEN close_reason = 'FILLED' AND closed_at IS NOT NULL AND heads_accepted = heads_offered AND closed_at < closes_at
             ELSE closed_at IS NOT NULL AND heads_accepted < heads_offered AND (
-                close_reason IN ('SHIFT_CANCELLED', 'WITHDRAWN', 'WINDOW_ENDED')
+                close_reason IN ('SHIFT_CANCELLED', 'SHIFT_RESCHEDULED', 'WITHDRAWN', 'WINDOW_ENDED')
                 OR (kind = 'VET' AND close_reason = 'GAP_CLOSED')
                 OR (kind = 'VTO' AND close_reason = 'SURPLUS_GONE'))
+                -- where the end is in the window, for the reasons that say it: a withdrawal and the fill come while the window is
+                -- open, the end of the window at or after its closing instant
+                AND (close_reason <> 'WITHDRAWN' OR closed_at < closes_at)
+                AND (close_reason <> 'WINDOW_ENDED' OR closed_at >= closes_at)
         END),
     -- an instant that is a real one: 'infinity' sorts after every stamp.
     CONSTRAINT flex_offers_instants_check CHECK (isfinite(opened_at) AND isfinite(updated_at)),

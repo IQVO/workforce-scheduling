@@ -856,7 +856,7 @@ components:
       name: FlexOfferClosed
       title: FlexOfferClosed
       summary: An offer ended, filled or closed.
-      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed`. Raised once, when an offer ends. `reason` is `FILLED` when the last head was accepted (the event follows the FlexOfferAccepted of that head, one version higher), or the code of the closure: `GAP_CLOSED` (a VET: the roster or a labour plan closed the gap, in the unit of work of that change), `SURPLUS_GONE` (a VTO: the surplus is gone), `SHIFT_CANCELLED` (the shift was cancelled), `WITHDRAWN` (a planner closed it) or `WINDOW_ENDED` (its window is over and a planner, the next offer of the key or a change of the coverage closed it). Nothing closes an offer by the passing of time alone: an offer whose window is over refuses acceptances and stays OPEN until one of these. Dedupe on the CloudEvents `id`; keep the highest `version` per offer."
+      description: "CloudEvents 1.0 structured event of type `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed`. Raised once, when an offer ends. `reason` is `FILLED` when the last head was accepted (the event follows the FlexOfferAccepted of that head, one version higher), or the code of the closure: `GAP_CLOSED` (a VET: the roster or a labour plan closed the gap, in the unit of work of that change), `SURPLUS_GONE` (a VTO: the surplus is gone), `SHIFT_CANCELLED` (the shift was cancelled), `SHIFT_RESCHEDULED` (a reschedule of the shift left the window past its bound: a VET must close by the start and a VTO by the end), `WITHDRAWN` (a planner closed it) or `WINDOW_ENDED` (its window is over and a planner, the next offer of the key or a change of the coverage closed it). Nothing closes an offer by the passing of time alone: an offer whose window is over refuses acceptances and stays OPEN until one of these. Dedupe on the CloudEvents `id`; keep the highest `version` per offer."
       contentType: application/cloudevents+json
       headers:
         $ref: '#/components/schemas/EventHeaders'
@@ -2380,6 +2380,7 @@ components:
           - GAP_CLOSED
           - SURPLUS_GONE
           - SHIFT_CANCELLED
+          - SHIFT_RESCHEDULED
           - WITHDRAWN
           - WINDOW_ENDED
           description: How the offer ended, FILLED when the last head was accepted, or the code of the closure. A consumer skips a code it does not know.

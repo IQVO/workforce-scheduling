@@ -195,6 +195,32 @@ func (o *Offer) CloseIfStale(cov Coverage, shiftCancelled bool, now time.Time) (
 	return true, nil
 }
 
+// bound is the instant the window of an offer may not pass on this shift: the start for a VET (extra time is taken before the
+// shift starts) and the end for a VTO (time off can be taken until it ends).
+func (o *Offer) bound(sh Shift) time.Time {
+	if o.kind == KindVET {
+		return sh.Start
+	}
+	return sh.End
+}
+
+// WithinShiftBound reports whether the instant is before the bound the offer is held to on the shift as it is now.
+func (o *Offer) WithinShiftBound(sh Shift, at time.Time) bool { return at.Before(o.bound(sh)) }
+
+// CloseIfOutsideShift closes an OPEN offer whose window ends after the bound of the shift as it is now (SHIFT_RESCHEDULED), in
+// the unit of work of the reschedule that moved the shift, and reports whether it did. An offer that is not open, or whose window
+// ends at or before the bound, is left as it is.
+func (o *Offer) CloseIfOutsideShift(sh Shift, now time.Time) (bool, error) {
+	if now.IsZero() {
+		return false, ErrInvalidInstant
+	}
+	if o.state != StateOpen || !o.window.Closes.After(o.bound(sh)) {
+		return false, nil
+	}
+	o.finish(StateClosed, CloseShiftRescheduled, now)
+	return true, nil
+}
+
 // finish ends the offer: one transition, one event.
 func (o *Offer) finish(to State, reason CloseReason, now time.Time) {
 	at := o.touch(now)

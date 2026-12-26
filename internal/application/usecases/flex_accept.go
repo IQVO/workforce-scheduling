@@ -20,7 +20,7 @@ func (s *FlexService) accept(ctx context.Context, now time.Time, id flex.Id, who
 	if o.Has(who) {
 		return replayed(o), nil
 	}
-	skey, err := s.scheduleOf(ctx, o)
+	skey, shift, err := s.scheduleOf(ctx, o)
 	if err != nil {
 		return views.FlexAcceptedView{}, err
 	}
@@ -40,7 +40,7 @@ func (s *FlexService) accept(ctx context.Context, now time.Time, id flex.Id, who
 		return replayed(o), nil
 	}
 	// The aggregate's own judgement of state and window, on a copy, before anything of the roster is touched.
-	if err := judge(o, who, now); err != nil {
+	if err := judge(o, shift, who, now); err != nil {
 		return views.FlexAcceptedView{}, err
 	}
 	if err := s.moveRoster(ctx, now, skey, sc, o, who); err != nil {
@@ -49,34 +49,41 @@ func (s *FlexService) accept(ctx context.Context, now time.Time, id flex.Id, who
 	return s.record(ctx, now, o, who)
 }
 
-// scheduleOf finds the schedule whose period holds the day of the shift of the offer.
-func (s *FlexService) scheduleOf(ctx context.Context, o *flex.Offer) (schedule.ScheduleKey, error) {
+// scheduleOf finds the schedule whose period holds the day of the shift of the offer, and the shift as the calendar has it now.
+func (s *FlexService) scheduleOf(ctx context.Context, o *flex.Offer) (schedule.ScheduleKey, flex.Shift, error) {
 	shifts, err := s.d.Roster.Shifts(ctx, []shared.ScheduledShiftId{o.Shift()})
 	if err != nil {
-		return schedule.ScheduleKey{}, err
+		return schedule.ScheduleKey{}, flex.Shift{}, err
 	}
 	fact, ok := shifts[o.Shift()]
 	if !ok {
-		return schedule.ScheduleKey{}, fmt.Errorf("%w: scheduled shift %s", ports.ErrNotFound, o.Shift())
+		return schedule.ScheduleKey{}, flex.Shift{}, fmt.Errorf("%w: scheduled shift %s", ports.ErrNotFound, o.Shift())
 	}
 	key, found, err := s.d.Finder.ScheduleCovering(ctx, o.Site(), fact.Date)
 	if err != nil {
-		return schedule.ScheduleKey{}, err
+		return schedule.ScheduleKey{}, flex.Shift{}, err
 	}
 	if !found {
-		return schedule.ScheduleKey{}, flex.ErrScheduleNotPublished
+		return schedule.ScheduleKey{}, flex.Shift{}, flex.ErrScheduleNotPublished
 	}
-	return key, nil
+	return key, flex.Shift{Site: fact.Site, Start: fact.Window.Start, End: fact.Window.End, Cancelled: fact.Cancelled}, nil
 }
 
-// judge asks the aggregate whether it would take the head, on a copy, so a refusal is the aggregate's and nothing changed.
-func judge(o *flex.Offer, who shared.AssociateId, now time.Time) error {
+// judge asks the aggregate whether it would take the head, on a copy, so a refusal is the aggregate's and nothing changed. It
+// also holds the acceptance to the bound of the shift as it is now (a VET before the start, a VTO before the end): the reschedule
+// that moved the shift closes the offers whose window passes the bound, and this refuses the head if one was missed.
+func judge(o *flex.Offer, sh flex.Shift, who shared.AssociateId, now time.Time) error {
 	probe, err := flex.Restore(o.Snapshot())
 	if err != nil {
 		return err
 	}
-	_, err = probe.Accept(who, now)
-	return err
+	if _, err = probe.Accept(who, now); err != nil {
+		return err
+	}
+	if !o.WithinShiftBound(sh, now) {
+		return flex.ErrOutsideWindow
+	}
+	return nil
 }
 
 // moveRoster makes the roster say what the acceptance says: a VET assigns the associate, a VTO removes the assignment.

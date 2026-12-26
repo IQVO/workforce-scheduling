@@ -116,6 +116,9 @@ func TestRestoreRefusesEverySnapshotTheCodeNeverWrites(t *testing.T) {
 		{"an acceptance before the opening", good(), func(s *flex.Snapshot) { s.Acceptances[0].At = now.Add(-time.Hour); s.UpdatedAt = now.Add(-time.Hour) }, flex.ErrInvalidSnapshot},
 		{"acceptances out of order", filled(), func(s *flex.Snapshot) { s.Acceptances[0].At = now.Add(3 * time.Hour) }, flex.ErrInvalidSnapshot},
 		{"closed before the last acceptance", filled(), func(s *flex.Snapshot) { s.ClosedAt = now.Add(time.Hour); s.UpdatedAt = now.Add(time.Hour) }, flex.ErrInvalidSnapshot},
+		{"withdrawn at the closing instant", closed(), func(s *flex.Snapshot) { s.ClosedAt, s.UpdatedAt = s.Closes, s.Closes }, flex.ErrInvalidSnapshot},
+		{"window ended before the closing instant", closed(), func(s *flex.Snapshot) { s.CloseReason = "WINDOW_ENDED" }, flex.ErrInvalidSnapshot},
+		{"filled at the closing instant", filled(), func(s *flex.Snapshot) { s.ClosedAt, s.UpdatedAt = s.Closes, s.Closes }, flex.ErrInvalidSnapshot},
 		{"update time is not the last stamp", good(), func(s *flex.Snapshot) { s.UpdatedAt = s.UpdatedAt.Add(time.Minute) }, flex.ErrInvalidSnapshot},
 	} {
 		s := tc.snap
@@ -139,6 +142,29 @@ func TestRestoreAcceptsTheHeadsAtBothEnds(t *testing.T) {
 		s.Heads = heads
 		if _, err := flex.Restore(s); err != nil {
 			t.Errorf("heads %d: %v", heads, err)
+		}
+	}
+}
+
+// A close reason that depends on the window says so: a withdrawal and the fill come before the closing instant and the end of the
+// window comes at or after it.
+func TestRestoreAcceptsTheEndsTheWindowAllows(t *testing.T) {
+	for name, edit := range map[string]func(s *flex.Snapshot){
+		"window ended at the closing instant": func(s *flex.Snapshot) { s.CloseReason, s.ClosedAt, s.UpdatedAt = "WINDOW_ENDED", s.Closes, s.Closes },
+		"window ended long after": func(s *flex.Snapshot) {
+			s.CloseReason, s.ClosedAt, s.UpdatedAt = "WINDOW_ENDED", s.Closes.Add(48*time.Hour), s.Closes.Add(48*time.Hour)
+		},
+		"withdrawn a minute before the end": func(s *flex.Snapshot) {
+			s.ClosedAt, s.UpdatedAt = s.Closes.Add(-time.Minute), s.Closes.Add(-time.Minute)
+		},
+		"gap closed after the window": func(s *flex.Snapshot) {
+			s.CloseReason, s.ClosedAt, s.UpdatedAt = "GAP_CLOSED", s.Closes.Add(time.Hour), s.Closes.Add(time.Hour)
+		},
+	} {
+		s := variants(t)["withdrawn"].Snapshot()
+		edit(&s)
+		if _, err := flex.Restore(s); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

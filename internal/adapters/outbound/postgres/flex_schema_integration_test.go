@@ -95,6 +95,8 @@ func TestEveryFlexOfferCheckRefusesItsFirstBadRow(t *testing.T) {
 		}
 		return m
 	}
+	// after is an end a day after the closing instant of the default offer
+	after := map[string]string{"closed_at": "'2026-12-28 09:00+00'", "updated_at": "'2026-12-28 09:00+00'"}
 	with := func(base map[string]string, over map[string]string) map[string]string {
 		out := map[string]string{}
 		for k, v := range base {
@@ -116,7 +118,16 @@ func TestEveryFlexOfferCheckRefusesItsFirstBadRow(t *testing.T) {
 		"a VET closed by the gap":                    {closed("GAP_CLOSED", "VET"), ""},
 		"a VTO closed by the surplus":                {closed("SURPLUS_GONE", "VTO"), ""},
 		"a VET withdrawn":                            {closed("WITHDRAWN", "VET"), ""},
-		"a VTO whose window ended":                   {closed("WINDOW_ENDED", "VTO"), ""},
+		"a VTO whose window ended":                   {with(closed("WINDOW_ENDED", "VTO"), after), ""},
+		"a window that ended at the closing instant": {with(closed("WINDOW_ENDED", "VET"), map[string]string{"closed_at": "'2026-12-27 09:00+00'", "updated_at": "'2026-12-27 09:00+00'"}), ""},
+		"a shift rescheduled under a VET":            {closed("SHIFT_RESCHEDULED", "VET"), ""},
+		"a shift rescheduled under a VTO":            {closed("SHIFT_RESCHEDULED", "VTO"), ""},
+		"a gap closed after the window":              {with(closed("GAP_CLOSED", "VET"), after), ""},
+		"a window ended before its closing instant":  {closed("WINDOW_ENDED", "VET"), "flex_offers_end_check"},
+		"a withdrawal at the closing instant":        {with(closed("WITHDRAWN", "VET"), map[string]string{"closed_at": "'2026-12-27 09:00+00'", "updated_at": "'2026-12-27 09:00+00'"}), "flex_offers_end_check"},
+		"a withdrawal after the closing instant":     {with(closed("WITHDRAWN", "VET"), after), "flex_offers_end_check"},
+		"a fill at the closing instant":              {with(filled, map[string]string{"closed_at": "'2026-12-27 09:00+00'", "updated_at": "'2026-12-27 09:00+00'"}), "flex_offers_end_check"},
+		"a fill after the closing instant":           {with(filled, after), "flex_offers_end_check"},
 		"a shift cancelled under a VET":              {closed("SHIFT_CANCELLED", "VET"), ""},
 		"a window of 14 days":                        {map[string]string{"closes_at": "'2027-01-09 09:00+00'"}, ""},
 		"a site of 65 bytes":                         {map[string]string{"site": "'" + strings.Repeat("s", 65) + "'"}, "flex_offers_site_check"},
