@@ -1,0 +1,505 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/availability"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/memory"
+	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
+	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
+	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
+	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
+	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+)
+
+// flexRacer is the roster over Postgres with the closer of the flex offers wired into the roster, the calendar and the labour plan
+// consumer as the composition wires them, and the flex offer service on top.
+type flexRacer struct {
+	*racer
+	flex     *usecases.FlexService
+	closer   *usecases.FlexCloser
+	sched    *usecases.ScheduleService
+	calendar *usecases.Service
+	record   *usecases.RecordLabourRequirement
+	planVer  int64
+	mu       sync.Mutex
+}
+
+func newFlexRacer(t *testing.T) *flexRacer {
+	t.Helper()
+	r := newRacer(t)
+	pool := r.pool
+	uow := watched(t, pool)
+	clock := memory.NewFixedClock(now)
+	closer := &usecases.FlexCloser{Offers: postgres.NewFlexOfferRepo(pool), Events: r.sink}
+	sched := usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
+		Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: r.sink, Coverage: postgres.NewCoverageProjector(pool), Flex: closer,
+		Adherence: usecases.NewAdherenceProjector(postgres.NewAdherenceStore(pool), r.sink, adherence.DefaultConfig()),
+	})
+	return &flexRacer{
+		racer: r, closer: closer, sched: sched,
+		calendar: usecases.NewService(usecases.Deps{
+			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: clock,
+			Ids: memory.NewSeqIds(), Events: r.sink, Flex: closer,
+		}),
+		flex: usecases.NewFlexService(usecases.FlexDeps{
+			Offers: postgres.NewFlexOfferRepo(pool), Roster: postgres.NewRosterRepo(pool), Finder: postgres.NewRosterRepo(pool), Schedules: sched, Closer: closer, UoW: uow,
+			Clock: clock, Ids: memory.NewSeqIds(),
+		}),
+		record: &usecases.RecordLabourRequirement{
+			Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Coverage: postgres.NewCoverageProjector(pool), UoW: uow, Clock: clock,
+			Events: r.sink, Flex: closer,
+		},
+	}
+}
+
+func (w *flexRacer) qualified(t *testing.T, id string) {
+	t.Helper()
+	w.profile(t, id)
+	if _, err := w.profiles.GrantQualification(context.Background(), usecases.GrantQualificationCmd{AssociateId: id, Qualification: "PICK", ValidFrom: "2026-01-01"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// plan delivers a labour plan of heads for the shift and PICK, at the next version.
+func (w *flexRacer) plan(shift string, heads int) error {
+	w.mu.Lock()
+	w.planVer++
+	v := w.planVer
+	w.mu.Unlock()
+	req := coverage.Requirement{
+		Key: coverage.PlanKey{Site: "WH1", ShiftId: "SHIFT-" + shift, Path: "PICK"}, ScheduledShift: shared.ScheduledShiftId(shift), PlannedHeads: heads, Hours: 8,
+		HeadsSource: coverage.SourceForecast, Version: v,
+	}
+	_, err := w.record.Execute(context.Background(), fmt.Sprintf("flex-plan-%d", v), req)
+	return err
+}
+
+func (w *flexRacer) assignPick(ref usecases.ScheduleRef, who, shift string) error {
+	_, err := w.sched.AssignAssociate(context.Background(), usecases.AssignCmd{ScheduleRef: ref, AssociateId: who, ScheduledShiftId: shift, IntendedPath: "PICK"})
+	return err
+}
+
+func (w *flexRacer) unassignPick(ref usecases.ScheduleRef, who, shift string) error {
+	_, err := w.sched.UnassignAssociate(context.Background(), usecases.UnassignCmd{ScheduleRef: ref, AssociateId: who, ScheduledShiftId: shift})
+	return err
+}
+
+func (w *flexRacer) offer(shift, kind string, heads int) (string, error) {
+	cmd := usecases.OpenFlexOfferCmd{Site: "WH1", ScheduledShiftId: shift, Path: "PICK", Kind: kind, Heads: heads, OpensAt: now.Format(time.RFC3339), ClosesAt: now.Add(24 * time.Hour).Format(time.RFC3339), Reason: "UNDERSTAFFED"}
+	if kind == "VTO" {
+		cmd.Reason = "OVERSTAFFED"
+	}
+	v, err := w.flex.OpenFlexOffer(context.Background(), cmd)
+	return v.Id, err
+}
+
+// flexWorld is a published roster of one site with ANCHOR on a shift that has a plan of 6 heads: a gap of 5.
+func (w *flexRacer) world(t *testing.T) (ref usecases.ScheduleRef, shift string) {
+	t.Helper()
+	ref = refOf("2026-12-21", "2027-01-17")
+	w.qualified(t, "ANCHOR")
+	w.open(t, ref)
+	shift = w.shift(t, "2026-12-28", "2026-12-28T08:00:00Z", "2026-12-28T16:00:00Z")
+	if err := w.assignPick(ref, "ANCHOR", shift); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.schedules.PublishSchedule(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.plan(shift, 6); err != nil {
+		t.Fatal(err)
+	}
+	return ref, shift
+}
+
+func flexOkIn(err error, targets ...error) bool {
+	return err == nil || slices.ContainsFunc(targets, func(target error) bool { return errors.Is(err, target) })
+}
+
+// storedOffer reads the offer of the id straight from the tables.
+func (w *flexRacer) storedOffer(t *testing.T, id string) (state, closeReason string, offered, taken int, version int64, heads []string) {
+	t.Helper()
+	ctx := context.Background()
+	var reason *string
+	if err := w.pool.QueryRow(ctx, `SELECT state, close_reason, heads_offered, heads_accepted, version FROM flex_offers WHERE id = $1::uuid`, id).Scan(&state, &reason, &offered, &taken, &version); err != nil {
+		t.Fatal(err)
+	}
+	if reason != nil {
+		closeReason = *reason
+	}
+	rows, err := w.pool.Query(ctx, `SELECT associate_id FROM flex_offer_acceptances WHERE flex_offer_id = $1::uuid ORDER BY position`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var who string
+		if err := rows.Scan(&who); err != nil {
+			t.Fatal(err)
+		}
+		heads = append(heads, who)
+	}
+	return state, closeReason, offered, taken, version, heads
+}
+
+// Eight associates take the heads of one offer of three at the same time, 200 rounds, on a published roster. The roster decides in
+// turn, under the row of the schedule: three succeed and five meet an offer that is full, never a deadlock (40P01 would surface as
+// another error), never more heads than offered, and after every round the three are on the roster, the offer is FILLED at
+// version 5 and its heads in the table are the heads in the count.
+func TestEightAssociatesRaceForThreeHeadsOfAnOffer(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	ref, shift := w.world(t)
+	const actors, rounds = 8, 200
+	who := make([]string, actors)
+	for i := range who {
+		who[i] = fmt.Sprintf("R%d", i)
+		w.qualified(t, who[i])
+	}
+	for round := range rounds {
+		id, err := w.offer(shift, "VET", 3)
+		if err != nil {
+			t.Fatalf("round %d: open: %v", round, err)
+		}
+		var mu sync.Mutex
+		won, lost := 0, 0
+		fanOut(actors, func(i int) {
+			_, err := w.flex.AcceptFlexOffer(ctx, id, who[i])
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				won++
+			case errors.Is(err, flex.ErrIllegalTransition):
+				lost++
+			default:
+				t.Errorf("round %d actor %d: %v", round, i, err)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		if won != 3 || lost != actors-3 {
+			t.Fatalf("round %d: %d won and %d lost, want 3 and %d", round, won, lost, actors-3)
+		}
+		state, why, offered, taken, version, heads := w.storedOffer(t, id)
+		if state != "FILLED" || why != "FILLED" || offered != 3 || taken != 3 || version != 5 || len(heads) != 3 {
+			t.Fatalf("round %d: stored %s %s %d/%d v%d %v", round, state, why, taken, offered, version, heads)
+		}
+		sc, err := w.schedules.GetSchedule(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		on := 0
+		for _, a := range sc.Assignments {
+			if a.ScheduledShiftId == shift && a.IntendedPath == "PICK" && a.AssociateId != "ANCHOR" {
+				on++
+				if !slices.Contains(heads, a.AssociateId) {
+					t.Fatalf("round %d: %s is on the roster without a head", round, a.AssociateId)
+				}
+			}
+		}
+		if on != 3 {
+			t.Fatalf("round %d: %d associates on the roster, want 3", round, on)
+		}
+		for _, h := range heads { // the next round starts from the same roster
+			if err := w.unassignPick(ref, h, shift); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// FlexOfferOpened once, FlexOfferAccepted three times and FlexOfferClosed once for each round
+	names := w.sink.names(t)
+	count := func(n string) int {
+		return len(slices.DeleteFunc(slices.Clone(names), func(s string) bool { return s != n }))
+	}
+	if count("FlexOfferOpened") != rounds || count("FlexOfferAccepted") != 3*rounds || count("FlexOfferClosed") != rounds {
+		t.Fatalf("events: %d opened, %d accepted, %d closed", count("FlexOfferOpened"), count("FlexOfferAccepted"), count("FlexOfferClosed"))
+	}
+}
+
+// An offer and every change of the coverage race: acceptances, an assignment and an unassignment by a planner, a labour plan, a
+// withdrawal and a second offer of the key, 150 rounds. The offer rows are the last of the locks, so none of them can wait in a
+// circle with the rows of the schedule, the associates and the coverage: no 40P01. After every round: the heads taken are at most the
+// heads offered, the heads of the table are the count, every associate with a head is on the roster, at most one offer of the key is
+// OPEN, and an OPEN offer stands over a gap that is open.
+func TestAnOfferAndEveryChangeOfTheCoverageNeverDeadlockOrLeaveAStaleOffer(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	ref, shift := w.world(t)
+	pool := []string{"P0", "P1", "P2", "P3", "P4", "P5"}
+	for _, p := range pool {
+		w.qualified(t, p)
+	}
+	const rounds = 150
+	for round := range rounds {
+		if err := w.plan(shift, 6); err != nil {
+			t.Fatal(err)
+		}
+		id, err := w.offer(shift, "VET", 1+round%4)
+		if err != nil {
+			t.Fatalf("round %d: open: %v", round, err)
+		}
+		fanOut(11, func(i int) {
+			var err error
+			switch i {
+			case 0, 1, 2:
+				_, err = w.flex.AcceptFlexOffer(ctx, id, pool[i])
+				if !flexOkIn(err, flex.ErrIllegalTransition, schedule.ErrAlreadyAssigned) {
+					t.Errorf("round %d accept %d: %v", round, i, err)
+				}
+			case 3:
+				err = w.assignPick(ref, pool[3], shift)
+				if !flexOkIn(err, schedule.ErrAlreadyAssigned) {
+					t.Errorf("round %d assign: %v", round, err)
+				}
+			case 4:
+				err = w.assignPick(ref, pool[4], shift)
+				if !flexOkIn(err, schedule.ErrAlreadyAssigned) {
+					t.Errorf("round %d assign 4: %v", round, err)
+				}
+			case 5:
+				err = w.unassignPick(ref, pool[3], shift)
+				if !flexOkIn(err, schedule.ErrNotAssigned) {
+					t.Errorf("round %d unassign: %v", round, err)
+				}
+			case 6, 7:
+				err = w.plan(shift, 2+(i+round)%5)
+				if err != nil {
+					t.Errorf("round %d plan: %v", round, err)
+				}
+			case 8:
+				_, err = w.flex.CloseFlexOffer(ctx, id)
+				if !flexOkIn(err, flex.ErrIllegalTransition) {
+					t.Errorf("round %d withdraw: %v", round, err)
+				}
+			case 9, 10:
+				_, err = w.offer(shift, "VET", 1)
+				if !flexOkIn(err, flex.ErrOpenOfferExists, flex.ErrNoGap, flex.ErrHeadsAboveCap) {
+					t.Errorf("round %d second offer: %v", round, err)
+				}
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		w.invariants(t, round, ref, shift)
+		// reset: every pool associate off the roster, every offer ended, the plan back
+		for _, p := range pool {
+			if err := w.unassignPick(ref, p, shift); err != nil && !errors.Is(err, schedule.ErrNotAssigned) {
+				t.Fatal(err)
+			}
+		}
+		rows, err := w.pool.Query(ctx, `SELECT id::text FROM flex_offers WHERE state = 'OPEN'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open []string
+		for rows.Next() {
+			var o string
+			if err := rows.Scan(&o); err != nil {
+				t.Fatal(err)
+			}
+			open = append(open, o)
+		}
+		rows.Close()
+		for _, o := range open {
+			if _, err := w.flex.CloseFlexOffer(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// invariants reads everything stored and fails on an offer that breaks one of the rules of the aggregate or that the coverage no
+// longer supports.
+func (w *flexRacer) invariants(t *testing.T, round int, ref usecases.ScheduleRef, shift string) {
+	t.Helper()
+	ctx := context.Background()
+	sc, err := w.schedules.GetSchedule(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := map[string]bool{}
+	for _, a := range sc.Assignments {
+		if a.ScheduledShiftId == shift && a.IntendedPath == "PICK" {
+			published[a.AssociateId] = true
+		}
+	}
+	var required int
+	if err := w.pool.QueryRow(ctx, `SELECT required_heads FROM coverage WHERE scheduled_shift_id = $1::uuid AND path_id = 'PICK'`, shift).Scan(&required); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := w.pool.Query(ctx, `SELECT id::text, kind, state, heads_offered, heads_accepted FROM flex_offers`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		id, kind, state string
+		offered, taken  int
+	}
+	var all []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.kind, &r.state, &r.offered, &r.taken); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, r)
+	}
+	rows.Close()
+	open := 0
+	for _, r := range all {
+		_, _, _, taken, _, heads := w.storedOffer(t, r.id)
+		if taken > r.offered || len(heads) != taken {
+			t.Fatalf("round %d: offer %s holds %d heads in the count and %d in the table of %d offered", round, r.id, taken, len(heads), r.offered)
+		}
+		if r.state == "OPEN" {
+			open++
+			if gap := required - len(published); gap <= 0 {
+				t.Fatalf("round %d: offer %s is OPEN over a gap of %d (%d required, %d published)", round, r.id, gap, required, len(published))
+			}
+		}
+		for _, h := range heads {
+			if !published[h] {
+				t.Fatalf("round %d: %s took a head of %s and is not on the roster", round, h, r.id)
+			}
+		}
+	}
+	if open > 1 {
+		t.Fatalf("round %d: %d OPEN offers of one shift and path", round, open)
+	}
+}
+
+// The offer rows are the last of the locks: an assignment by a planner holds the row of the schedule and the row of the coverage
+// before it waits for the row of an offer that another session holds, and the withdrawal of an offer takes that row and no other, so
+// it is never blocked by the rows the others hold.
+func TestTheOfferRowIsTheLastLockOfAnAssignmentAndTheOnlyOneOfAWithdrawal(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	ref, shift := w.world(t)
+	w.qualified(t, "L1")
+	id, err := w.offer(shift, "VET", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, err := w.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	var holderPid int
+	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holderPid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(ctx, `SELECT 1 FROM flex_offers WHERE id = $1::uuid FOR UPDATE`, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.assignPick(ref, "L1", shift) }()
+	// poll the lock table for the session that waits on the row of the offer
+	deadline := time.Now().Add(30 * time.Second)
+	var waiter int
+	for time.Now().Before(deadline) {
+		err := w.pool.QueryRow(ctx, `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock' AND query ILIKE '%flex_offers%' LIMIT 1`, holderPid).Scan(&waiter)
+		if err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond) // polling the activity table for the waiter, not waiting for a loop to start
+	}
+	if waiter == 0 {
+		t.Fatal("the assignment never waited for the row of the offer")
+	}
+	// by now the assignment holds the row of the schedule and the row of the coverage: nobody else can take them
+	for name, sql := range map[string]string{
+		"the schedule row": `SELECT 1 FROM work_schedules WHERE site = 'WH1' AND from_date = '2026-12-21' FOR UPDATE NOWAIT`,
+		"the coverage row": fmt.Sprintf(`SELECT 1 FROM coverage WHERE scheduled_shift_id = '%s'::uuid AND path_id = 'PICK' FOR UPDATE NOWAIT`, shift),
+	} {
+		tx, err := w.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(ctx, sql)
+		_ = tx.Rollback(ctx)
+		if err == nil || !strings.Contains(err.Error(), "55P03") {
+			t.Errorf("%s is not held by the assignment that waits for the offer: %v", name, err)
+		}
+	}
+	// the withdrawal of an offer holds no other lock: with the schedule and coverage rows held by the waiter it still takes the row
+	// of another offer at once
+	other, err := w.calendar.DeclareShift(ctx, usecases.DeclareShiftCmd{Site: "WH1", Code: "O2", Date: "2026-12-29", Window: usecases.WindowInput{Start: "2026-12-29T08:00:00Z", End: "2026-12-29T16:00:00Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.plan(other.Id, 3); err != nil {
+		t.Fatal(err)
+	}
+	otherOffer, err := w.offer(other.Id, "VET", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withdrawn := make(chan error, 1)
+	go func() { _, err := w.flex.CloseFlexOffer(ctx, otherOffer); withdrawn <- err }()
+	select {
+	case err := <-withdrawn:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the withdrawal of an offer waited for the locks of an assignment")
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if state, why, _, _, _, _ := w.storedOffer(t, id); state != "OPEN" {
+		t.Fatalf("offer = %s %s", state, why)
+	}
+}
+
+// A cancelled shift closes the offers of every path in the unit of the cancellation, racing acceptances: every acceptance is
+// served or refused as closed, and the offers are SHIFT_CANCELLED or FILLED, never open.
+func TestCancellingAShiftRacingAcceptancesLeavesNoOpenOffer(t *testing.T) {
+	w := newFlexRacer(t)
+	ctx := context.Background()
+	ref, shift := w.world(t)
+	who := []string{"C0", "C1", "C2", "C3"}
+	for _, p := range who {
+		w.qualified(t, p)
+	}
+	id, err := w.offer(shift, "VET", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fanOut(len(who)+1, func(i int) {
+		if i == len(who) {
+			if _, err := w.calendar.CancelShift(ctx, shift, "WEATHER"); err != nil {
+				t.Errorf("cancel: %v", err)
+			}
+			return
+		}
+		_, err := w.flex.AcceptFlexOffer(ctx, id, who[i])
+		if !flexOkIn(err, flex.ErrIllegalTransition, schedule.ErrShiftNotSchedulable) {
+			t.Errorf("accept %d: %v", i, err)
+		}
+	})
+	state, why, _, taken, _, _ := w.storedOffer(t, id)
+	if state == "OPEN" || (state == "CLOSED" && why != "SHIFT_CANCELLED") {
+		t.Fatalf("offer = %s %s with %d heads", state, why, taken)
+	}
+	_ = ref
+}
