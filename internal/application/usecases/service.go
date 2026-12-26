@@ -30,6 +30,9 @@ type Deps struct {
 	Clock  ports.Clock
 	Ids    ports.IdGenerator
 	Events ports.EventSink
+	// Flex closes the open flex offers of a shift the moment it is cancelled, in the same unit of work (ADR 0019). It is
+	// optional so that a service without flex offers stays what it was; the composition of both binaries sets it.
+	Flex *FlexCloser
 }
 
 // Service holds the use cases of the shift calendar.

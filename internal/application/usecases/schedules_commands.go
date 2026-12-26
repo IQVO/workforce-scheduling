@@ -7,6 +7,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/views"
+	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -71,36 +72,48 @@ func (s *ScheduleService) AssignAssociate(ctx context.Context, cmd AssignCmd) (o
 		return views.AssignedView{}, err
 	}
 	err = s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
-		sc, err := s.d.Schedules.GetForUpdate(ctx, key)
-		if err != nil {
-			return scheduleNotFound(err, key)
-		}
-		loaded := int64(sc.Version())
-		// The associate is locked before any fact is read: an approval of time off of the associate that is in flight
-		// commits before this reads, or after this commits and then sees the assignment (ADR 0018).
-		if err := s.d.Roster.LockAssociates(ctx, []shared.AssociateId{a.Associate}); err != nil {
+		var err error
+		if out, err = s.assignIn(ctx, now, key, a); err != nil {
 			return err
 		}
-		facts, err := s.assignFacts(ctx, key, a)
-		if err != nil {
-			return err
-		}
-		if err := sc.Assign(a, facts, now); err != nil {
-			return err
-		}
-		out = toAssignedView(a, facts.Shifts[a.Shift], int64(sc.Version()))
-		if err := s.save(ctx, sc, loaded); err != nil {
-			return err
-		}
-		if err := s.project(ctx, key.Site, now, schedule.Entry{Shift: a.Shift, IntendedPath: a.IntendedPath}); err != nil {
-			return err
-		}
-		return s.d.Adherence.ForSchedule(ctx, key, now)
+		return s.flexAfter(ctx, now, schedule.Entry{Shift: a.Shift, IntendedPath: a.IntendedPath})
 	})
 	if err != nil {
 		return views.AssignedView{}, err
 	}
 	return out, nil
+}
+
+// assignIn is the body of an assignment, inside the unit of work of the caller: it locks the schedule row and then the
+// associate (ADR 0018, ranks 2 and 3), judges the assignment by the rules, saves it, recomputes the coverage and the adherence.
+// A caller that must also move something else in the same unit, the acceptance of an offer, calls this and not the use case, so
+// the rules of an acceptance are the rules of an assignment and are not written twice.
+func (s *ScheduleService) assignIn(ctx context.Context, now time.Time, key schedule.ScheduleKey, a schedule.Assignment) (views.AssignedView, error) {
+	sc, err := s.d.Schedules.GetForUpdate(ctx, key)
+	if err != nil {
+		return views.AssignedView{}, scheduleNotFound(err, key)
+	}
+	loaded := int64(sc.Version())
+	// The associate is locked before any fact is read: an approval of time off of the associate that is in flight
+	// commits before this reads, or after this commits and then sees the assignment (ADR 0018).
+	if err := s.d.Roster.LockAssociates(ctx, []shared.AssociateId{a.Associate}); err != nil {
+		return views.AssignedView{}, err
+	}
+	facts, err := s.assignFacts(ctx, key, a)
+	if err != nil {
+		return views.AssignedView{}, err
+	}
+	if err := sc.Assign(a, facts, now); err != nil {
+		return views.AssignedView{}, err
+	}
+	out := toAssignedView(a, facts.Shifts[a.Shift], int64(sc.Version()))
+	if err := s.save(ctx, sc, loaded); err != nil {
+		return views.AssignedView{}, err
+	}
+	if err := s.project(ctx, key.Site, now, schedule.Entry{Shift: a.Shift, IntendedPath: a.IntendedPath}); err != nil {
+		return views.AssignedView{}, err
+	}
+	return out, s.d.Adherence.ForSchedule(ctx, key, now)
 }
 
 // assignFacts reads the shift, the associate and the policy an assignment is judged by.
@@ -140,14 +153,19 @@ func (s *ScheduleService) UnassignAssociate(ctx context.Context, cmd UnassignCmd
 	if err != nil {
 		return views.ScheduleView{}, err
 	}
-	return s.change(ctx, key, func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error) {
+	return s.change(ctx, key, s.unassignApply(key, a))
+}
+
+// unassignApply is the command of an unassignment, for change and changeIn.
+func (s *ScheduleService) unassignApply(key schedule.ScheduleKey, a schedule.Assignment) func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error) {
+	return func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error) {
 		policy, err := s.policyOf(ctx, key.Site)
 		if err != nil {
 			return nil, err
 		}
 		removed := entryOf(sc, a.Associate, a.Shift)
 		return removed, sc.Unassign(a.Associate, a.Shift, schedule.Facts{Rules: policy}, now)
-	})
+	}
 }
 
 // PublishSchedule publishes the schedule, all or nothing: every assignment is judged again against the facts of
@@ -230,33 +248,58 @@ func entryOf(sc *schedule.WorkSchedule, who shared.AssociateId, shift shared.Sch
 func (s *ScheduleService) change(ctx context.Context, key schedule.ScheduleKey, apply func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error)) (views.ScheduleView, error) {
 	var out views.ScheduleView
 	err := s.inUnit(ctx, func(ctx context.Context, now time.Time) error {
-		sc, err := s.d.Schedules.GetForUpdate(ctx, key)
-		if err != nil {
-			return scheduleNotFound(err, key)
-		}
-		loaded := int64(sc.Version())
-		touched, err := apply(ctx, sc, now)
+		v, touched, err := s.changeIn(ctx, now, key, apply)
 		if err != nil {
 			return err
 		}
-		if err := s.save(ctx, sc, loaded); err != nil {
-			return err
-		}
-		if err := s.project(ctx, key.Site, now, touched...); err != nil {
-			return err
-		}
-		if err := s.d.Adherence.ForSchedule(ctx, key, now); err != nil {
-			return err
-		}
-		cancelled, err := s.d.Roster.CancelledAssignments(ctx, []schedule.ScheduleKey{key})
-		if err != nil {
-			return err
-		}
-		out = toScheduleView(sc, cancelled[key])
-		return nil
+		out = v
+		return s.flexAfter(ctx, now, touched...)
 	})
 	if err != nil {
 		return views.ScheduleView{}, err
 	}
 	return out, nil
+}
+
+// changeIn is the body of change inside the unit of work of the caller, which also gets the entries the command touched: it
+// locks the schedule row, applies the command, saves, recomputes the coverage and the adherence (ranks 2 and 5 of ADR 0018).
+func (s *ScheduleService) changeIn(ctx context.Context, now time.Time, key schedule.ScheduleKey, apply func(ctx context.Context, sc *schedule.WorkSchedule, now time.Time) ([]schedule.Entry, error)) (views.ScheduleView, []schedule.Entry, error) {
+	sc, err := s.d.Schedules.GetForUpdate(ctx, key)
+	if err != nil {
+		return views.ScheduleView{}, nil, scheduleNotFound(err, key)
+	}
+	loaded := int64(sc.Version())
+	touched, err := apply(ctx, sc, now)
+	if err != nil {
+		return views.ScheduleView{}, nil, err
+	}
+	if err := s.save(ctx, sc, loaded); err != nil {
+		return views.ScheduleView{}, nil, err
+	}
+	if err := s.project(ctx, key.Site, now, touched...); err != nil {
+		return views.ScheduleView{}, nil, err
+	}
+	if err := s.d.Adherence.ForSchedule(ctx, key, now); err != nil {
+		return views.ScheduleView{}, nil, err
+	}
+	cancelled, err := s.d.Roster.CancelledAssignments(ctx, []schedule.ScheduleKey{key})
+	if err != nil {
+		return views.ScheduleView{}, nil, err
+	}
+	return toScheduleView(sc, cancelled[key]), touched, nil
+}
+
+// flexAfter closes the open flex offers the entries' coverage no longer supports, in the unit of work of the change that
+// moved the coverage, at the last rank of the lock order (ADR 0019). It does nothing when no closer is wired.
+func (s *ScheduleService) flexAfter(ctx context.Context, now time.Time, entries ...schedule.Entry) error {
+	if s.d.Flex == nil {
+		return nil
+	}
+	var keys []flex.Key
+	for _, e := range entries {
+		if e.IntendedPath != "" {
+			keys = append(keys, flex.Key{Shift: e.Shift, Path: e.IntendedPath})
+		}
+	}
+	return s.d.Flex.AfterCoverage(ctx, now, keys)
 }
