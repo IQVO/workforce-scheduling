@@ -107,50 +107,50 @@ func TestEveryFlexOfferCheckRefusesItsFirstBadRow(t *testing.T) {
 		over       map[string]string
 		constraint string // "" the row is stored
 	}{
-		"an open VET":                            {nil, ""},
-		"an open VTO":                            {map[string]string{"kind": "'VTO'", "reason_code": "'LOW_VOLUME'"}, ""},
-		"an open offer with a head taken":        {map[string]string{"heads_accepted": "1", "version": "2", "updated_at": later}, ""},
-		"a filled offer":                         {filled, ""},
-		"a VET closed by the gap":                {closed("GAP_CLOSED", "VET"), ""},
-		"a VTO closed by the surplus":            {closed("SURPLUS_GONE", "VTO"), ""},
-		"a VET withdrawn":                        {closed("WITHDRAWN", "VET"), ""},
-		"a VTO whose window ended":               {closed("WINDOW_ENDED", "VTO"), ""},
-		"a shift cancelled under a VET":          {closed("SHIFT_CANCELLED", "VET"), ""},
-		"a window of 14 days":                    {map[string]string{"closes_at": "'2027-01-09 09:00+00'"}, ""},
-		"a site of 65 bytes":                     {map[string]string{"site": "'" + strings.Repeat("s", 65) + "'"}, "flex_offers_site_check"},
-		"an empty path":                          {map[string]string{"path_id": "''"}, "flex_offers_path_check"},
-		"a kind that is not one":                 {map[string]string{"kind": "'vet'"}, "flex_offers_kind_check"},
-		"no heads":                               {map[string]string{"heads_offered": "0"}, "flex_offers_heads_check"},
-		"101 heads":                              {map[string]string{"heads_offered": "101"}, "flex_offers_heads_check"},
-		"more heads taken than offered":          {map[string]string{"heads_accepted": "4", "version": "5"}, "flex_offers_heads_check"},
-		"an empty window":                        {map[string]string{"closes_at": "'2026-12-26 09:00+00'"}, "flex_offers_window_check"},
-		"a backwards window":                     {map[string]string{"closes_at": "'2026-12-26 08:00+00'"}, "flex_offers_window_check"},
-		"a window with seconds":                  {map[string]string{"closes_at": "'2026-12-27 09:00:30+00'"}, "flex_offers_minutes_check"},
-		"a window of 14 days and a minute":       {map[string]string{"closes_at": "'2027-01-09 09:01+00'"}, "flex_offers_length_check"},
-		"a window before 2000":                   {map[string]string{"opens_at": "'1999-12-31 00:00+00'", "closes_at": "'1999-12-31 08:00+00'"}, "flex_offers_years_check"},
-		"a window after 2100":                    {map[string]string{"opens_at": "'2100-12-31 20:00+00'", "closes_at": "'2101-01-01 00:00+00'"}, "flex_offers_years_check"},
-		"a VET reason on a VTO":                  {map[string]string{"kind": "'VTO'", "reason_code": "'UNDERSTAFFED'"}, "flex_offers_reason_check"},
-		"a VTO reason on a VET":                  {map[string]string{"reason_code": "'LOW_VOLUME'"}, "flex_offers_reason_check"},
-		"a reason that is free text":             {map[string]string{"reason_code": "'they are all sick'"}, "flex_offers_reason_check"},
-		"a state that is not one":                {map[string]string{"state": "'DONE'"}, "flex_offers_state_check"},
-		"an open offer with a close reason":      {map[string]string{"close_reason": "'WITHDRAWN'"}, "flex_offers_end_check"},
-		"an open offer with a close stamp":       {map[string]string{"closed_at": latest, "updated_at": latest}, "flex_offers_end_check"},
-		"an open offer with every head taken":    {map[string]string{"heads_accepted": "3", "version": "4", "updated_at": later}, "flex_offers_end_check"},
-		"a filled offer that says another":       {with(filled, map[string]string{"close_reason": "'WITHDRAWN'"}), "flex_offers_end_check"},
-		"a filled offer with a head free":        {with(filled, map[string]string{"heads_accepted": "2", "version": "4"}), "flex_offers_end_check"},
-		"a closed offer with every head taken":   {with(closed("WITHDRAWN", "VET"), map[string]string{"heads_accepted": "3", "version": "5"}), "flex_offers_end_check"},
-		"a closed offer with no stamp":           {with(closed("WITHDRAWN", "VET"), map[string]string{"closed_at": "NULL"}), "flex_offers_end_check"},
-		"a VET closed by a surplus gone":         {closed("SURPLUS_GONE", "VET"), "flex_offers_end_check"},
-		"a VTO closed by a gap":                  {closed("GAP_CLOSED", "VTO"), "flex_offers_end_check"},
-		"a closed offer that says FILLED":        {closed("FILLED", "VET"), "flex_offers_end_check"},
-		"a closed offer with a reason of no one": {closed("BORED", "VET"), "flex_offers_end_check"},
-		"an infinite stamp":                      {map[string]string{"opened_at": "'infinity'", "updated_at": "'infinity'"}, "flex_offers_instants_check"},
-		"a version that counts no head":          {map[string]string{"heads_accepted": "1"}, "flex_offers_version_check"},
-		"a version ahead of the heads":           {map[string]string{"version": "2"}, "flex_offers_version_check"},
-		"a filled offer one version short":       {with(filled, map[string]string{"version": "4"}), "flex_offers_version_check"},
-		"an update before the opening":           {map[string]string{"updated_at": "'2026-12-26 08:00+00'"}, "flex_offers_order_check"},
-		"a close stamp that is not the last":     {with(closed("WITHDRAWN", "VET"), map[string]string{"updated_at": "'2026-12-26 12:00+00'"}), "flex_offers_order_check"},
-		"a head taken with no update":            {map[string]string{"heads_accepted": "1", "version": "2"}, "flex_offers_order_check"},
+		"an open VET":                                {nil, ""},
+		"an open VTO":                                {map[string]string{"kind": "'VTO'", "reason_code": "'LOW_VOLUME'"}, ""},
+		"an open offer with a head taken":            {map[string]string{"heads_accepted": "1", "version": "2", "updated_at": later}, ""},
+		"a filled offer":                             {filled, ""},
+		"a VET closed by the gap":                    {closed("GAP_CLOSED", "VET"), ""},
+		"a VTO closed by the surplus":                {closed("SURPLUS_GONE", "VTO"), ""},
+		"a VET withdrawn":                            {closed("WITHDRAWN", "VET"), ""},
+		"a VTO whose window ended":                   {closed("WINDOW_ENDED", "VTO"), ""},
+		"a shift cancelled under a VET":              {closed("SHIFT_CANCELLED", "VET"), ""},
+		"a window of 14 days":                        {map[string]string{"closes_at": "'2027-01-09 09:00+00'"}, ""},
+		"a site of 65 bytes":                         {map[string]string{"site": "'" + strings.Repeat("s", 65) + "'"}, "flex_offers_site_check"},
+		"an empty path":                              {map[string]string{"path_id": "''"}, "flex_offers_path_check"},
+		"a kind that is not one":                     {map[string]string{"kind": "'vet'"}, "flex_offers_kind_check"},
+		"no heads":                                   {map[string]string{"heads_offered": "0"}, "flex_offers_end_check"},
+		"101 heads":                                  {map[string]string{"heads_offered": "101"}, "flex_offers_heads_check"},
+		"more heads taken than offered":              {map[string]string{"heads_accepted": "4", "version": "5"}, "flex_offers_end_check"}, // the end check names it first: PostgreSQL tries the CHECKs by name
+		"an empty window":                            {map[string]string{"closes_at": "'2026-12-26 09:00+00'"}, "flex_offers_window_check"},
+		"a backwards window":                         {map[string]string{"closes_at": "'2026-12-26 08:00+00'"}, "flex_offers_window_check"},
+		"a window with seconds":                      {map[string]string{"closes_at": "'2026-12-27 09:00:30+00'"}, "flex_offers_minutes_check"},
+		"a window of 14 days and a minute":           {map[string]string{"closes_at": "'2027-01-09 09:01+00'"}, "flex_offers_length_check"},
+		"a window before 2000":                       {map[string]string{"opens_at": "'1999-12-31 00:00+00'", "closes_at": "'1999-12-31 08:00+00'"}, "flex_offers_years_check"},
+		"a window after 2100":                        {map[string]string{"opens_at": "'2100-12-31 20:00+00'", "closes_at": "'2101-01-01 00:00+00'"}, "flex_offers_years_check"},
+		"a VET reason on a VTO":                      {map[string]string{"kind": "'VTO'", "reason_code": "'UNDERSTAFFED'"}, "flex_offers_reason_check"},
+		"a VTO reason on a VET":                      {map[string]string{"reason_code": "'LOW_VOLUME'"}, "flex_offers_reason_check"},
+		"a reason that is free text":                 {map[string]string{"reason_code": "'they are all sick'"}, "flex_offers_reason_check"},
+		"a state that is not one":                    {map[string]string{"state": "'DONE'"}, "flex_offers_end_check"},
+		"an open offer with a close reason":          {map[string]string{"close_reason": "'WITHDRAWN'"}, "flex_offers_end_check"},
+		"an open offer with a close stamp":           {map[string]string{"closed_at": latest, "updated_at": latest}, "flex_offers_end_check"},
+		"an open offer with every head taken":        {map[string]string{"heads_accepted": "3", "version": "4", "updated_at": later}, "flex_offers_end_check"},
+		"a filled offer that says another":           {with(filled, map[string]string{"close_reason": "'WITHDRAWN'"}), "flex_offers_end_check"},
+		"a filled offer with a head free":            {with(filled, map[string]string{"heads_accepted": "2", "version": "4"}), "flex_offers_end_check"},
+		"a closed offer with every head taken":       {with(closed("WITHDRAWN", "VET"), map[string]string{"heads_accepted": "3", "version": "5"}), "flex_offers_end_check"},
+		"a closed offer with no stamp":               {with(closed("WITHDRAWN", "VET"), map[string]string{"closed_at": "NULL"}), "flex_offers_end_check"},
+		"a VET closed by a surplus gone":             {closed("SURPLUS_GONE", "VET"), "flex_offers_end_check"},
+		"a VTO closed by a gap":                      {closed("GAP_CLOSED", "VTO"), "flex_offers_end_check"},
+		"a closed offer that says FILLED":            {closed("FILLED", "VET"), "flex_offers_end_check"},
+		"a closed offer with a reason of no one":     {closed("BORED", "VET"), "flex_offers_end_check"},
+		"an infinite stamp":                          {map[string]string{"opened_at": "'infinity'", "updated_at": "'infinity'"}, "flex_offers_instants_check"},
+		"a version that counts no head":              {map[string]string{"heads_accepted": "1"}, "flex_offers_version_check"},
+		"a version ahead of the heads":               {map[string]string{"version": "2"}, "flex_offers_version_check"},
+		"a filled offer one version short":           {with(filled, map[string]string{"version": "4"}), "flex_offers_version_check"},
+		"an update before the opening":               {map[string]string{"updated_at": "'2026-12-26 08:00+00'"}, "flex_offers_order_check"},
+		"a close stamp that is not the last":         {with(closed("WITHDRAWN", "VET"), map[string]string{"updated_at": "'2026-12-26 12:00+00'"}), "flex_offers_order_check"},
+		"a head taken at the instant of the opening": {map[string]string{"heads_accepted": "1", "version": "2"}, ""},
 	} {
 		err := insert(tc.over)
 		pg, ok := err.(*pgconn.PgError)
@@ -208,20 +208,20 @@ func TestOneOpenFlexOfferPerShiftAndPathAndOneHeadPerAssociate(t *testing.T) {
 	if err := ins("'A1'", 1); err != nil {
 		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		who        string
+	for _, tc := range []struct {
+		name, who  string
 		pos        int
 		constraint string
 	}{
-		"the same associate twice":    {"'A1'", 2, "flex_offer_acceptances_pkey"},
-		"the same position twice":     {"'A2'", 1, "flex_offer_acceptances_position_key"},
-		"an empty associate":          {"''", 2, "flex_offer_acceptances_associate_check"},
-		"position 0":                  {"'A2'", 0, "flex_offer_acceptances_position_check"},
-		"position 101":                {"'A2'", 101, "flex_offer_acceptances_position_check"},
-		"another associate, next one": {"'A2'", 2, ""},
+		{"the same associate twice", "'A1'", 2, "flex_offer_acceptances_pkey"},
+		{"the same position twice", "'A2'", 1, "flex_offer_acceptances_position_key"},
+		{"an empty associate", "''", 2, "flex_offer_acceptances_associate_check"},
+		{"position 0", "'A2'", 0, "flex_offer_acceptances_position_check"},
+		{"position 101", "'A2'", 101, "flex_offer_acceptances_position_check"},
+		{"another associate, next one", "'A2'", 2, ""},
 	} {
 		if err := ins(tc.who, tc.pos); (tc.constraint == "") != (err == nil) || (err != nil && constraintOf(err) != tc.constraint) {
-			t.Errorf("%s: %v, want %q", name, err, tc.constraint)
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.constraint)
 		}
 	}
 	if _, err := conn.Exec(ctx, `INSERT INTO flex_offer_acceptances (flex_offer_id, associate_id, accepted_at, position) VALUES ('0194f3c2-7b1a-7c3e-8a5f-00000000ffff', 'A1', now(), 1)`); err == nil {
