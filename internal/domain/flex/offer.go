@@ -40,21 +40,12 @@ type Offer struct {
 // must end after now and by the start of the shift (VET) or by its end (VTO), a VET needs an open gap and a VTO a surplus, and
 // the heads may not exceed the gap or the surplus.
 func Open(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, w Window, reason Reason, sh Shift, cov Coverage, now time.Time) (*Offer, error) {
-	if err := checkOpening(id, site, shift, path, kind, heads, reason, now); err != nil {
+	if !id.Valid() {
+		return nil, ErrInvalidId
+	}
+	w, err := CheckOpening(site, shift, path, kind, heads, w, reason, sh, now)
+	if err != nil {
 		return nil, err
-	}
-	w = Window{Opens: w.Opens.UTC(), Closes: w.Closes.UTC()}
-	if !w.valid() || !w.Closes.After(now) {
-		return nil, ErrInvalidWindow
-	}
-	if sh.Site != site {
-		return nil, ErrSiteMismatch
-	}
-	if sh.Cancelled {
-		return nil, ErrShiftCancelled
-	}
-	if (kind == KindVET && w.Closes.After(sh.Start)) || (kind == KindVTO && w.Closes.After(sh.End)) {
-		return nil, ErrWindowAfterShift
 	}
 	if err := checkCap(kind, heads, cov); err != nil {
 		return nil, err
@@ -67,10 +58,30 @@ func Open(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path share
 	return o, nil
 }
 
-func checkOpening(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, reason Reason, now time.Time) error {
-	if !id.Valid() {
-		return ErrInvalidId
+// CheckOpening judges what a request says by itself, with no coverage: the shape, the window against now and the shift, the
+// site and the shift not cancelled. A request it refuses can never be valid whatever the state of the key, so the caller asks it
+// before anything else is done for the opening. It returns the window in UTC.
+func CheckOpening(site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, w Window, reason Reason, sh Shift, now time.Time) (Window, error) {
+	if err := checkShape(site, shift, path, kind, heads, reason, now); err != nil {
+		return Window{}, err
 	}
+	w = Window{Opens: w.Opens.UTC(), Closes: w.Closes.UTC()}
+	if !w.valid() || !w.Closes.After(now) {
+		return Window{}, ErrInvalidWindow
+	}
+	if sh.Site != site {
+		return Window{}, ErrSiteMismatch
+	}
+	if sh.Cancelled {
+		return Window{}, ErrShiftCancelled
+	}
+	if (kind == KindVET && w.Closes.After(sh.Start)) || (kind == KindVTO && w.Closes.After(sh.End)) {
+		return Window{}, ErrWindowAfterShift
+	}
+	return w, nil
+}
+
+func checkShape(site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, reason Reason, now time.Time) error {
 	if !site.Valid() {
 		return shared.ErrInvalidSiteCode
 	}

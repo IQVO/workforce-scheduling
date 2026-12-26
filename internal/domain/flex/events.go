@@ -40,7 +40,8 @@ type FlexOfferAccepted struct{ Header }
 func (FlexOfferAccepted) EventName() string { return "FlexOfferAccepted" }
 
 // FlexOfferClosed is raised when the offer ends: FILLED when its last head was accepted, or the reason code of the closure.
-// A consumer keeps the highest version per (site, scheduled shift, path).
+// A consumer keeps the highest version per flex_offer_id (the versions of an offer count from 1 and an offer of the same site,
+// shift and path that follows it starts again at 1).
 type FlexOfferClosed struct {
 	Header
 	Reason CloseReason

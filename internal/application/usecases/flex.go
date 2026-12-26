@@ -127,6 +127,12 @@ func (s *FlexService) OpenFlexOffer(ctx context.Context, cmd OpenFlexOfferCmd) (
 		if !ok {
 			return fmt.Errorf("%w: scheduled shift %s", ports.ErrNotFound, shift)
 		}
+		// What the request says by itself is judged before anything is done for it: a request that can never be valid is refused as
+		// what it is whatever the state of the key, and does not close what it found.
+		flexShift := flex.Shift{Site: fact.Site, Start: fact.Window.Start, End: fact.Window.End, Cancelled: fact.Cancelled}
+		if _, err := flex.CheckOpening(site, shift, path, kind, cmd.Heads, window, reason, flexShift, now); err != nil {
+			return err
+		}
 		key := flex.Key{Shift: shift, Path: path}
 		// Then the coverage row (rank 5) and the offers (rank 6): a recompute of the row and this opening take turns.
 		cov, err := s.d.Offers.ShareCoverage(ctx, key)
@@ -137,7 +143,7 @@ func (s *FlexService) OpenFlexOffer(ctx context.Context, cmd OpenFlexOfferCmd) (
 			return err
 		}
 		o, err := flex.Open(s.d.Ids.NewFlexOfferId(), site, shift, path, kind, cmd.Heads, window, reason,
-			flex.Shift{Site: fact.Site, Start: fact.Window.Start, End: fact.Window.End, Cancelled: fact.Cancelled}, cov, now)
+			flexShift, cov, now)
 		if err != nil {
 			return err
 		}

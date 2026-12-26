@@ -12,7 +12,7 @@ const EntityFlexOffer = "flexoffer"
 
 // flexOfferData is the payload of FlexOfferOpened and FlexOfferAccepted: where the offer stands after the transition. The
 // associate who took a head is not named: the events of the roster say who works the shift. A consumer keeps the highest
-// `version` per (site, scheduled_shift_id, path).
+// `version` per `flex_offer_id` (the next offer of the same site, shift and path starts again at 1).
 type flexOfferData struct {
 	Site             string `json:"site"`
 	FlexOfferID      string `json:"flex_offer_id"`
