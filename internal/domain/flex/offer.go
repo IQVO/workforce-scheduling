@@ -1,0 +1,271 @@
+package flex
+
+import (
+	"time"
+
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+)
+
+// Acceptance is a fact of an offer: the associate who took a head and when. It is never changed or removed.
+type Acceptance struct {
+	Associate shared.AssociateId
+	At        time.Time
+}
+
+// Offer is a FlexOffer. Its identity is the id. The legal transitions are OPEN to FILLED (the last head is accepted) and OPEN
+// to CLOSED; nothing leaves FILLED or CLOSED. Every transition bumps the version by one and raises one event: an opening
+// FlexOfferOpened, an accepted head FlexOfferAccepted, an end FlexOfferClosed; the acceptance of the last head is two
+// transitions, the head and then the fill. A refused command changes nothing and raises nothing.
+type Offer struct {
+	id          Id
+	site        shared.SiteCode
+	shift       shared.ScheduledShiftId
+	path        shared.QualificationName
+	kind        Kind
+	heads       int
+	window      Window
+	reason      Reason
+	state       State
+	closeReason CloseReason
+	version     shared.Version
+	openedAt    time.Time
+	closedAt    time.Time
+	updatedAt   time.Time
+	acceptances []Acceptance
+	events      []Event
+}
+
+// Open creates an offer at version 1 in the state OPEN and raises FlexOfferOpened. The shift and the coverage are the facts
+// it is judged by, read by the caller in the same unit of work: the shift must be of the site and not cancelled, the window
+// must end after now and by the start of the shift (VET) or by its end (VTO), a VET needs an open gap and a VTO a surplus, and
+// the heads may not exceed the gap or the surplus.
+func Open(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, w Window, reason Reason, sh Shift, cov Coverage, now time.Time) (*Offer, error) {
+	if err := checkOpening(id, site, shift, path, kind, heads, reason, now); err != nil {
+		return nil, err
+	}
+	w = Window{Opens: w.Opens.UTC(), Closes: w.Closes.UTC()}
+	if !w.valid() || !w.Closes.After(now) {
+		return nil, ErrInvalidWindow
+	}
+	if sh.Site != site {
+		return nil, ErrSiteMismatch
+	}
+	if sh.Cancelled {
+		return nil, ErrShiftCancelled
+	}
+	if (kind == KindVET && w.Closes.After(sh.Start)) || (kind == KindVTO && w.Closes.After(sh.End)) {
+		return nil, ErrWindowAfterShift
+	}
+	if err := checkCap(kind, heads, cov); err != nil {
+		return nil, err
+	}
+	o := &Offer{
+		id: id, site: site, shift: shift, path: path, kind: kind, heads: heads, window: w, reason: reason, state: StateOpen, version: 1,
+		openedAt: now, updatedAt: now,
+	}
+	o.events = append(o.events, FlexOfferOpened{o.header(now)})
+	return o, nil
+}
+
+func checkOpening(id Id, site shared.SiteCode, shift shared.ScheduledShiftId, path shared.QualificationName, kind Kind, heads int, reason Reason, now time.Time) error {
+	switch {
+	case !id.Valid():
+		return ErrInvalidId
+	case !site.Valid():
+		return shared.ErrInvalidSiteCode
+	case !shift.Valid():
+		return shared.ErrInvalidScheduledShiftId
+	case !path.Valid():
+		return shared.ErrInvalidQualificationName
+	case !kind.Valid():
+		return ErrInvalidKind
+	case !validReason(kind, reason):
+		return ErrInvalidReason
+	case heads < 1 || heads > MaxHeads:
+		return ErrInvalidHeads
+	case now.IsZero():
+		return ErrInvalidInstant
+	}
+	return nil
+}
+
+func validReason(k Kind, r Reason) bool {
+	_, err := ParseReason(k, string(r))
+	return err == nil
+}
+
+// checkCap refuses a VET with no open gap, a VTO with no surplus and heads above either.
+func checkCap(kind Kind, heads int, cov Coverage) error {
+	capacity, none := cov.Gap(), ErrNoGap
+	if kind == KindVTO {
+		capacity, none = cov.Surplus(), ErrNoSurplus
+	}
+	if capacity < 1 {
+		return none
+	}
+	if heads > capacity {
+		return &HeadsAboveCapError{Heads: heads, Cap: capacity}
+	}
+	return nil
+}
+
+// Accept takes one head for the associate. An associate who already holds a head of the offer is a replay: nothing changes,
+// nothing is raised and replayed is true, whatever the state of the offer is now. Otherwise the offer must be OPEN
+// (a *TransitionError) and now inside the window (ErrOutsideWindow). The version moves once and FlexOfferAccepted is raised
+// with the count; the last head moves it once more, to FILLED, and raises FlexOfferClosed with the reason FILLED.
+func (o *Offer) Accept(who shared.AssociateId, now time.Time) (replayed bool, err error) {
+	if now.IsZero() {
+		return false, ErrInvalidInstant
+	}
+	if !who.Valid() {
+		return false, shared.ErrInvalidAssociateId
+	}
+	if o.Has(who) {
+		return true, nil
+	}
+	if o.state != StateOpen {
+		return false, &TransitionError{State: o.state}
+	}
+	if !o.window.Contains(now) {
+		return false, ErrOutsideWindow
+	}
+	at := o.touch(now)
+	o.acceptances = append(o.acceptances, Acceptance{Associate: who, At: at})
+	o.events = append(o.events, FlexOfferAccepted{o.header(at)})
+	if len(o.acceptances) == o.heads {
+		o.finish(StateFilled, CloseFilled, now)
+	}
+	return false, nil
+}
+
+// Withdraw closes an OPEN offer on a planner's decision: WITHDRAWN while the window is open and WINDOW_ENDED once it is over.
+func (o *Offer) Withdraw(now time.Time) error {
+	if now.IsZero() {
+		return ErrInvalidInstant
+	}
+	if o.state != StateOpen {
+		return &TransitionError{State: o.state}
+	}
+	reason := CloseWithdrawn
+	if !now.Before(o.window.Closes) {
+		reason = CloseWindowEnded
+	}
+	o.finish(StateClosed, reason, now)
+	return nil
+}
+
+// ClosureReason says why an OPEN offer no longer stands, if it does not: the shift is cancelled, the gap a VET answered is
+// closed or the surplus a VTO answered is gone, or the window is over, in that order. An offer that is not OPEN has none.
+func (o *Offer) ClosureReason(cov Coverage, shiftCancelled bool, now time.Time) (CloseReason, bool) {
+	if o.state != StateOpen {
+		return "", false
+	}
+	switch {
+	case shiftCancelled:
+		return CloseShiftCancelled, true
+	case o.kind == KindVET && cov.Gap() < 1:
+		return CloseGapClosed, true
+	case o.kind == KindVTO && cov.Surplus() < 1:
+		return CloseSurplusGone, true
+	case !now.Before(o.window.Closes):
+		return CloseWindowEnded, true
+	}
+	return "", false
+}
+
+// CloseIfStale closes the offer when ClosureReason finds it no longer stands, in the unit of work of the change that made it
+// stale, and reports whether it did. An offer that stands is left as it is.
+func (o *Offer) CloseIfStale(cov Coverage, shiftCancelled bool, now time.Time) (bool, error) {
+	if now.IsZero() {
+		return false, ErrInvalidInstant
+	}
+	reason, stale := o.ClosureReason(cov, shiftCancelled, now)
+	if !stale {
+		return false, nil
+	}
+	o.finish(StateClosed, reason, now)
+	return true, nil
+}
+
+// finish ends the offer: one transition, one event.
+func (o *Offer) finish(to State, reason CloseReason, now time.Time) {
+	at := o.touch(now)
+	o.state, o.closeReason, o.closedAt = to, reason, at
+	o.events = append(o.events, FlexOfferClosed{Header: o.header(at), Reason: reason})
+}
+
+// touch bumps the version and moves the update time; a now behind the last change (the clocks of two instances differ) is
+// taken as that change, so the offer and its events never go back in time.
+func (o *Offer) touch(now time.Time) time.Time {
+	if now.Before(o.updatedAt) {
+		now = o.updatedAt
+	}
+	o.updatedAt = now
+	o.version = o.version.Next()
+	return now
+}
+
+// PullEvents returns the events raised since the last call and forgets them.
+func (o *Offer) PullEvents() []Event {
+	events := o.events
+	o.events = nil
+	return events
+}
+
+// Has reports whether the associate holds a head of the offer.
+func (o *Offer) Has(who shared.AssociateId) bool {
+	for _, a := range o.acceptances {
+		if a.Associate == who {
+			return true
+		}
+	}
+	return false
+}
+
+// Id returns the identity of the offer.
+func (o *Offer) Id() Id { return o.id }
+
+// Site returns the site of the offer.
+func (o *Offer) Site() shared.SiteCode { return o.site }
+
+// Shift returns the scheduled shift the offer is about.
+func (o *Offer) Shift() shared.ScheduledShiftId { return o.shift }
+
+// Path returns the process path the offer is about, the key the coverage uses.
+func (o *Offer) Path() shared.QualificationName { return o.path }
+
+// Kind returns VET or VTO.
+func (o *Offer) Kind() Kind { return o.kind }
+
+// HeadsOffered returns the heads the offer holds.
+func (o *Offer) HeadsOffered() int { return o.heads }
+
+// HeadsAccepted returns the heads taken so far.
+func (o *Offer) HeadsAccepted() int { return len(o.acceptances) }
+
+// Window returns the open window.
+func (o *Offer) Window() Window { return o.window }
+
+// Reason returns the reason code of the offer.
+func (o *Offer) Reason() Reason { return o.reason }
+
+// State returns the lifecycle state.
+func (o *Offer) State() State { return o.state }
+
+// CloseReason returns how the offer ended, the empty code while it is open.
+func (o *Offer) CloseReason() CloseReason { return o.closeReason }
+
+// Version returns the version of the offer.
+func (o *Offer) Version() shared.Version { return o.version }
+
+// OpenedAt returns the time the offer was opened.
+func (o *Offer) OpenedAt() time.Time { return o.openedAt }
+
+// ClosedAt returns the time the offer ended, the zero time while it is open.
+func (o *Offer) ClosedAt() time.Time { return o.closedAt }
+
+// UpdatedAt returns the time of the last transition.
+func (o *Offer) UpdatedAt() time.Time { return o.updatedAt }
+
+// Acceptances returns the heads taken, in the order they were taken.
+func (o *Offer) Acceptances() []Acceptance { return append([]Acceptance(nil), o.acceptances...) }
