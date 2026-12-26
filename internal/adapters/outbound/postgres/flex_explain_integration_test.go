@@ -115,38 +115,54 @@ func flexPlanOf(t *testing.T, pool *pgxpool.Pool, tap *sqlTap, text string) (sql
 func TestEveryFlexListingIsServedInOrderByAnIndexAt50000Offers(t *testing.T) {
 	pool, tap := tappedPool(t)
 	repo := postgres.NewFlexOfferRepo(pool)
-	const shift = shared.ScheduledShiftId("0194f3c2-7b1a-7c3e-8a5d-000000000010")
-	cursor := &repository.FlexCursor{Site: "WH1", Shift: shift, Path: "P1", Id: flex.Id("0194f3c2-7b1a-7c3e-8a5f-000000000000")}
+	cursor := &repository.FlexCursor{Site: "WH1", Shift: explainShift, Path: "P1", Id: flex.Id("0194f3c2-7b1a-7c3e-8a5f-000000000000")}
 	for mask := 0; mask < 32; mask++ {
 		for _, after := range []*repository.FlexCursor{nil, cursor} {
-			f := repository.FlexFilter{Limit: 100, After: after}
-			if mask&1 != 0 {
-				f.Site = "WH1"
-			}
-			if mask&2 != 0 {
-				f.Shift = shift
-			}
-			if mask&4 != 0 {
-				f.Path = "P1"
-			}
-			if mask&8 != 0 {
-				f.Kind = flex.KindVET
-			}
-			if mask&16 != 0 {
-				f.State = flex.StateOpen
-			}
+			f := filterOf(mask, after)
 			if _, err := repo.List(context.Background(), f); err != nil {
 				t.Fatal(err)
 			}
 			sql, plan := flexPlanOf(t, pool, tap, "FROM flex_offers")
-			// a listing of one shift may sort the few offers of that shift (its paths, each a handful): the planner prefers it to
-			// a walk of the index over scattered pages. Nothing else sorts, and nothing reads the whole table.
-			sortsOneShift := f.Shift != "" && (strings.Contains(plan, "Index Cond: (scheduled_shift_id =") || strings.Contains(plan, "Index Cond: ((scheduled_shift_id ="))
-			if strings.Contains(plan, "Seq Scan") || (strings.Contains(plan, "Sort") && !sortsOneShift) {
+			if !listingPlanIsGood(f, plan) {
 				t.Errorf("filter %+v cursor %v:\n%s\n%s", f, after != nil, sql, plan)
 			}
 		}
 	}
+}
+
+const explainShift = shared.ScheduledShiftId("0194f3c2-7b1a-7c3e-8a5d-000000000010")
+
+// filterOf is the filter that sets the fields named by the bits of the mask: site, shift, path, kind and state.
+func filterOf(mask int, after *repository.FlexCursor) repository.FlexFilter {
+	f := repository.FlexFilter{Limit: 100, After: after}
+	if mask&1 != 0 {
+		f.Site = "WH1"
+	}
+	if mask&2 != 0 {
+		f.Shift = explainShift
+	}
+	if mask&4 != 0 {
+		f.Path = "P1"
+	}
+	if mask&8 != 0 {
+		f.Kind = flex.KindVET
+	}
+	if mask&16 != 0 {
+		f.State = flex.StateOpen
+	}
+	return f
+}
+
+// listingPlanIsGood holds a plan to the rule: nothing reads the whole table, and nothing sorts but the offers of one shift (the
+// planner prefers a sort of a few rows, each shift holds a handful, to a walk of the index over scattered pages).
+func listingPlanIsGood(f repository.FlexFilter, plan string) bool {
+	if strings.Contains(plan, "Seq Scan") {
+		return false
+	}
+	if !strings.Contains(plan, "Sort") {
+		return true
+	}
+	return f.Shift != "" && (strings.Contains(plan, "Index Cond: (scheduled_shift_id =") || strings.Contains(plan, "Index Cond: ((scheduled_shift_id ="))
 }
 
 // The statements that lock open offers read the partial unique index and nothing else, and name the order of their locks with
@@ -155,7 +171,7 @@ func TestTheStatementsThatLockOpenFlexOffersReadTheIndexOfTheOpenOnesInTheOrderO
 	pool, tap := tappedPool(t)
 	repo := postgres.NewFlexOfferRepo(pool)
 	uow := postgres.NewUnitOfWork(pool)
-	const shift = shared.ScheduledShiftId("0194f3c2-7b1a-7c3e-8a5d-000000000010")
+	const shift = explainShift
 	for name, call := range map[string]func(context.Context) error{
 		"the keys": func(ctx context.Context) error {
 			_, err := repo.LockOpen(ctx, []flex.Key{{Shift: shift, Path: "P1"}, {Shift: shift, Path: "P2"}})
