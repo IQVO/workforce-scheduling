@@ -35,6 +35,7 @@ type flexRacer struct {
 	record   *usecases.RecordLabourRequirement
 	planVer  int64
 	mu       sync.Mutex
+	clock    *memory.FixedClock // the clock of the flex services, which a hunt moves from round to round
 }
 
 func newFlexRacer(t *testing.T) *flexRacer {
@@ -56,7 +57,7 @@ func newFlexRacerOn(t *testing.T, r *racer) *flexRacer {
 		Adherence: usecases.NewAdherenceProjector(postgres.NewAdherenceStore(pool), r.sink, adherence.DefaultConfig()),
 	})
 	return &flexRacer{
-		racer: r, closer: closer, sched: sched,
+		racer: r, closer: closer, sched: sched, clock: clock,
 		calendar: usecases.NewService(usecases.Deps{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: clock,
 			Ids: memory.NewSeqIds(), Events: r.sink, Flex: closer,
