@@ -63,9 +63,14 @@ func TestFlexHunt(t *testing.T) {
 		r := w.newHuntRound(t, n)
 		var mu sync.Mutex
 		var opsLog []string
+		// the generator of every actor is seeded before the actors start: one generator is not safe to share between them
 		rng := rand.New(rand.NewSource(int64(n) + 1))
-		fanOut(8, func(i int) {
-			ar := rand.New(rand.NewSource(rng.Int63() + int64(i)))
+		var seeds [8]int64
+		for i := range seeds {
+			seeds[i] = rng.Int63() + int64(i)
+		}
+		fanOut(len(seeds), func(i int) {
+			ar := rand.New(rand.NewSource(seeds[i]))
 			who, sh := assoc[ar.Intn(len(assoc))], ar.Intn(3)
 			name, err := w.huntAction(ar, r, who, sh, sweeper)
 			byActor[name].Add(1)
