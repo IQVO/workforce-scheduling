@@ -98,14 +98,20 @@ func seed(t *testing.T, dsn string) {
 
 const window = "site=WH1&from=2027-01-01&to=2027-01-31"
 
-// The process boots over an analytical database it never migrates and answers every report from it, read-only.
-func TestReportsBootFromTheProjectedDatabase(t *testing.T) {
+// projected is a migrated analytical database holding the small month of seed.
+func projected(t *testing.T) string {
+	t.Helper()
 	dsn := pgtest.EmptyURL(t)
 	if err := analyticsstore.Migrate(dsn); err != nil {
 		t.Fatal(err)
 	}
 	seed(t, dsn)
-	b := boot(t, dsn)
+	return dsn
+}
+
+// The process boots over an analytical database it never migrates and answers every report from it.
+func TestReportsBootFromTheProjectedDatabase(t *testing.T) {
+	b := boot(t, projected(t))
 	for _, probe := range []string{"/healthz", "/readyz"} {
 		if code, _, _ := b.do("GET", probe); code != 200 {
 			t.Errorf("%s = %d", probe, code)
@@ -132,10 +138,14 @@ func TestReportsBootFromTheProjectedDatabase(t *testing.T) {
 	if body["lag_seconds"] != 60.0 {
 		t.Errorf("freshness = %v, want a minute of lag", body)
 	}
+}
+
+// What goes over the wire names no associate, and the process refuses what it cannot answer.
+func TestNoReportOverTheWireHoldsAnAssociateAndTheEdgeRefusesWhatItCannotAnswer(t *testing.T) {
+	b := boot(t, projected(t))
 	for _, id := range []string{"EMP-1", "EMP-2"} {
 		for _, path := range []string{"coverage", "stability", "adherence", "flex", "summary"} {
-			req, _ := http.NewRequest("GET", b.base+"/reports/"+path+"?"+window, nil)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := http.Get(b.base + "/reports/" + path + "?" + window)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,8 +159,7 @@ func TestReportsBootFromTheProjectedDatabase(t *testing.T) {
 	if code, _, _ := b.do("POST", "/reports/coverage?"+window); code != 405 {
 		t.Errorf("POST = %d, want 405", code)
 	}
-	// the edge refuses what it cannot answer
-	if code, _, body := b.do("GET", "/reports/coverage?site=WH1&from=2027-01-01&to=2027-01-31&limit=0"); code != 400 || body["type"] == nil {
+	if code, _, body := b.do("GET", "/reports/coverage?"+window+"&limit=0"); code != 400 || body["type"] == nil {
 		t.Errorf("limit 0 = %d %v", code, body)
 	}
 }

@@ -35,6 +35,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
 	inboundkafka "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/kafka"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/analyticsstore"
@@ -64,6 +66,36 @@ func boundLine(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s
 
 func run(ctx context.Context) error { return runWith(ctx, os.Getenv, nil) }
 
+// app is what the projector is made of once its database is migrated and open.
+type app struct {
+	pool      *pgxpool.Pool
+	metrics   *telemetry.KPIMetrics
+	consumer  *inboundkafka.KPIConsumer
+	readiness *inboundhttp.Readiness
+}
+
+// assemble migrates the analytical database, opens the writer pool and builds the consumer over it. The caller closes the pool.
+func assemble(ctx context.Context, cfg config, logger *slog.Logger) (*app, error) {
+	if err := analyticsstore.Migrate(cfg.analyticsURL); err != nil {
+		return nil, fmt.Errorf("analytical migrations: %w", err)
+	}
+	pool, err := analyticsstore.NewPool(ctx, cfg.analyticsURL)
+	if err != nil {
+		return nil, err
+	}
+	metrics, err := telemetry.NewKPIMetrics()
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("metrics: %w", err)
+	}
+	apply := &usecases.ProjectKPI{Store: analyticsstore.NewProjection(pool)}
+	return &app{
+		pool: pool, metrics: metrics,
+		consumer:  inboundkafka.NewKPIConsumer(cfg.brokers, inboundkafka.KPITopic, cfg.group, apply, metrics, logger),
+		readiness: inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "analytical-postgres", Check: pool.Ping}),
+	}, nil
+}
+
 // runWith is run with the environment and a listen hook injected: onListen receives the bound address of the admin server once it
 // is up (a test binds ":0").
 func runWith(ctx context.Context, getenv func(string) string, onListen func(addr string)) error {
@@ -78,32 +110,21 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 		return err
 	}
 	defer stopTelemetry()
-
-	if err := analyticsstore.Migrate(cfg.analyticsURL); err != nil {
-		return fmt.Errorf("analytical migrations: %w", err)
-	}
-	pool, err := analyticsstore.NewPool(ctx, cfg.analyticsURL)
+	a, err := assemble(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
-	metrics, err := telemetry.NewKPIMetrics()
-	if err != nil {
-		return fmt.Errorf("metrics: %w", err)
-	}
-	apply := &usecases.ProjectKPI{Store: analyticsstore.NewProjection(pool)}
-	consumer := inboundkafka.NewKPIConsumer(cfg.brokers, inboundkafka.KPITopic, cfg.group, apply, metrics, logger)
-	readiness := inboundhttp.NewReadiness(0, 0, inboundhttp.Dependency{Name: "analytical-postgres", Check: pool.Ping})
+	defer a.pool.Close()
 
 	ln, err := net.Listen("tcp", cfg.adminAddr)
 	if err != nil {
-		_ = consumer.Close()
+		_ = a.consumer.Close()
 		return fmt.Errorf("listen on %s: %w", cfg.adminAddr, err)
 	}
 	if onListen != nil {
 		onListen(ln.Addr().String())
 	}
-	srv := newAdminServer(readiness, metrics)
+	srv := newAdminServer(a.readiness, a.metrics)
 	srvErr := make(chan error, 1)
 	go func() {
 		logger.Info("projector admin server listening", "addr", ln.Addr().String())
@@ -117,37 +138,45 @@ func runWith(ctx context.Context, getenv func(string) string, onListen func(addr
 	consumerCtx, cancelConsumer := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelConsumer()
 	done := make(chan error, 1)
-	go func() { done <- consumer.Run(consumerCtx) }()
+	go func() { done <- a.consumer.Run(consumerCtx) }()
 	logger.Info("kpi consumer starting", "topic", inboundkafka.KPITopic)
 
-	var runErr error
-	select {
-	case <-sigCtx.Done():
-	case err := <-srvErr:
-		runErr = fmt.Errorf("admin server: %w", err)
-	case err := <-done:
-		metrics.ConsumerStopped()
-		runErr = errConsumerStopped
-		if err != nil {
-			runErr = fmt.Errorf("%w: %w", errConsumerStopped, err)
-		}
-		logger.Error("kpi consumer stopped; exiting so the pod restarts", "error", boundLine(errdesc.Describe(runErr)))
-	}
-
-	readiness.SetNotReady()
+	consumerEnded, runErr := waitForEnd(sigCtx, logger, a.metrics, done, srvErr)
+	a.readiness.SetNotReady()
 	if runErr == nil && cfg.drainDelay > 0 {
 		logger.Info("shutdown: readiness flipped to not-ready; waiting for traffic to drain", "drain_delay", cfg.drainDelay.String())
 		time.Sleep(cfg.drainDelay)
 	}
 	// The message in flight is applied or left uncommitted; the pool closes after the consumer has stopped.
 	cancelConsumer()
-	if runErr == nil || !errors.Is(runErr, errConsumerStopped) {
-		<-done
+	if !consumerEnded {
+		if cerr := <-done; cerr != nil && !errors.Is(cerr, context.Canceled) {
+			logger.Warn("kpi consumer ended with an error on shutdown", "error", boundLine(errdesc.Describe(cerr)))
+		}
 	}
-	_ = consumer.Close()
+	_ = a.consumer.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return errors.Join(runErr, srv.Shutdown(shutdownCtx))
+}
+
+// waitForEnd blocks until the process is asked to stop (nil), the admin server fails, or the consumer ends on its own: that is an
+// error, counted and logged, and the process exits so the pod restarts. The bool says whether the consumer's own end was the reason.
+func waitForEnd(sig context.Context, logger *slog.Logger, metrics *telemetry.KPIMetrics, done <-chan error, srvErr <-chan error) (consumerEnded bool, err error) {
+	select {
+	case <-sig.Done():
+		return false, nil
+	case serr := <-srvErr:
+		return false, fmt.Errorf("admin server: %w", serr)
+	case cerr := <-done:
+		metrics.ConsumerStopped()
+		runErr := errConsumerStopped
+		if cerr != nil {
+			runErr = fmt.Errorf("%w: %w", errConsumerStopped, cerr)
+		}
+		logger.Error("kpi consumer stopped; exiting so the pod restarts", "error", boundLine(errdesc.Describe(runErr)))
+		return true, runErr
+	}
 }
 
 // newAdminServer serves the probes and the metrics of the projector on the admin port: it serves no report.

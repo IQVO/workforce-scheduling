@@ -71,7 +71,7 @@ func shiftID(seed int64, n int) string {
 // folded from, in an order a broker could deliver them in: each key's events in any order (a close before its acceptances), some
 // delivered twice, and events of types the projection ignores in between. The same seed gives the same stream.
 func Generate(seed int64, n int) [][]byte {
-	b := &builder{rng: rand.New(rand.NewSource(seed)), seed: seed}
+	b := &builder{rng: rand.New(rand.NewSource(seed)), seed: seed} //nolint:gosec // a seeded generator of test streams: the same seed must give the same stream, and nothing here is secret
 	for i := 1; i <= n; i++ {
 		b.shift(i)
 	}

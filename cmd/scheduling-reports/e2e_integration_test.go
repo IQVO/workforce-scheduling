@@ -31,15 +31,39 @@ func asText(items []any, line func(map[string]any) string) string {
 
 func n(m map[string]any, k string) int { return int(m[k].(float64)) }
 
-// Events in, reports out, with both binaries as real processes of one image: the projector is built and run as a child, the
-// stream goes through a real broker into a real Postgres, the reports process serves it, and what it answers over HTTP equals the
-// figures recomputed from the stream alone.
-func TestEventsInReportsOutThroughTheTwoProcesses(t *testing.T) {
-	dsn := pgtest.EmptyURL(t)
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "scheduling-projector")
-	build := exec.Command("go", "build", "-o", bin, "../scheduling-projector")
-	if out, err := build.CombinedOutput(); err != nil {
+// The four lists over HTTP, each line the way the recomputation writes it.
+var reportLines = []struct {
+	path string
+	line func(map[string]any) string
+}{
+	{"coverage", func(m map[string]any) string {
+		return fmt.Sprintf("coverage %s %s required=%d published=%d counted=%d", m["shift_date"], m["path_id"], n(m, "required_heads"), n(m, "scheduled_heads"), n(m, "counted_heads"))
+	}},
+	{"stability", func(m map[string]any) string {
+		return fmt.Sprintf("stability %s added=%d removed=%d", m["week_start"], n(m, "late_added"), n(m, "late_removed"))
+	}},
+	{"adherence", func(m map[string]any) string {
+		return fmt.Sprintf("adherence %s %s heads=%d no_shows=%d late=%d", m["shift_date"], m["shift_code"], n(m, "scheduled_heads"), n(m, "no_shows"), n(m, "late_starts"))
+	}},
+	{"flex", func(m map[string]any) string {
+		return fmt.Sprintf("flex %s vet=%d filled=%d ended_offered=%d ended_accepted=%d vto=%d vto_offered=%d vto_accepted=%d", m["shift_date"], n(m, "vet_offers_opened"),
+			n(m, "vet_offers_filled"), n(m, "vet_ended_heads_offered"), n(m, "vet_ended_heads_accepted"), n(m, "vto_offers_opened"), n(m, "vto_heads_offered"), n(m, "vto_heads_accepted"))
+	}},
+}
+
+// projector is the built projector running as a child process.
+type projector struct {
+	cmd    *exec.Cmd
+	exited chan error
+	admin  string
+	group  string
+}
+
+// startProjector builds the projector, runs it over the database and the broker, and returns once its /readyz answers 200.
+func startProjector(t *testing.T, dsn string) *projector {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "scheduling-projector")
+	if out, err := exec.Command("go", "build", "-o", bin, "../scheduling-projector").CombinedOutput(); err != nil {
 		t.Fatalf("go build the projector: %v\n%s", err, out)
 	}
 	kafkatest.EnsureTopic(t, inboundkafka.KPITopic)
@@ -48,110 +72,113 @@ func TestEventsInReportsOutThroughTheTwoProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := ln.Addr().String()
+	p := &projector{admin: ln.Addr().String(), group: fmt.Sprintf("kpi-e2e-%d", time.Now().UnixNano()), exited: make(chan error, 1)}
 	_ = ln.Close()
-	group := fmt.Sprintf("kpi-e2e-%d", time.Now().UnixNano())
-	child := exec.Command(bin)
-	child.Env = append(os.Environ(), "ANALYTICS_DATABASE_URL="+dsn, "KAFKA_BROKERS="+strings.Join(kafkatest.Brokers(t), ","),
-		"ANALYTICS_CONSUMER_GROUP="+group, "ADMIN_ADDR="+admin, "SHUTDOWN_DRAIN_DELAY=0s", "LOG_LEVEL=error")
-	if err := child.Start(); err != nil {
+	p.cmd = exec.Command(bin)
+	p.cmd.Env = append(os.Environ(), "ANALYTICS_DATABASE_URL="+dsn, "KAFKA_BROKERS="+strings.Join(kafkatest.Brokers(t), ","),
+		"ANALYTICS_CONSUMER_GROUP="+p.group, "ADMIN_ADDR="+p.admin, "SHUTDOWN_DRAIN_DELAY=0s", "LOG_LEVEL=error")
+	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- child.Wait() }()
-	t.Cleanup(func() { _ = child.Process.Kill() })
+	go func() { p.exited <- p.cmd.Wait() }()
+	t.Cleanup(func() { _ = p.cmd.Process.Kill() })
+	p.waitReady(t)
+	return p
+}
+
+func (p *projector) waitReady(t *testing.T) {
+	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
-	for {
-		if resp, err := http.Get("http://" + admin + "/readyz"); err == nil {
+	for time.Now().Before(deadline) {
+		if resp, err := http.Get("http://" + p.admin + "/readyz"); err == nil {
 			code := resp.StatusCode
 			_ = resp.Body.Close()
 			if code == 200 {
-				break
+				return
 			}
 		}
 		select {
-		case err := <-exited:
+		case err := <-p.exited:
 			t.Fatalf("the projector exited before it was ready: %v", err)
 		default:
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the projector was not ready within 60s")
-		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	t.Fatal("the projector was not ready within 60s")
+}
 
-	messages := kpistream.Generate(4, 60)
-	before := kafkatest.EndOffset(t, inboundkafka.KPITopic)
+// feed puts the messages on the topic and waits until the projector's group has committed past them.
+func (p *projector) feed(t *testing.T, messages [][]byte) {
+	t.Helper()
+	end := kafkatest.EndOffset(t, inboundkafka.KPITopic) + int64(len(messages))
 	out := make([]kafkatest.Message, len(messages))
 	for i, m := range messages {
 		out[i] = kafkatest.Message{Key: "k", Value: m}
 	}
 	kafkatest.Produce(t, inboundkafka.KPITopic, out...)
-	end := before + int64(len(messages))
-	deadline = time.Now().Add(120 * time.Second)
-	for kafkatest.CommittedOffset(t, group, inboundkafka.KPITopic) < end {
+	deadline := time.Now().Add(120 * time.Second)
+	for kafkatest.CommittedOffset(t, p.group, inboundkafka.KPITopic) < end {
 		if time.Now().After(deadline) {
 			t.Fatal("the projector did not commit the stream within 120s")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
 
-	b := bootAt(t, dsn, kpistream.AsOf)
-	win := "site=" + kpistream.SiteA + "&from=2027-01-01&to=2027-01-31&limit=500"
-	var got strings.Builder
-	list := func(path string, line func(map[string]any) string) {
-		code, _, body := b.do("GET", "/reports/"+path+"?"+win)
-		if code != 200 {
-			t.Fatalf("/reports/%s = %d %v", path, code, body)
-		}
-		if body["nextCursor"] != nil {
-			t.Fatalf("/reports/%s has a second page: the comparison is cut", path)
-		}
-		got.WriteString(asText(body["items"].([]any), line))
-	}
-	list("coverage", func(m map[string]any) string {
-		return fmt.Sprintf("coverage %s %s required=%d published=%d counted=%d", m["shift_date"], m["path_id"], n(m, "required_heads"), n(m, "scheduled_heads"), n(m, "counted_heads"))
-	})
-	list("stability", func(m map[string]any) string {
-		return fmt.Sprintf("stability %s added=%d removed=%d", m["week_start"], n(m, "late_added"), n(m, "late_removed"))
-	})
-	list("adherence", func(m map[string]any) string {
-		return fmt.Sprintf("adherence %s %s heads=%d no_shows=%d late=%d", m["shift_date"], m["shift_code"], n(m, "scheduled_heads"), n(m, "no_shows"), n(m, "late_starts"))
-	})
-	list("flex", func(m map[string]any) string {
-		return fmt.Sprintf("flex %s vet=%d filled=%d ended_offered=%d ended_accepted=%d vto=%d vto_offered=%d vto_accepted=%d", m["shift_date"], n(m, "vet_offers_opened"),
-			n(m, "vet_offers_filled"), n(m, "vet_ended_heads_offered"), n(m, "vet_ended_heads_accepted"), n(m, "vto_offers_opened"), n(m, "vto_heads_offered"), n(m, "vto_heads_accepted"))
-	})
-	want := kpistream.Expected(kpistream.SiteA, messages)
-	for _, kind := range []string{"coverage ", "stability ", "adherence ", "flex "} {
-		var g, w []string
-		for _, l := range strings.Split(got.String(), "\n") {
-			if strings.HasPrefix(l, kind) {
-				g = append(g, l)
-			}
-		}
-		for _, l := range strings.Split(want, "\n") {
-			if strings.HasPrefix(l, kind) {
-				w = append(w, l)
-			}
-		}
-		if strings.Join(g, "\n") != strings.Join(w, "\n") || len(w) == 0 {
-			t.Errorf("%sreport over HTTP differs from the recomputation\n--- http\n%s\n--- recomputed\n%s", kind, strings.Join(g, "\n"), strings.Join(w, "\n"))
-		}
-	}
-	code, _, fresh := b.do("GET", "/reports/freshness")
-	if code != 200 || fresh["last_event_at"] == nil {
-		t.Errorf("freshness = %d %v: the projection holds events", code, fresh)
-	}
-	if err := child.Process.Signal(syscall.SIGTERM); err != nil {
+// terminate sends SIGTERM and expects a clean end.
+func (p *projector) terminate(t *testing.T) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case err := <-exited:
+	case err := <-p.exited:
 		if err != nil {
 			t.Errorf("the projector did not stop cleanly on SIGTERM: %v", err)
 		}
 	case <-time.After(30 * time.Second):
 		t.Error("the projector did not stop on SIGTERM")
 	}
+}
+
+// linesOf keeps the lines of text that start with the prefix.
+func linesOf(text, prefix string) string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// Events in, reports out, with both binaries as real processes of one image: the projector is built and run as a child, the
+// stream goes through a real broker into a real Postgres, the reports process serves it, and what it answers over HTTP equals the
+// figures recomputed from the stream alone.
+func TestEventsInReportsOutThroughTheTwoProcesses(t *testing.T) {
+	dsn := pgtest.EmptyURL(t)
+	p := startProjector(t, dsn)
+	messages := kpistream.Generate(4, 60)
+	p.feed(t, messages)
+
+	b := bootAt(t, dsn, kpistream.AsOf)
+	var got strings.Builder
+	for _, r := range reportLines {
+		code, _, body := b.do("GET", "/reports/"+r.path+"?site="+kpistream.SiteA+"&from=2027-01-01&to=2027-01-31&limit=500")
+		if code != 200 || body["nextCursor"] != nil {
+			t.Fatalf("/reports/%s = %d, next page %v: the comparison would be cut", r.path, code, body["nextCursor"])
+		}
+		got.WriteString(asText(body["items"].([]any), r.line))
+	}
+	want := kpistream.Expected(kpistream.SiteA, messages)
+	for _, r := range reportLines {
+		g, w := linesOf(got.String(), r.path+" "), linesOf(want, r.path+" ")
+		if g != w || w == "" {
+			t.Errorf("%s over HTTP differs from the recomputation\n--- http\n%s\n--- recomputed\n%s", r.path, g, w)
+		}
+	}
+	if code, _, fresh := b.do("GET", "/reports/freshness"); code != 200 || fresh["last_event_at"] == nil {
+		t.Errorf("freshness = %d %v: the projection holds events", code, fresh)
+	}
+	p.terminate(t)
 }

@@ -67,7 +67,18 @@ func getReport(t *testing.T, h http.Handler, target string) (*httptest.ResponseR
 
 const window = "site=WH1&from=2027-01-01&to=2027-01-31"
 
-func TestTheReportsAnswerTheFiguresOfTheStreamAsAggregates(t *testing.T) {
+// firstRow is the first item of a list report.
+func firstRow(t *testing.T, h http.Handler, path string) map[string]any {
+	t.Helper()
+	_, body := getReport(t, h, path+"?"+window)
+	items, _ := body["items"].([]any)
+	if len(items) == 0 {
+		t.Fatalf("%s answered no rows: %v", path, body)
+	}
+	return items[0].(map[string]any)
+}
+
+func TestTheCoverageReportAnswersTheHeadsAsAggregatesWithTheFleetHeaders(t *testing.T) {
 	h := seededReports(t)
 	rec, body := getReport(t, h, "/reports/coverage?"+window)
 	row := body["items"].([]any)[0].(map[string]any)
@@ -78,22 +89,24 @@ func TestTheReportsAnswerTheFiguresOfTheStreamAsAggregates(t *testing.T) {
 	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 		t.Errorf("headers = %v", rec.Header())
 	}
-	_, body = getReport(t, h, "/reports/adherence?"+window)
-	row = body["items"].([]any)[0].(map[string]any)
-	if row["scheduled_heads"] != 2.0 || row["no_shows"] != 1.0 || row["late_starts"] != 1.0 || row["no_show_rate"] != 0.5 || row["miss_rate"] != 1.0 {
+}
+
+func TestTheAdherenceAndFlexReportsAnswerCountsAndRatesWithNullForNothing(t *testing.T) {
+	h := seededReports(t)
+	if row := firstRow(t, h, "/reports/adherence"); row["scheduled_heads"] != 2.0 || row["no_shows"] != 1.0 || row["late_starts"] != 1.0 || row["no_show_rate"] != 0.5 || row["miss_rate"] != 1.0 {
 		t.Errorf("adherence = %v", row)
 	}
-	_, body = getReport(t, h, "/reports/flex?"+window)
-	row = body["items"].([]any)[0].(map[string]any)
-	if row["vet_fill_rate"] != 1.0 || row["vet_offers_filled"] != 1.0 || row["vto_uptake"] != nil {
+	if row := firstRow(t, h, "/reports/flex"); row["vet_fill_rate"] != 1.0 || row["vet_offers_filled"] != 1.0 || row["vto_uptake"] != nil {
 		t.Errorf("flex = %v: a rate over nothing is null", row)
 	}
-	_, body = getReport(t, h, "/reports/stability?"+window)
-	if row = body["items"].([]any)[0].(map[string]any); row["week_start"] != "2027-01-04" || row["late_added"] != 1.0 {
+}
+
+func TestTheStabilityAndFreshnessReportsAnswerTheWeekAndTheLag(t *testing.T) {
+	h := seededReports(t)
+	if row := firstRow(t, h, "/reports/stability"); row["week_start"] != "2027-01-04" || row["late_added"] != 1.0 {
 		t.Errorf("stability = %v", row)
 	}
-	_, body = getReport(t, h, "/reports/freshness")
-	if body["last_event_at"] != "2027-01-20T11:59:30Z" || body["lag_seconds"] != 30.0 {
+	if _, body := getReport(t, h, "/reports/freshness"); body["last_event_at"] != "2027-01-20T11:59:30Z" || body["lag_seconds"] != 30.0 {
 		t.Errorf("freshness = %v", body)
 	}
 }
@@ -244,22 +257,6 @@ func loadReportsSpec(t *testing.T) specDoc {
 var bannedReportName = regexp.MustCompile(`(?i)associate|employee|worker|person|rank|score|rating|performance|productiv|leaderboard|top_|worst|best`)
 
 func TestNoReportBodyOrSpecPropertyNamesAnAssociate(t *testing.T) {
-	var walk func(path string, v any)
-	walk = func(path string, v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, c := range x {
-				if (path == "components.schemas" || strings.HasSuffix(path, ".properties")) && bannedReportName.MatchString(k) {
-					t.Errorf("the reports spec names %q at %s", k, path)
-				}
-				walk(path+"."+k, c)
-			}
-		case []any:
-			for _, c := range x {
-				walk(path, c)
-			}
-		}
-	}
 	raw, err := os.ReadFile("../../../../apis/openapi-reports.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -268,43 +265,17 @@ func TestNoReportBodyOrSpecPropertyNamesAnAssociate(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	walk("", doc)
-	for _, p := range doc["paths"].(map[string]any) {
-		for _, op := range p.(map[string]any) {
-			params, _ := op.(map[string]any)["parameters"].([]any)
-			for _, prm := range params {
-				if ref, _ := prm.(map[string]any)["$ref"].(string); bannedReportName.MatchString(ref) {
-					t.Errorf("a parameter %s filters by a person", ref)
-				}
-			}
-		}
+	for _, hit := range namesIn("", doc, true) {
+		t.Errorf("the reports spec names %s", hit)
 	}
 	h := seededReports(t)
 	for _, target := range []string{"/reports/coverage?" + window, "/reports/stability?" + window, "/reports/adherence?" + window, "/reports/flex?" + window, "/reports/summary?" + window} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
-		var names []string
-		var collect func(v any)
-		collect = func(v any) {
-			switch x := v.(type) {
-			case map[string]any:
-				for k, c := range x {
-					names = append(names, k)
-					collect(c)
-				}
-			case []any:
-				for _, c := range x {
-					collect(c)
-				}
-			}
-		}
 		var body any
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		collect(body)
-		for _, n := range names {
-			if bannedReportName.MatchString(n) {
-				t.Errorf("%s answers a field named %q", target, n)
-			}
+		for _, hit := range namesIn("", body, false) {
+			t.Errorf("%s answers %s", target, hit)
 		}
 		for _, id := range []string{"EMP-1", "EMP-2"} {
 			if strings.Contains(rec.Body.String(), id) {
@@ -312,6 +283,34 @@ func TestNoReportBodyOrSpecPropertyNamesAnAssociate(t *testing.T) {
 			}
 		}
 	}
+}
+
+// namesIn returns every key of a decoded document that names a person, a ranking or a score; in a spec, only the keys under a
+// `properties`, a `schemas`, a `parameters` or the paths count, not its prose.
+func namesIn(path string, v any, spec bool) []string {
+	var out []string
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			if namesPosition(path, spec) && bannedReportName.MatchString(k) {
+				out = append(out, k+" at "+path)
+			}
+			if str, ok := c.(string); ok && spec && (k == "name" || k == "operationId") && bannedReportName.MatchString(str) {
+				out = append(out, k+"="+str+" at "+path)
+			}
+			out = append(out, namesIn(path+"."+k, c, spec)...)
+		}
+	case []any:
+		for _, c := range x {
+			out = append(out, namesIn(path, c, spec)...)
+		}
+	}
+	return out
+}
+
+// namesPosition says whether the keys under path are names (every key of an answer; in a spec, a schema, a property or a path).
+func namesPosition(path string, spec bool) bool {
+	return !spec || path == "components.schemas" || strings.HasSuffix(path, ".properties") || strings.HasPrefix(path, ".paths") && strings.Count(path, ".") == 1
 }
 
 // failingReader answers every read with one error.

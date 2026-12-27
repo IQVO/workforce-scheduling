@@ -101,38 +101,42 @@ func kpiBannedInSpec(src []byte) ([]string, error) {
 	if err := yaml.Unmarshal(src, &doc); err != nil {
 		return nil, err
 	}
-	var found []string
-	var walk func(v any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, c := range x {
-				for _, w := range kpiBannedIn(k) {
-					found = append(found, k+": "+w)
-				}
-				if k == "operationId" || k == "name" || k == "$ref" || k == "required" || k == "enum" {
-					if s, ok := c.(string); ok {
-						for _, w := range kpiBannedIn(s) {
-							found = append(found, k+"="+s+": "+w)
-						}
-					}
-				}
-				walk(c)
-			}
-		case []any:
-			for _, c := range x {
-				if s, ok := c.(string); ok {
-					for _, w := range kpiBannedIn(s) {
-						found = append(found, s+": "+w)
-					}
-				}
-				walk(c)
-			}
-		}
-	}
-	walk(doc)
+	found := kpiSpecNames(doc)
 	sort.Strings(found)
 	return found, nil
+}
+
+// kpiSpecNames returns the banned words of the keys of a decoded document, and of the string values of the keys that name
+// something (`operationId`, `name`, `$ref`) and of the strings of its lists (`enum` entries, `required` names).
+func kpiSpecNames(v any) []string {
+	var found []string
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			found = append(found, kpiHits(k, k)...)
+			if s, ok := c.(string); ok && (k == "operationId" || k == "name" || k == "$ref") {
+				found = append(found, kpiHits(k+"="+s, s)...)
+			}
+			found = append(found, kpiSpecNames(c)...)
+		}
+	case []any:
+		for _, c := range x {
+			if s, ok := c.(string); ok {
+				found = append(found, kpiHits(s, s)...)
+			}
+			found = append(found, kpiSpecNames(c)...)
+		}
+	}
+	return found
+}
+
+// kpiHits names where each banned word of text was found.
+func kpiHits(where, text string) []string {
+	var out []string
+	for _, w := range kpiBannedIn(text) {
+		out = append(out, where+": "+w)
+	}
+	return out
 }
 
 // kpiGoFiles are the non-test Go files the KPIs are made of.
