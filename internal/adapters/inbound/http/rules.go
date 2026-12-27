@@ -21,9 +21,11 @@ type workRulesBody struct {
 	MaxWeeklyMinutes   int    `json:"max_weekly_minutes"`
 	MaxConsecutiveDays int    `json:"max_consecutive_days"`
 	PublishNoticeDays  int    `json:"publish_notice_days"`
-	Version            int64  `json:"version"`
-	DefinedAt          string `json:"defined_at"`
-	UpdatedAt          string `json:"updated_at"`
+	// RegularShiftMinutes is null when the site defines none.
+	RegularShiftMinutes *int   `json:"regular_shift_minutes"`
+	Version             int64  `json:"version"`
+	DefinedAt           string `json:"defined_at"`
+	UpdatedAt           string `json:"updated_at"`
 }
 
 // workRulesPageBody is one page of a listing: {items, nextCursor}, the fleet's only collection shape.
@@ -35,9 +37,17 @@ type workRulesPageBody struct {
 func toWorkRulesBody(v views.WorkRulesView) workRulesBody {
 	return workRulesBody{
 		Site: v.Site, MaxShiftMinutes: v.MaxShiftMinutes, MinRestMinutes: v.MinRestMinutes, MaxWeeklyMinutes: v.MaxWeeklyMinutes,
-		MaxConsecutiveDays: v.MaxConsecutiveDays, PublishNoticeDays: v.PublishNoticeDays, Version: v.Version,
-		DefinedAt: v.DefinedAt, UpdatedAt: v.UpdatedAt,
+		MaxConsecutiveDays: v.MaxConsecutiveDays, PublishNoticeDays: v.PublishNoticeDays, RegularShiftMinutes: optionalMinutes(v.RegularShiftMinutes),
+		Version: v.Version, DefinedAt: v.DefinedAt, UpdatedAt: v.UpdatedAt,
 	}
+}
+
+// optionalMinutes is a number the site may not define: zero is none, which the API answers as null.
+func optionalMinutes(v int) *int {
+	if v == 0 {
+		return nil
+	}
+	return &v
 }
 
 // setWorkRulesRequest is the body of PUT /sites/{site}/work-rules. Every value is a pointer: 0 is a valid
@@ -48,6 +58,9 @@ type setWorkRulesRequest struct {
 	MaxWeeklyMinutes   *int `json:"max_weekly_minutes"`
 	MaxConsecutiveDays *int `json:"max_consecutive_days"`
 	PublishNoticeDays  *int `json:"publish_notice_days"`
+	// RegularShiftMinutes is optional: absent or null leaves the site without one (a full replace clears it). An explicit 0 is
+	// refused, as it is no regular shift.
+	RegularShiftMinutes *int `json:"regular_shift_minutes"`
 }
 
 // cmd reads the request into a command for the site. Every value the body leaves out is named in one
@@ -68,6 +81,12 @@ func (r setWorkRulesRequest) cmd(site string) (usecases.SetWorkRulesCmd, error) 
 		MaxWeeklyMinutes:   need(r.MaxWeeklyMinutes, "max_weekly_minutes", rules.ErrInvalidMaxWeeklyMinutes),
 		MaxConsecutiveDays: need(r.MaxConsecutiveDays, "max_consecutive_days", rules.ErrInvalidMaxConsecutiveDays),
 		PublishNoticeDays:  need(r.PublishNoticeDays, "publish_notice_days", rules.ErrInvalidPublishNoticeDays),
+	}
+	if r.RegularShiftMinutes != nil {
+		cmd.RegularShiftMinutes = *r.RegularShiftMinutes
+		if cmd.RegularShiftMinutes == 0 { // zero is the aggregate's "none": a body that names a regular shift names a real one
+			missing = append(missing, fmt.Errorf("%w: regular_shift_minutes is omitted or null for none, never 0", rules.ErrInvalidRegularShiftMinutes))
+		}
 	}
 	if len(missing) > 0 {
 		return usecases.SetWorkRulesCmd{}, missing

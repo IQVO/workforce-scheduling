@@ -32,7 +32,7 @@ info:
 
     **Published, work profile.** The `WorkProfile` aggregate of an associate raises two events on the same topic: `QualificationGranted` (a qualification was granted, or its window was renewed: the full window and the new `version`) and `QualificationRevoked`. Registering a profile and changing its contract raise no event, so the `version` of a profile moves by one on every effective change and the versions a consumer receives are NOT consecutive. Kafka key = the associate id, so one associate's events stay ordered on one partition. A qualification **expires by its dates**: nothing is published on the day after `valid_until`, a consumer compares the window with the day it cares about. The `qualification` string is the certification string of workforce-management, compared byte for byte, case included (ADR 0010).
 
-    **Published, work rules.** The `WorkRulePolicy` aggregate of a site raises ONE event on the same topic, `WorkRulePolicyChanged`: the first definition of the policy and every later change are the same event, carrying the whole policy (`max_shift_minutes`, `min_rest_minutes`, `max_weekly_minutes`, `max_consecutive_days`, `publish_notice_days`) and the `version` the command produced (1 for the definition, then +1 per effective change; a change that leaves the values as they were raises nothing). A policy is replaced, never removed, so there is no removal event. Kafka key = the site code, so one site's events stay ordered on one partition. `max_shift_minutes` is at most 960, the ceiling of the shift calendar: a site can only narrow it. A tighter policy does not touch the shifts already scheduled and raises no event for them (ADR 0012).
+    **Published, work rules.** The `WorkRulePolicy` aggregate of a site raises ONE event on the same topic, `WorkRulePolicyChanged`: the first definition of the policy and every later change are the same event, carrying the whole policy (`max_shift_minutes`, `min_rest_minutes`, `max_weekly_minutes`, `max_consecutive_days`, `publish_notice_days`, and the OPTIONAL `regular_shift_minutes`, which is absent for a site that defines none) and the `version` the command produced (1 for the definition, then +1 per effective change; a change that leaves the values as they were raises nothing). A policy is replaced, never removed, so there is no removal event. Kafka key = the site code, so one site's events stay ordered on one partition. `max_shift_minutes` is at most 960, the ceiling of the shift calendar: a site can only narrow it. A tighter policy does not touch the shifts already scheduled and raises no event for them (ADR 0012).
 
     **Published, the roster.** The `WorkSchedule` aggregate, the plan of who works which scheduled shift at a site over a period of 1 to 42 days, raises three events on the same topic. `SchedulePublished` is raised once, when the schedule is published; it is followed by one `AssociateScheduled` per assignment, ALL AT THE SAME `version`. After the publication every amendment raises `AssociateScheduled` (an assignment was added) or `AssociateUnscheduled` (one was removed) at the next `version`, with `late` true when the shift starts before the moment of the change plus the `publish_notice_days` of the policy of the site. A DRAFT is private working state: nothing is announced until it is published. Kafka key and CloudEvents subject: `<site>/<from>/<to>` for `SchedulePublished` and `<site>/<from>/<to>/<associate_id>` for `AssociateScheduled` and `AssociateUnscheduled`, so the events about one associate of one schedule (an assignment, its removal, the assignment again) stay in order on one partition, while the assignments of a roster, which a publication raises all at once and which no consumer needs in an order among themselves, do not queue behind one another in the outbox relay (it sends one row of a key per pass). The key is a partition key, not a reference to parse: read the fields from `data`. Instants of the shift are UTC; `from` and `to` are the days of the schedule in the zone of the site (ADR 0013).
 
@@ -428,6 +428,26 @@ components:
             publish_notice_days: 7
             version: 2
             occurred_at: '2026-12-01T13:00:00Z'
+      - name: with-regular-shift
+        payload:
+          specversion: '1.0'
+          id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e41
+          source: /warehouse/workforce-scheduling
+          type: com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged
+          subject: WH1
+          datacontenttype: application/json
+          dataschema: urn:warehouse:workforce-scheduling:events:WorkRulePolicyChanged:v1
+          time: '2026-12-01T14:00:00Z'
+          data:
+            site: WH1
+            max_shift_minutes: 480
+            min_rest_minutes: 720
+            max_weekly_minutes: 2400
+            max_consecutive_days: 5
+            publish_notice_days: 7
+            regular_shift_minutes: 420
+            version: 3
+            occurred_at: '2026-12-01T14:00:00Z'
     SchedulePublished:
       x-no-consumer-reason: 'pending: workforce-management is the intended consumer (ADR 0013): it keeps a copy of the roster per associate and shift and declares this type in its own asyncapi when its consumer lands, and this reason is deleted then'
       name: SchedulePublished
@@ -1205,6 +1225,11 @@ components:
           minimum: 0
           maximum: 60
           description: How many days ahead a schedule must be published. Published for the scheduler that will enforce it; no component enforces it yet.
+        regular_shift_minutes:
+          type: integer
+          minimum: 60
+          maximum: 960
+          description: "OPTIONAL, additive (the same type and `v1`): the length of ONE shift, in minutes, up to which its minutes are regular; the minutes of a shift beyond it are overtime. The key is ABSENT when the site defines none, never 0 and never null. At least 60 and never above `max_shift_minutes`. A threshold of a shift, not of a week or a person; no component enforces it. A consumer that does not read it ignores it."
         version:
           type: integer
           minimum: 1

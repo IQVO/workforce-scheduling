@@ -429,6 +429,12 @@
         "publish_notice_days": {
           "type": "integer"
         },
+        "regular_shift_minutes": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
         "site": {
           "type": "string"
         },
@@ -446,6 +452,7 @@
         "max_weekly_minutes",
         "max_consecutive_days",
         "publish_notice_days",
+        "regular_shift_minutes",
         "version",
         "defined_at",
         "updated_at"
@@ -1235,6 +1242,12 @@
               "publish_notice_days": {
                 "type": "integer"
               },
+              "regular_shift_minutes": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
               "site": {
                 "type": "string"
               },
@@ -1252,6 +1265,7 @@
               "max_weekly_minutes",
               "max_consecutive_days",
               "publish_notice_days",
+              "regular_shift_minutes",
               "version",
               "defined_at",
               "updated_at"

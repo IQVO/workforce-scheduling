@@ -178,7 +178,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"ShiftScheduled/scheduled": "shift_scheduled", "ShiftScheduled/rescheduled": "shift_rescheduled", "ShiftCancelled/cancelled": "shift_cancelled",
 		"QualificationGranted/granted": "qualification_granted", "QualificationGranted/no-expiry": "qualification_granted_no_expiry",
 		"QualificationGranted/renewed": "qualification_renewed", "QualificationRevoked/revoked": "qualification_revoked",
-		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed",
+		"WorkRulePolicyChanged/defined": "work_rules_defined", "WorkRulePolicyChanged/changed": "work_rules_changed", "WorkRulePolicyChanged/with-regular-shift": "work_rules_regular_shift",
 		"SchedulePublished/published": "schedule_published", "SchedulePublished/published-by-agent": "schedule_published_by_agent", "AssociateScheduled/scheduled": "associate_scheduled",
 		"AssociateScheduled/late": "associate_scheduled_late", "AssociateUnscheduled/unscheduled": "associate_unscheduled",
 		"CoverageGapDetected/opened": "coverage_gap_opened", "CoverageGapDetected/closed": "coverage_gap_closed",
@@ -303,9 +303,9 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 			seen[id] = name + "/" + ex.Name
 		}
 	}
-	// changed because: the time off requests add one example (an approval)
-	if len(seen) != 23 {
-		t.Fatalf("checked %d example ids, want 23", len(seen))
+	// changed because: the optional regular shift adds one example of WorkRulePolicyChanged
+	if len(seen) != 24 {
+		t.Fatalf("checked %d example ids, want 24", len(seen))
 	}
 }
 

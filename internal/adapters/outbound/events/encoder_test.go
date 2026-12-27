@@ -44,6 +44,7 @@ var goldenIDs = map[string]string{
 	"qualification_renewed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e06", "qualification_revoked": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e07",
 
 	"work_rules_defined": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e08", "work_rules_changed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e09",
+	"work_rules_regular_shift": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e41",
 
 	"schedule_published": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0a", "associate_scheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0b",
 	"associate_scheduled_late": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0c", "associate_unscheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0d",
@@ -135,7 +136,7 @@ func TestQualificationEnvelopeGoldenFiles(t *testing.T) {
 // subject (the site), the attributes and the data of each, with the content type header.
 func TestWorkRuleEnvelopeGoldenFiles(t *testing.T) {
 	evs := ruleEvents(t)
-	for i, name := range []string{"work_rules_defined", "work_rules_changed"} {
+	for i, name := range []string{"work_rules_defined", "work_rules_changed", "work_rules_regular_shift"} {
 		ev := evs[i]
 		t.Run(name, func(t *testing.T) {
 			m, err := encoderWithID(goldenIDs[name]).Encode(context.Background(), ev)
@@ -175,6 +176,7 @@ func TestEventTypesAreTheCatalogueTypes(t *testing.T) {
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationGranted",
 		"com.warehouse.wms.workforce-scheduling.associate.QualificationRevoked",
+		"com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged",
 		"com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged",
 		"com.warehouse.wms.workforce-scheduling.workrulepolicy.WorkRulePolicyChanged",
 		"com.warehouse.wms.workforce-scheduling.schedule.SchedulePublished",

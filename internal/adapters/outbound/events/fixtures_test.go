@@ -103,5 +103,7 @@ func ruleEvents(t *testing.T) []rules.Event {
 	p, err := rules.Define(site, rules.Rules{MaxShiftMinutes: 600, MinRestMinutes: 660, MaxWeeklyMinutes: 2880, MaxConsecutiveDays: 6, PublishNoticeDays: 14}, raisedAt)
 	check(t, err)
 	check(t, p.Change(rules.Rules{MaxShiftMinutes: 480, MinRestMinutes: 720, MaxWeeklyMinutes: 2400, MaxConsecutiveDays: 5, PublishNoticeDays: 7}, raisedAt.Add(time.Hour)))
+	// the third change names a regular shift: the one event whose data carries the optional key
+	check(t, p.Change(rules.Rules{MaxShiftMinutes: 480, MinRestMinutes: 720, MaxWeeklyMinutes: 2400, MaxConsecutiveDays: 5, PublishNoticeDays: 7, RegularShiftMinutes: 420}, raisedAt.Add(2*time.Hour)))
 	return p.PullEvents()
 }

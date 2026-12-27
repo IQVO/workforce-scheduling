@@ -36,7 +36,7 @@ func TestDefineChangeAndReadTheWorkRules(t *testing.T) {
 	}
 	want := map[string]any{
 		"site": "WH1", "max_shift_minutes": 600.0, "min_rest_minutes": 660.0, "max_weekly_minutes": 2880.0, "max_consecutive_days": 6.0,
-		"publish_notice_days": 14.0, "version": 1.0, "defined_at": "2026-12-20T12:00:00Z", "updated_at": "2026-12-20T12:00:00Z",
+		"publish_notice_days": 14.0, "regular_shift_minutes": nil, "version": 1.0, "defined_at": "2026-12-20T12:00:00Z", "updated_at": "2026-12-20T12:00:00Z",
 	}
 	if got := a.json(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %v\nwant   %v", got, want)
@@ -416,5 +416,47 @@ func TestAShiftRefusedByThePolicyIsRetryableOnceTheLimitMoves(t *testing.T) {
 	f.mustSetRules("WH2", 60)
 	if a := f.post("/sites/WH2/shift-patterns", dayPattern); a.status != 201 {
 		t.Fatalf("a pattern longer than the limit is defined = %d %s", a.status, a.body)
+	}
+}
+
+// The regular shift is optional: omitted or null is none (answered null), a value is stored and answered, and a body without it
+// clears it, as the body is a full replace.
+func TestTheRegularShiftIsOptionalAnsweredAndClearedByAReplace(t *testing.T) {
+	f := newFixture(t)
+	with := func(regular string) string {
+		return strings.TrimSuffix(rules600, "}") + `,"regular_shift_minutes":` + regular + "}"
+	}
+	a := f.setRules("WH1", with("480"))
+	if a.status != 201 || a.json(t)["regular_shift_minutes"] != 480.0 {
+		t.Fatalf("define with a regular shift = %d %s", a.status, a.body)
+	}
+	if got := f.get("/sites/WH1/work-rules").json(t); got["regular_shift_minutes"] != 480.0 {
+		t.Fatalf("get = %v", got)
+	}
+	if a := f.setRules("WH1", rules600); a.status != 200 || a.json(t)["regular_shift_minutes"] != nil || a.json(t)["version"] != 2.0 {
+		t.Fatalf("a body without it clears it, and that is a change: %d %s", a.status, a.body)
+	}
+	if a := f.setRules("WH1", with("null")); a.status != 409 || !strings.Contains(string(a.body), "no-change") {
+		t.Fatalf("null is none, the same as the stored rules, so nothing changed: %d %s", a.status, a.body)
+	}
+	if a := f.setRules("WH1", with("600")); a.status != 200 || a.json(t)["regular_shift_minutes"] != 600.0 {
+		t.Fatalf("equal to the longest shift is the boundary and is accepted: %d %s", a.status, a.body)
+	}
+}
+
+func TestARegularShiftThatIsNotOneIsRefusedWithItsFieldNamed(t *testing.T) {
+	f := newFixture(t)
+	for name, regular := range map[string]string{"zero": "0", "below an hour": "59", "above the longest shift": "601", "negative": "-60", "a string": `"480"`, "a fraction": "480.5"} {
+		a := f.setRules("WH1", strings.TrimSuffix(rules600, "}")+`,"regular_shift_minutes":`+regular+"}")
+		if a.status != 400 && a.status != 422 {
+			t.Errorf("%s: %d %s, want a refusal", name, a.status, a.body)
+			continue
+		}
+		if a.status == 422 && !strings.Contains(string(a.body), "regular_shift_minutes") {
+			t.Errorf("%s: the refusal does not name the field: %s", name, a.body)
+		}
+	}
+	if got := f.get("/sites/WH1/work-rules"); got.status != 404 {
+		t.Errorf("a refused definition left a policy: %d", got.status)
 	}
 }
