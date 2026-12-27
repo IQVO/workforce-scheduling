@@ -31,6 +31,10 @@ type ScheduleDeps struct {
 	// Adherence recomputes the adherence rows of a published roster when it publishes or is amended, in the same unit
 	// of work. It is required for the same reason: a Service without it would silently stop projecting the adherence.
 	Adherence *AdherenceProjector
+	// Flex closes the open flex offers a change of the coverage leaves without support, in the same unit of work, as the last
+	// step of the change (ADR 0019). It is optional so that a service without flex offers stays what it was; the composition
+	// of both binaries sets it and a test holds that it does.
+	Flex *FlexCloser
 }
 
 // ScheduleService holds the use cases of the roster: open a schedule, assign an associate to a shift, remove

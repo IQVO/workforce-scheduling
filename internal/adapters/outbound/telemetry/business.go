@@ -99,3 +99,24 @@ func (c ProposalCounters) ScheduleProposed(ctx context.Context, outcome reposito
 		c.unfilled.Add(ctx, int64(outcome.Unfilled))
 	}
 }
+
+// FlexCounters counts the transitions of the flex offers by event, kind and close reason. No label carries an id: every value is
+// one of a fixed set (the three event names, VET and VTO, the close reason codes and "none").
+type FlexCounters struct{ transitions metric.Int64Counter }
+
+var _ ports.FlexObserver = FlexCounters{}
+
+// NewFlexCounters builds the counter on the global MeterProvider.
+func NewFlexCounters() FlexCounters {
+	meter := otel.Meter("github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry")
+	transitions, err := meter.Int64Counter("workforce_scheduling.flex_offer.transitions")
+	if err != nil {
+		otel.Handle(err)
+	}
+	return FlexCounters{transitions: transitions}
+}
+
+// OfferTransitioned implements ports.FlexObserver.
+func (c FlexCounters) OfferTransitioned(ctx context.Context, event, kind, reason string) {
+	c.transitions.Add(ctx, 1, metric.WithAttributes(attribute.String("event", event), attribute.String("kind", kind), attribute.String("reason", reason)))
+}

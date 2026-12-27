@@ -17,10 +17,10 @@ event id, and no write to Kafka from a handler.
 
 ### Events and topic
 
-1. **Eleven types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`), since ADR 0011
+1. **Fourteen types, one topic.** `ShiftScheduled` and `ShiftCancelled` (entity `shift`), since ADR 0011
    `QualificationGranted` and `QualificationRevoked` (entity `associate`), since ADR 0012 `WorkRulePolicyChanged`
    (entity `workrulepolicy`), since ADR 0013 `SchedulePublished`, `AssociateScheduled` and `AssociateUnscheduled`
-   (entity `schedule`) since ADR 0014 `CoverageGapDetected` (entity `coverage`) and since ADR 0016 `ScheduleAdherenceMissed` (entity `adherence`) and since ADR 0018 `TimeOffApproved` (entity `timeoff`), go to `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
+   (entity `schedule`) since ADR 0014 `CoverageGapDetected` (entity `coverage`) and since ADR 0016 `ScheduleAdherenceMissed` (entity `adherence`) and since ADR 0018 `TimeOffApproved` (entity `timeoff`) and since ADR 0019 `FlexOfferOpened`, `FlexOfferAccepted` and `FlexOfferClosed` (entity `flexoffer`), go to `warehouse.workforce-scheduling.events`. The type is `com.warehouse.wms.workforce-scheduling.<entity>.<EventName>`:
 
    | Type | Raised when |
    |---|---|
@@ -35,6 +35,9 @@ event id, and no write to Kafka from a handler.
    | `com.warehouse.wms.workforce-scheduling.coverage.CoverageGapDetected` | the gap between the heads a plan requires and the heads of the published roster changes, and when it falls back to 0 (ADR 0014) |
    | `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed` | an assignment of a published schedule enters late or no show (ADR 0016) |
    | `com.warehouse.wms.workforce-scheduling.timeoff.TimeOffApproved` | a time off request is approved (ADR 0018) |
+   | `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferOpened` | a flex offer (VET or VTO) is opened over the gap or the surplus of the coverage (ADR 0019) |
+   | `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferAccepted` | an associate takes one head of a flex offer (ADR 0019) |
+   | `com.warehouse.wms.workforce-scheduling.flexoffer.FlexOfferClosed` | a flex offer ends: filled, or closed with a reason code (ADR 0019) |
 
    The two `associate` types belong to the work profile (ADR 0010) and travel through this same outbox, topic and
    envelope; their payload and their consumer obligations are written in ADR 0011. Everything below that says

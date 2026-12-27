@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
@@ -45,6 +46,7 @@ type SeqIds struct {
 	mu      sync.Mutex
 	n       int
 	timeoff int
+	flex    int
 }
 
 // NewSeqIds returns a generator whose first id is SeqId(1).
@@ -81,4 +83,17 @@ func (g *SeqIds) NewTimeOffId() timeoff.Id {
 	defer g.mu.Unlock()
 	g.timeoff++
 	return SeqTimeOffId(g.timeoff)
+}
+
+// SeqFlexOfferId returns the n-th id a SeqIds mints for a flex offer.
+func SeqFlexOfferId(n int) flex.Id {
+	return flex.Id(fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5f-%012x", n))
+}
+
+// NewFlexOfferId returns the next id of a flex offer, from a count of its own.
+func (g *SeqIds) NewFlexOfferId() flex.Id {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.flex++
+	return SeqFlexOfferId(g.flex)
 }

@@ -21,15 +21,16 @@ import (
 type patternKey struct{ site, code string }
 
 type state struct {
-	patterns  map[patternKey]calendar.PatternSnapshot
-	shifts    map[string]shiftRow
-	profiles  map[string]profileRow
-	rules     map[string]rulesRow
-	schedules map[schedKey]scheduleRow
-	timeoffs  map[string]timeOffRow
-	events    []calendar.Event
-	outbox    []events.Message
-	keys      map[string]repository.IdempotencyRecord
+	patterns   map[patternKey]calendar.PatternSnapshot
+	shifts     map[string]shiftRow
+	profiles   map[string]profileRow
+	rules      map[string]rulesRow
+	schedules  map[schedKey]scheduleRow
+	timeoffs   map[string]timeOffRow
+	flexOffers map[string]flexRow
+	events     []calendar.Event
+	outbox     []events.Message
+	keys       map[string]repository.IdempotencyRecord
 
 	requirements map[coverage.PlanKey]requirementRow
 	coverage     map[coverage.Key]coverage.Row
@@ -39,7 +40,7 @@ type state struct {
 }
 
 func newState() state {
-	return state{patterns: map[patternKey]calendar.PatternSnapshot{}, shifts: map[string]shiftRow{}, profiles: map[string]profileRow{}, rules: map[string]rulesRow{}, schedules: map[schedKey]scheduleRow{}, timeoffs: map[string]timeOffRow{}, keys: map[string]repository.IdempotencyRecord{},
+	return state{patterns: map[patternKey]calendar.PatternSnapshot{}, shifts: map[string]shiftRow{}, profiles: map[string]profileRow{}, rules: map[string]rulesRow{}, schedules: map[schedKey]scheduleRow{}, timeoffs: map[string]timeOffRow{}, flexOffers: map[string]flexRow{}, keys: map[string]repository.IdempotencyRecord{},
 		requirements: map[coverage.PlanKey]requirementRow{}, coverage: map[coverage.Key]coverage.Row{}, claims: map[string]bool{},
 		adherence: map[adherence.Key]adherence.Row{}, attendance: map[string]attendanceRow{}}
 }
@@ -64,6 +65,9 @@ func (s state) clone() state {
 	}
 	for k, v := range s.timeoffs {
 		c.timeoffs[k] = v
+	}
+	for k, v := range s.flexOffers {
+		c.flexOffers[k] = v
 	}
 	for k, v := range s.keys {
 		c.keys[k] = v

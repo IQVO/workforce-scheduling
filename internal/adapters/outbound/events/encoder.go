@@ -14,6 +14,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/domain/adherence"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
+	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 	"github.com/claudioed/workforce-scheduling/internal/domain/profile"
 	"github.com/claudioed/workforce-scheduling/internal/domain/rules"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
@@ -133,7 +134,7 @@ func EncodedEventNames() []string {
 		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
 		rules.WorkRulePolicyChanged{}.EventName(), schedule.SchedulePublished{}.EventName(),
 		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(), adherence.ScheduleAdherenceMissed{}.EventName(),
-		timeoff.TimeOffApproved{}.EventName(),
+		timeoff.TimeOffApproved{}.EventName(), flex.FlexOfferOpened{}.EventName(), flex.FlexOfferAccepted{}.EventName(), flex.FlexOfferClosed{}.EventName(),
 	}
 	sort.Strings(names)
 	return names

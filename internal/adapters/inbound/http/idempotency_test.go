@@ -192,6 +192,8 @@ func TestEveryCommandRouteIsWrappedByTheKeyMiddleware(t *testing.T) {
 		"openSchedule", "assignAssociate", "unassignAssociate", "publishSchedule",
 		// changed because: the time off commands (request, approve, decline, cancel) are keyed routes too.
 		"requestTimeOff", "approveTimeOff", "declineTimeOff", "cancelTimeOff",
+		// changed because: the flex offer commands (open, accept, close) are keyed routes too.
+		"openFlexOffer", "acceptFlexOffer", "closeFlexOffer",
 		"registerProfile", "changeContract", "grantQualification", "revokeQualification"}
 	got := inboundhttp.KeyedOperations()
 	if strings.Join(got, ",") != strings.Join(want, ",") {

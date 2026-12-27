@@ -101,8 +101,8 @@ func TestOperationsWithABodyDeclare413And415(t *testing.T) {
 	// changed because: the work profile adds four operations with a body (register, change the contract, grant, revoke),
 	// and the work rules one more (set); the work schedules add three (open, assign, unassign: publish takes none).
 	// changed because: requesting time off adds one operation with a body (the decisions take none): 15.
-	// changed because: the schedule proposal takes a body (the window and the paths): 16.
-	if withBody != 16 {
-		t.Errorf("%d operations take a body, want 16", withBody)
+	// changed because: the schedule proposal takes a body (the window and the paths): 18.
+	if withBody != 18 {
+		t.Errorf("%d operations take a body, want 18", withBody)
 	}
 }

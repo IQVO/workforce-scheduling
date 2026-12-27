@@ -1,8 +1,6 @@
 package events
 
 import (
-	"fmt"
-
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
@@ -40,7 +38,7 @@ func describeTimeOff(ev schedule.Event) (shape, error) {
 	if v, ok := ev.(timeoff.TimeOffApproved); ok {
 		return shape{entity: EntityTimeOff, name: v.EventName(), subject: timeOffSubject(v), at: v.OccurredAt, data: timeOffApproved(v)}, nil
 	}
-	return shape{}, fmt.Errorf("%w: %T", ErrNoEncoder, ev)
+	return describeFlex(ev)
 }
 
 func timeOffApproved(v timeoff.TimeOffApproved) timeOffApprovedData {

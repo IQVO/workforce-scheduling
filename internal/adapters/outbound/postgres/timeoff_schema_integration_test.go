@@ -26,6 +26,10 @@ func TestMigration0010StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = m.Close() }()
+	// changed because: migration 0011 sits on top of 0010, so the test first goes to version 10.
+	if err := m.Migrate(10); err != nil {
+		t.Fatalf("down to 10: %v", err)
+	}
 	conn, ctx := connect(t, dsn)
 	if err := m.Steps(-1); err != nil {
 		t.Fatalf("one step down: %v", err)

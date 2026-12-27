@@ -38,7 +38,7 @@ func TestMigration0009StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	}
 	defer func() { _, _ = m.Close() }()
 	conn, ctx := connect(t, dsn)
-	// changed because: migration 0010 sits on top of 0009, so the test first goes to version 9.
+	// changed because: migrations 0010 and 0011 sit on top of 0009, so the test first goes to version 9.
 	if err := m.Migrate(9); err != nil {
 		t.Fatalf("down to 9: %v", err)
 	}

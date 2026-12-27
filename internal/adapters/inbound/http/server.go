@@ -36,6 +36,8 @@ type Server struct {
 	Schedules *usecases.ScheduleService
 	// TimeOff runs the commands and queries of the time off requests. It must be set, like Profiles.
 	TimeOff *usecases.TimeOffService
+	// Flex runs the commands and queries of the flex offers. It must be set, like Profiles.
+	Flex *usecases.FlexService
 	// Coverage answers the reads of the coverage read model. It must be set, like Profiles.
 	Coverage *usecases.CoverageService
 	// Adherence answers the reads of the adherence read model. It must be set, like Coverage.
@@ -105,6 +107,11 @@ var routes = []route{
 	{"approveTimeOff", http.MethodPost, "/time-off-requests/{id}/approvals", func(s *Server) http.HandlerFunc { return s.handleApproveTimeOff }, true},
 	{"declineTimeOff", http.MethodPost, "/time-off-requests/{id}/declinations", func(s *Server) http.HandlerFunc { return s.handleDeclineTimeOff }, true},
 	{"cancelTimeOff", http.MethodPost, "/time-off-requests/{id}/cancellations", func(s *Server) http.HandlerFunc { return s.handleCancelTimeOff }, true},
+	{"openFlexOffer", http.MethodPost, "/sites/{site}/flex-offers", func(s *Server) http.HandlerFunc { return s.handleOpenFlexOffer }, true},
+	{"listFlexOffers", http.MethodGet, "/flex-offers", func(s *Server) http.HandlerFunc { return s.handleListFlexOffers }, false},
+	{"getFlexOffer", http.MethodGet, "/flex-offers/{id}", func(s *Server) http.HandlerFunc { return s.handleGetFlexOffer }, false},
+	{"acceptFlexOffer", http.MethodPost, "/flex-offers/{id}/acceptances", func(s *Server) http.HandlerFunc { return s.handleAcceptFlexOffer }, true},
+	{"closeFlexOffer", http.MethodPost, "/flex-offers/{id}/closures", func(s *Server) http.HandlerFunc { return s.handleCloseFlexOffer }, true},
 	{"listCoverage", http.MethodGet, "/coverage", func(s *Server) http.HandlerFunc { return s.handleListCoverage }, false},
 	{"listUnmatchedPlans", http.MethodGet, "/coverage/unmatched", func(s *Server) http.HandlerFunc { return s.handleListUnmatchedPlans }, false},
 	{"getCoverage", http.MethodGet, "/coverage/{scheduled_shift_id}/{path_id}", func(s *Server) http.HandlerFunc { return s.handleGetCoverage }, false},
@@ -133,6 +140,9 @@ func NewRouter(s *Server) http.Handler {
 	}
 	if s.TimeOff == nil {
 		panic("http: the router needs the time off service")
+	}
+	if s.Flex == nil {
+		panic("http: the router needs the flex offer service")
 	}
 	if s.Coverage == nil {
 		panic("http: the router needs the coverage service")

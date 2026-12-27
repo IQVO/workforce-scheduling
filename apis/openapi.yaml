@@ -54,6 +54,20 @@ info:
     holds an assignment of a published schedule is `409 time-off-overlaps-schedule`, naming the assignments (remove them with an
     unassignment first). Only an approval raises an event, `TimeOffApproved`.
 
+    The **flex offers** (ADR 0019): a site offers extra heads or time off on one scheduled shift and path, driven by the coverage. A
+    **VET** (voluntary extra time) is opened only over an open gap of the coverage and holds at most the heads of the gap (`409
+    no-coverage-gap`, `409 flex-heads-above-coverage`); a **VTO** (voluntary time off) is opened only over a surplus, capped at it
+    (`409 no-coverage-surplus`). The window is two instants, the closing excluded, and ends by the start of the shift for a VET and by
+    its end for a VTO; the reason is a code of a closed list, never free text. An acceptance is the roster's own decision: a VET
+    acceptance becomes an assignment of the published schedule through exactly the rules of an assignment (a refusal is that rule's
+    problem type and `422`, and the offer stays as it was), and a VTO acceptance by an associate who is on the shift removes the
+    assignment (not scheduled there: `409 associate-not-scheduled`). The same associate taking a head twice is a replay (`200`,
+    `replayed: true`), never a second head. An offer ends `FILLED` when its last head is taken, or `CLOSED` with a reason code when
+    the next change of the coverage (an assignment, an unassignment, a labour plan) leaves it without support, the shift is cancelled,
+    a planner withdraws it or its window is over, in the same unit of work as that change. An offer holds no wage, cost, score or
+    performance field and none of them decides who may accept. Opening, each head and the end raise `FlexOfferOpened`,
+    `FlexOfferAccepted` and `FlexOfferClosed`.
+
     The **schedule proposals** (ADR 0020): `POST /sites/{site}/schedule-proposals` answers which associates a deterministic greedy would put on
     the open gaps of the coverage in a window, and the gaps it could not fill with the reason. It is a read-only computation: nothing is
     stored, nothing is published, no event is raised. The planner applies it through `assignments` and publishes as before.
@@ -62,7 +76,7 @@ info:
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
-    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `adherence-not-found`, `time-off-not-found`, `time-off-overlaps-schedule`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
+    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `adherence-not-found`, `time-off-not-found`, `time-off-overlaps-schedule`, `flex-offer-not-found`, `flex-offer-outside-window`, `flex-offer-exists`, `no-coverage-gap`, `no-coverage-surplus`, `flex-heads-above-coverage`, `associate-not-scheduled`, `flex-schedule-not-published`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
     never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
     problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
     database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
@@ -89,6 +103,8 @@ tags:
     description: The roster of a site for a period of up to 42 days, drafted in private and published all or nothing, then amended.
   - name: Time off
     description: The requests of an associate to be away, decided by a planner; an approved request keeps the associate off the roster in its window.
+  - name: Flex offers
+    description: Offers of extra heads (VET) over a coverage gap and of time off (VTO) over a surplus, accepted by associates through the rules of the roster.
   - name: Coverage
     description: The heads a labour plan requires per scheduled shift and process path against the heads of the published schedules, and the plans that name no scheduled shift.
   - name: Adherence
@@ -1715,6 +1731,259 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /sites/{site}/flex-offers:
+    post:
+      operationId: openFlexOffer
+      summary: Open a flex offer
+      description: |
+        Offers `heads_offered` heads (1 to 100) on one scheduled shift and process path of the site. The kind is `VET` (voluntary
+        extra time: associates who are not on the shift may take an assignment) or `VTO` (voluntary time off: associates who are on
+        it may leave). The coverage is read in the same unit of work: a VET needs an open gap of the published schedules against the
+        labour plan (`409 no-coverage-gap`) and holds at most that gap (`409 flex-heads-above-coverage`), a VTO needs a surplus
+        (`409 no-coverage-surplus`) and holds at most that. The window is `opens_at` to `closes_at` (RFC 3339, whole minutes, the
+        closing excluded, at most 14 days, in the years 2000 to 2100, the closing after now); `closes_at` is not after the start of the
+        shift for a VET and not after its end for a VTO (`422 flex-window-after-shift`). The reason is a code of the kind's list
+        (`422 invalid-flex-reason`); there is no free text. A shift of another site is `422 flex-site-mismatch`, a cancelled one
+        `422 flex-shift-cancelled`. One offer is open at a time for a shift and path (`409 flex-offer-exists`); an open offer whose
+        window is over is closed `WINDOW_ENDED` by the request that opens the next. The offer is `OPEN` at version 1 and
+        `FlexOfferOpened` is raised. Requires an `Idempotency-Key`.
+      tags: [Flex offers]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenFlexOfferRequest"
+            examples:
+              vet: { summary: Extra time over a gap, value: { scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab, path: PICK, kind: VET, heads_offered: 2, opens_at: "2026-12-26T09:00:00Z", closes_at: "2026-12-27T09:00:00Z", reason_code: UNDERSTAFFED } }
+              vto: { summary: Time off over a surplus, value: { scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab, path: PICK, kind: VTO, heads_offered: 1, opens_at: "2026-12-26T09:00:00Z", closes_at: "2026-12-27T09:00:00Z", reason_code: LOW_VOLUME } }
+      responses:
+        "201":
+          description: The offer.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlexOffer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/FlexConflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/FlexUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /flex-offers:
+    get:
+      operationId: listFlexOffers
+      summary: List the flex offers
+      description: |
+        Lists the offers ordered by site, scheduled shift, path and id (byte order, so `WH1` comes before `wh1`), one page at a time
+        (`limit`, `cursor`; keyset). `site`, `scheduled_shift_id`, `path`, `kind` and `state` narrow the listing. The default page is
+        100 offers and the largest 500. An empty result is `200` with `{"items": []}`. An offer whose window is over stays `OPEN`
+        until a change of the coverage, a planner or the next offer of its key closes it; it takes no acceptance.
+      tags: [Flex offers]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Only the offers of this site (compared exactly, case included).
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: scheduled_shift_id
+          in: query
+          required: false
+          description: Only the offers of this scheduled shift.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: path
+          in: query
+          required: false
+          description: Only the offers of this process path (compared exactly, case included).
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: kind
+          in: query
+          required: false
+          description: Only the offers of this kind.
+          schema: { $ref: "#/components/schemas/FlexKind" }
+        - name: state
+          in: query
+          required: false
+          description: Only the offers in this state.
+          schema: { $ref: "#/components/schemas/FlexState" }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of offers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlexOfferPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /flex-offers/{id}:
+    get:
+      operationId: getFlexOffer
+      summary: Get a flex offer
+      description: Returns one offer by its id, with the heads taken so far in the order they were taken.
+      tags: [Flex offers]
+      parameters:
+        - $ref: "#/components/parameters/FlexOfferId"
+      responses:
+        "200":
+          description: The offer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlexOfferDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/FlexOfferNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /flex-offers/{id}/acceptances:
+    post:
+      operationId: acceptFlexOffer
+      summary: Accept a flex offer
+      description: |
+        An associate takes one head of an `OPEN` offer inside its window. The roster decides, in the same unit of work and with the
+        locks of an assignment: a **VET** acceptance becomes an assignment of the PUBLISHED schedule that holds the shift, to the
+        offer's path (a late change when it is inside the notice of the work rules), through exactly the rules of an assignment, so a
+        refusal is that rule's problem type and `422` (`qualification-missing`, `home-site-mismatch`, `associate-unavailable`,
+        `assignment-inside-time-off`, `rest-rule-broken`, `weekly-minutes-exceeded`, `consecutive-days-exceeded`, `no-work-profile`)
+        or `409` (`already-assigned`, `associate-double-booked`) and the offer is left unchanged. A **VTO** acceptance needs the
+        associate to be assigned to that shift and path (`409 associate-not-scheduled`) and removes the assignment as an
+        unassignment of the published schedule does. The heads never exceed `heads_offered`: the one that takes the last head fills
+        the offer (`FILLED`), and a request for a head that is not there is `409 flex-offer-not-open`. The same associate asking twice
+        holds one head: the second answer is `200` with `replayed: true`, even after the offer has ended. A head is a version of the
+        offer and raises `FlexOfferAccepted`; the last one raises `FlexOfferClosed` as well. No wage, cost or performance of the
+        associate is read. Requires an `Idempotency-Key`.
+      tags: [Flex offers]
+      parameters:
+        - $ref: "#/components/parameters/FlexOfferId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptFlexOfferRequest"
+            examples:
+              associate: { summary: An associate takes a head, value: { associate_id: A-1001 } }
+      responses:
+        "200":
+          description: The associate held a head already; nothing changed.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlexAccepted"
+        "201":
+          description: The offer with the head taken.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlexAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/FlexOfferNotFound"
+        "409":
+          $ref: "#/components/responses/FlexConflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/FlexAcceptUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /flex-offers/{id}/closures:
+    post:
+      operationId: closeFlexOffer
+      summary: Withdraw a flex offer
+      description: |
+        Closes an `OPEN` offer: `CLOSED` with the reason `WITHDRAWN`, or `WINDOW_ENDED` when its window is already over. The version
+        moves once and `FlexOfferClosed` is raised. An offer that is `FILLED` or `CLOSED` is `409 flex-offer-not-open` (FINAL). The
+        heads taken stay taken: they are assignments or removals of the roster. Requires an `Idempotency-Key`. The request takes no
+        body: one that is sent is not read.
+      tags: [Flex offers]
+      parameters:
+        - $ref: "#/components/parameters/FlexOfferId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The closed offer.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlexOfferDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/FlexOfferNotFound"
+        "409":
+          $ref: "#/components/responses/FlexConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /coverage:
     get:
       operationId: listCoverage
@@ -2144,6 +2413,12 @@ components:
       required: true
       description: The id of the time off request, a canonical lower-case UUID version 7.
       schema: { $ref: "#/components/schemas/TimeOffId" }
+    FlexOfferId:
+      name: id
+      in: path
+      required: true
+      description: The id of the flex offer, a canonical lower-case UUID version 7.
+      schema: { $ref: "#/components/schemas/FlexOfferId" }
     ScheduleFrom:
       name: from
       in: path
@@ -2360,6 +2635,70 @@ components:
             status: 422
             detail: time off reason must be one of the codes of the list
             instance: /sites/WH1/time-off-requests
+    FlexOfferNotFound:
+      description: |
+        The offer does not exist (`flex-offer-not-found`). RETRYABLE: a later request may make it.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/flex-offer-not-found
+            title: Flex offer not found
+            status: 404
+            detail: flex offer 0194f3c2-7b1a-7c3e-8a5f-000000000001 was not found
+            instance: /flex-offers/0194f3c2-7b1a-7c3e-8a5f-000000000001
+    FlexConflict:
+      description: |
+        A conflict or a state the request does not fit. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE:
+        another request moved the offer or the roster between this request's read and its write), `flex-offer-not-open` (FINAL: the
+        offer is `FILLED` or `CLOSED`; states only go forward), `flex-offer-outside-window` (RETRYABLE: the window has not opened or is
+        over), `flex-offer-exists` (RETRYABLE: an open offer holds the shift and path), `no-coverage-gap` and `no-coverage-surplus`
+        (RETRYABLE: the coverage shows no gap, or no surplus, to offer against), `flex-heads-above-coverage` (RETRYABLE: more heads
+        than the gap or the surplus), `associate-not-scheduled` (RETRYABLE: a VTO acceptance by an associate who is not assigned to
+        that shift and path), `flex-schedule-not-published` (RETRYABLE: no published schedule holds the shift), and, on an
+        acceptance of a VET, the `409` rules of an assignment: `already-assigned` and `associate-double-booked` (RETRYABLE).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/associate-not-scheduled
+            title: The associate is not scheduled on that shift and path
+            status: 409
+            detail: "the associate is not scheduled on that shift and path"
+            instance: /flex-offers/0194f3c2-7b1a-7c3e-8a5f-000000000001/acceptances
+    FlexUnprocessable:
+      description: |
+        A value or a fact the domain refuses. Problem types: `invalid-flex-window` (FINAL: empty, not whole minutes, longer than 14
+        days, outside the years 2000 to 2100, not RFC 3339, or closing no later than now), `flex-window-after-shift` (FINAL: a VET
+        window closing after the start of the shift, a VTO window after its end), `invalid-flex-kind` (FINAL), `invalid-flex-reason`
+        (FINAL: not one of the codes of the kind), `invalid-flex-heads` (FINAL: from 1 to 100), `flex-site-mismatch` (FINAL),
+        `flex-shift-cancelled` (FINAL), `invalid-flex-offer-id`, `invalid-site-code`, `invalid-scheduled-shift-id`,
+        `invalid-qualification-name`, `invalid-associate-id`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/flex-window-after-shift
+            title: The window ends after the shift allows
+            status: 422
+            detail: a VET window must close by the start of the shift and a VTO window by its end
+            instance: /sites/WH1/flex-offers
+    FlexAcceptUnprocessable:
+      description: |
+        A value or a rule the roster refuses an assignment for (RETRYABLE unless it says FINAL, as for an assignment): the slug and
+        the `422` are the rule's own, and the offer is left unchanged. Problem types: `no-work-profile`, `home-site-mismatch`,
+        `qualification-missing`, `associate-unavailable`, `assignment-inside-time-off` (approved time off, ADR 0018),
+        `rest-rule-broken`, `weekly-minutes-exceeded`, `consecutive-days-exceeded`, `shift-not-schedulable` (the shift is cancelled),
+        `invalid-flex-offer-id`, `invalid-associate-id`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/qualification-missing
+            title: The associate does not hold the qualification of the intended path
+            status: 422
+            detail: the associate does not hold the qualification of the intended path
+            instance: /flex-offers/0194f3c2-7b1a-7c3e-8a5f-000000000001/acceptances
     CoverageNotFound:
       description: |
         No coverage row exists for that scheduled shift and path (`coverage-not-found`). RETRYABLE: the row appears when a labour
@@ -2968,6 +3307,103 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/TimeOff" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    FlexOfferId:
+      type: string
+      description: The id of a flex offer, a canonical lower-case UUID version 7.
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    FlexKind:
+      type: string
+      description: "`VET` offers extra time to associates who are not on the shift; `VTO` offers time off to associates who are."
+      enum: [VET, VTO]
+    FlexState:
+      type: string
+      description: "`OPEN` takes acceptances; `FILLED` took every head; `CLOSED` ended with a close reason. States only go forward."
+      enum: [OPEN, FILLED, CLOSED]
+    FlexReason:
+      type: string
+      description: "Why the offer is made, a code of a closed list that depends on the kind: `UNDERSTAFFED`, `ABSENCES`, `DEMAND_SPIKE`, `PLAN_CHANGE`, `OTHER` for a VET and `OVERSTAFFED`, `LOW_VOLUME`, `PLAN_CHANGE`, `OTHER` for a VTO. There is no free text."
+      enum: [UNDERSTAFFED, ABSENCES, DEMAND_SPIKE, PLAN_CHANGE, OVERSTAFFED, LOW_VOLUME, OTHER]
+    FlexCloseReason:
+      type: string
+      description: "How the offer ended: `FILLED` (the last head was taken), `GAP_CLOSED` (a VET whose gap the roster or a plan closed), `SURPLUS_GONE` (a VTO whose surplus is gone), `SHIFT_CANCELLED`, `SHIFT_RESCHEDULED` (the shift moved and the window is past its bound), `WITHDRAWN` or `WINDOW_ENDED`."
+      enum: [FILLED, GAP_CLOSED, SURPLUS_GONE, SHIFT_CANCELLED, SHIFT_RESCHEDULED, WITHDRAWN, WINDOW_ENDED]
+    OpenFlexOfferRequest:
+      type: object
+      additionalProperties: false
+      required: [scheduled_shift_id, path, kind, heads_offered, opens_at, closes_at, reason_code]
+      properties:
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        path: { type: string, minLength: 1, maxLength: 64, description: The process path, as the coverage and the intended path of an assignment name it (compared byte for byte). }
+        kind: { $ref: "#/components/schemas/FlexKind" }
+        heads_offered: { type: integer, minimum: 1, maximum: 100, description: The heads on offer; at most the gap of a VET and the surplus of a VTO. }
+        opens_at: { type: string, format: date-time, description: "The start of the window (RFC 3339, whole minutes, included)." }
+        closes_at: { type: string, format: date-time, description: "The end of the window (RFC 3339, whole minutes, excluded): after `opens_at`, at most 14 days later, not after the start of the shift for a VET or its end for a VTO." }
+        reason_code: { $ref: "#/components/schemas/FlexReason" }
+    AcceptFlexOfferRequest:
+      type: object
+      additionalProperties: false
+      required: [associate_id]
+      properties:
+        associate_id: { type: string, minLength: 1, maxLength: 64, description: The opaque id of the associate who takes a head. }
+    FlexOffer:
+      type: object
+      required: [id, site, scheduled_shift_id, path, kind, heads_offered, heads_accepted, opens_at, closes_at, reason_code, state, version, opened_at, updated_at, expired]
+      properties:
+        id: { $ref: "#/components/schemas/FlexOfferId" }
+        site: { type: string }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        path: { type: string }
+        kind: { $ref: "#/components/schemas/FlexKind" }
+        heads_offered: { type: integer, minimum: 1, maximum: 100 }
+        heads_accepted: { type: integer, minimum: 0, maximum: 100, description: The heads taken; never more than `heads_offered`. }
+        opens_at: { type: string, format: date-time, description: The start of the window (UTC, included). }
+        closes_at: { type: string, format: date-time, description: The end of the window (UTC, excluded). }
+        reason_code: { $ref: "#/components/schemas/FlexReason" }
+        state: { $ref: "#/components/schemas/FlexState" }
+        close_reason: { $ref: "#/components/schemas/FlexCloseReason" }
+        version: { type: integer, format: int64, minimum: 1, description: "One plus the heads taken, and one more when the offer ends." }
+        opened_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time, description: Present once the offer is `FILLED` or `CLOSED`. }
+        updated_at: { type: string, format: date-time }
+        expired:
+          type: boolean
+          description: >-
+            Derived when the offer is read, from the clock of the service, and never stored: `true` when the offer is `OPEN` and
+            `closes_at` has come (the closing instant is excluded from the window, so it is `true` from it). Nothing closes an
+            offer by the passing of time: it stays `OPEN` until a planner closes it, the next opening of the key or a change of
+            the coverage does, and an acceptance of an expired offer is `409 flex-offer-outside-window`. A planner's screen lists
+            `state=OPEN` and drops the rows that say `expired`; no event announces it.
+    FlexAcceptance:
+      type: object
+      required: [associate_id, accepted_at]
+      properties:
+        associate_id: { type: string }
+        accepted_at: { type: string, format: date-time }
+    FlexOfferDetail:
+      allOf:
+        - $ref: "#/components/schemas/FlexOffer"
+        - type: object
+          required: [acceptances]
+          properties:
+            acceptances:
+              type: array
+              description: The heads taken, in the order they were taken.
+              items: { $ref: "#/components/schemas/FlexAcceptance" }
+    FlexAccepted:
+      allOf:
+        - $ref: "#/components/schemas/FlexOfferDetail"
+        - type: object
+          required: [replayed]
+          properties:
+            replayed: { type: boolean, description: "True when the associate held a head already and nothing changed." }
+    FlexOfferPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/FlexOffer" }
         nextCursor: { type: string, description: Absent on the last page. }
     Coverage:
       type: object

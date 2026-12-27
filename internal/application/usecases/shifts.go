@@ -199,7 +199,10 @@ func (s *Service) RescheduleShift(ctx context.Context, id string, window WindowI
 		if err := sh.Reschedule(now, w, plannedBreaks(breaks)); err != nil {
 			return err
 		}
-		return s.requireWithinSiteMaximum(ctx, sh.Site(), sh.Window())
+		if err := s.requireWithinSiteMaximum(ctx, sh.Site(), sh.Window()); err != nil {
+			return err
+		}
+		return s.closeOffersPastTheBound(ctx, now, sh)
 	})
 }
 
@@ -213,9 +216,31 @@ func (s *Service) CancelShift(ctx context.Context, id, reason string) (views.Shi
 	if err != nil {
 		return views.ShiftView{}, err
 	}
-	return s.changeShift(ctx, sid, func(_ context.Context, now time.Time, sh *calendar.ScheduledShift) error {
-		return sh.Cancel(now, rc)
+	return s.changeShift(ctx, sid, func(ctx context.Context, now time.Time, sh *calendar.ScheduledShift) error {
+		if err := sh.Cancel(now, rc); err != nil {
+			return err
+		}
+		return s.closeOffersOf(ctx, now, sh)
 	})
+}
+
+// closeOffersOf closes the open flex offers of the shift that was just cancelled, in the unit of work of the cancellation, after
+// the row of the shift is locked and before it is saved (ADR 0019); without a closer there is nothing to close.
+func (s *Service) closeOffersOf(ctx context.Context, now time.Time, sh *calendar.ScheduledShift) error {
+	if s.d.Flex == nil {
+		return nil
+	}
+	return s.d.Flex.ShiftCancelled(ctx, now, sh.Id())
+}
+
+// closeOffersPastTheBound closes the open flex offers of the shift whose window ends after the bound of the shift as it was just
+// moved, in the unit of work of the reschedule, after the row of the shift is locked and before it is saved (ADR 0019).
+func (s *Service) closeOffersPastTheBound(ctx context.Context, now time.Time, sh *calendar.ScheduledShift) error {
+	if s.d.Flex == nil {
+		return nil
+	}
+	w := sh.Window()
+	return s.d.Flex.ShiftRescheduled(ctx, now, sh.Id(), w.Start, w.End)
 }
 
 // changeShift loads the shift under lock, applies the command and saves it with the version it

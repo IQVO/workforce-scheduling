@@ -62,13 +62,18 @@ func newFixtureCfg(t *testing.T, cfg adherence.Config, adjust func(*usecases.Dep
 	if adjust != nil {
 		adjust(&deps, srv)
 	}
+	closer := &usecases.FlexCloser{Offers: s.FlexOffers(), Events: s}
+	deps.Flex = closer
 	srv.Service = usecases.NewService(deps)
 	srv.Profiles = usecases.NewProfileService(usecases.ProfileDeps{Profiles: s.Profiles(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
 	srv.Rules = usecases.NewRulesService(usecases.RulesDeps{Rules: s.RulePolicies(), UoW: deps.UoW, Clock: clock, Events: deps.Events})
 	srv.Schedules = usecases.NewScheduleService(usecases.ScheduleDeps{
 		Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(), Availability: availability.NoTimeOff{},
 		UoW: deps.UoW, Clock: clock, Events: deps.Events, Coverage: s.Coverage(),
-		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, cfg),
+		Adherence: usecases.NewAdherenceProjector(s.Adherence(), s, cfg), Flex: closer,
+	})
+	srv.Flex = usecases.NewFlexService(usecases.FlexDeps{
+		Offers: s.FlexOffers(), Roster: s.Roster(), Finder: s.FlexSchedules(), Schedules: srv.Schedules, Closer: closer, UoW: deps.UoW, Clock: clock, Ids: memory.NewSeqIds(),
 	})
 	srv.TimeOff = usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: s.TimeOff(), Roster: s.Roster(), UoW: deps.UoW, Clock: clock, Ids: memory.NewSeqIds(), Events: deps.Events})
 	srv.Coverage = usecases.NewCoverageService(s.CoverageReader())

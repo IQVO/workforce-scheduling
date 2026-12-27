@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
+	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/domain/timeoff"
 )
@@ -50,6 +51,9 @@ func (g *IdGenerator) NewScheduledShiftId() shared.ScheduledShiftId {
 
 // NewTimeOffId returns a new id of a time off request: a canonical lower-case UUIDv7 like the id of a scheduled shift.
 func (g *IdGenerator) NewTimeOffId() timeoff.Id { return timeoff.Id(g.uuid7("a time off id")) }
+
+// NewFlexOfferId returns a new id of a flex offer: a canonical lower-case UUIDv7 like the id of a scheduled shift.
+func (g *IdGenerator) NewFlexOfferId() flex.Id { return flex.Id(g.uuid7("a flex offer id")) }
 
 func (g *IdGenerator) uuid7(what string) string {
 	var b [uuidBytes]byte

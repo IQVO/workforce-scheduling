@@ -42,6 +42,8 @@ type UseCases struct {
 	Schedules *usecases.ScheduleService
 	// TimeOff runs those of the time off requests.
 	TimeOff *usecases.TimeOffService
+	// Flex runs those of the flex offers (VET and VTO driven by the coverage gap).
+	Flex *usecases.FlexService
 	// Coverage answers the reads of the coverage read model.
 	Coverage *usecases.CoverageService
 	// Adherence answers the reads of the adherence read model.
@@ -65,10 +67,17 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 	uow := postgres.NewUnitOfWork(pool)
 	sink := func() ports.EventSink { return postgres.NewOutboxWriter(pool, events.Encoder{}) }
 	projector := usecases.NewAdherenceProjector(postgres.NewAdherenceStore(pool), sink(), adherenceCfg)
+	// One closer for the three units of work that move what an offer rests on: the roster, a labour plan and the calendar (ADR 0019).
+	closer := &usecases.FlexCloser{Offers: postgres.NewFlexOfferRepo(pool), Events: sink(), Observer: telemetry.NewFlexCounters()}
+	schedules := observed(usecases.NewScheduleService(usecases.ScheduleDeps{
+		Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
+		// The windows nobody can work apart from time off, which the roster reads through its own facts (ADR 0018): none.
+		Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool), Adherence: projector, Flex: closer,
+	}))
 	return UseCases{
 		Calendar: usecases.NewService(usecases.Deps{
 			Patterns: postgres.NewPatternRepo(pool), Shifts: postgres.NewShiftRepo(pool), Rules: postgres.NewRulePolicyRepo(pool), UoW: uow,
-			Clock: clock, Ids: system.NewIdGenerator(), Events: sink(),
+			Clock: clock, Ids: system.NewIdGenerator(), Events: sink(), Flex: closer,
 		}),
 		Profiles: usecases.NewProfileService(usecases.ProfileDeps{
 			Profiles: postgres.NewProfileRepo(pool), UoW: uow, Clock: clock, Events: sink(),
@@ -76,11 +85,11 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		Rules: usecases.NewRulesService(usecases.RulesDeps{
 			Rules: postgres.NewRulePolicyRepo(pool), UoW: uow, Clock: clock, Events: sink(),
 		}),
-		Schedules: observed(usecases.NewScheduleService(usecases.ScheduleDeps{
-			Schedules: postgres.NewScheduleRepo(pool), Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
-			// The windows nobody can work apart from time off, which the roster reads through its own facts (ADR 0018): none.
-			Availability: availability.NoTimeOff{}, UoW: uow, Clock: clock, Events: sink(), Coverage: postgres.NewCoverageProjector(pool), Adherence: projector,
-		})),
+		Schedules: schedules,
+		Flex: usecases.NewFlexService(usecases.FlexDeps{
+			Offers: postgres.NewFlexOfferRepo(pool), Roster: postgres.NewRosterRepo(pool), Finder: postgres.NewRosterRepo(pool), Schedules: schedules, Closer: closer,
+			UoW: uow, Clock: clock, Ids: system.NewIdGenerator(),
+		}),
 		TimeOff: usecases.NewTimeOffService(usecases.TimeOffDeps{
 			Requests: postgres.NewTimeOffRepo(pool), Roster: postgres.NewRosterRepo(pool), UoW: uow, Clock: clock, Ids: system.NewIdGenerator(), Events: sink(),
 		}),
@@ -93,7 +102,7 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		})),
 		RecordLabour: &usecases.RecordLabourRequirement{
 			Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Coverage: postgres.NewCoverageProjector(pool),
-			UoW: uow, Clock: clock, Events: sink(),
+			UoW: uow, Clock: clock, Events: sink(), Flex: closer,
 		},
 		RecordAttendance: &usecases.RecordAttendance{
 			Attendance: postgres.NewAttendanceRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Adherence: projector, UoW: uow, Clock: clock,
