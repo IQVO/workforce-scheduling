@@ -73,6 +73,10 @@ func newFixtureCfg(t *testing.T, cfg adherence.Config, adjust func(*usecases.Dep
 	srv.TimeOff = usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: s.TimeOff(), Roster: s.Roster(), UoW: deps.UoW, Clock: clock, Ids: memory.NewSeqIds(), Events: deps.Events})
 	srv.Coverage = usecases.NewCoverageService(s.CoverageReader())
 	srv.Adherence = usecases.NewAdherenceService(s.AdherenceReader())
+	srv.Proposals = usecases.NewProposalService(usecases.ProposalDeps{
+		Snapshot: s, Reader: s.ProposalReader(), Schedules: s.Schedules(), Roster: s.Roster(), Profiles: s.Profiles(), Rules: s.RulePolicies(),
+		Availability: availability.NoTimeOff{}, Strategy: usecases.GreedyStrategy{}, Clock: clock,
+	})
 	return &fixture{t: t, store: s, clock: clock, srv: srv, h: inboundhttp.NewRouter(srv)}
 }
 

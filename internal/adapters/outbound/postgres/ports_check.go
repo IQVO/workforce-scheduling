@@ -22,4 +22,6 @@ var (
 	_ ports.AdherenceStore    = (*AdherenceStore)(nil)
 	_ ports.AttendanceCopy    = (*AttendanceRepo)(nil)
 	_ ports.AdherenceReader   = (*AdherenceReader)(nil)
+	_ ports.ProposalReader    = (*ProposalReader)(nil)
+	_ ports.ReadSnapshot      = (*SnapshotReader)(nil)
 )

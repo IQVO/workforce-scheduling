@@ -203,6 +203,14 @@ func TestEveryCommandRouteIsWrappedByTheKeyMiddleware(t *testing.T) {
 		for _, k := range got {
 			keyed = keyed || k == op.ID
 		}
+		// changed because: the schedule proposal is a POST that reads and stores nothing (ADR 0020): a repeat is the same question
+		// asked again, so it takes no key, and it is the one write verb that is not keyed.
+		if op.ID == "proposeSchedule" {
+			if keyed {
+				t.Error("the schedule proposal is keyed: it stores nothing, a key would only be stored")
+			}
+			continue
+		}
 		if isWrite != keyed {
 			t.Errorf("%s %s: write=%v keyed=%v", op.Method, op.Pattern, isWrite, keyed)
 		}

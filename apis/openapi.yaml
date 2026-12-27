@@ -54,7 +54,11 @@ info:
     holds an assignment of a published schedule is `409 time-off-overlaps-schedule`, naming the assignments (remove them with an
     unassignment first). Only an approval raises an event, `TimeOffApproved`.
 
-    Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
+    The **schedule proposals** (ADR 0020): `POST /sites/{site}/schedule-proposals` answers which associates a deterministic greedy would put on
+    the open gaps of the coverage in a window, and the gaps it could not fill with the reason. It is a read-only computation: nothing is
+    stored, nothing is published, no event is raised. The planner applies it through `assignments` and publishes as before.
+
+    Every `POST` and `PUT` but the schedule proposal (which stores nothing) is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
@@ -1372,6 +1376,91 @@ paths:
         default:
           $ref: "#/components/responses/RouterProblem"
 
+  /sites/{site}/schedule-proposals:
+    post:
+      operationId: proposeSchedule
+      summary: Propose who to put on the open gaps of a window
+      description: |
+        Software proposes, a human commits. For the days `from` to `to` (both included, the site's local days, as everywhere in the
+        roster) the answer lists the assignments that would fill the open gaps of the coverage, and the gaps it could not fill with
+        the reason. **Nothing is stored and nothing is published**: it raises no event and writes no outbox row. The planner applies
+        what it wants through `POST .../assignments`, one call per entry of `proposed` in the order given (each entry has the body
+        of that call), and publishes as before.
+
+        **Safe and idempotent, no `Idempotency-Key`.** The operation is a `POST` only because its input is a body. It reads one
+        read-only snapshot of the database, holds no lock and changes nothing, so a repeat is the same question asked again and no
+        key is read or stored. The answer is a function of the state it reads: the same state and the same request give the same
+        body, byte for byte (the generator reads no clock, no randomness and iterates no map).
+
+        **The schedule.** The window must lie inside ONE work schedule of the site, `DRAFT` or `PUBLISHED`: none holds it is
+        `404 work-schedule-not-found`, more than one or a window that leaves the schedule is `422 proposal-window-spans-schedules`.
+        The answer's `schedule` names the schedule and the version it had when it was read: the proposal can be stale by the time it
+        is applied (an assignment, a time off request, a cancelled shift may have come in), and applying it is safe all the same,
+        because every `assignments` call judges the assignment again under its own locks and a refusal is that call's own.
+
+        **Which gaps.** The gap of a shift and a path is what the plan requires less the heads already on a roster for that path
+        (the published ones and the draft ones; the coverage read model shows both): never more heads than that are proposed for
+        it. Gaps of cancelled shifts, of shifts of another site and of plans of another site are not gaps. `paths`, when given,
+        narrows the proposal to those paths. Existing assignments are never moved or removed: a proposal only adds.
+
+        **Which associates.** Every proposed assignment passes exactly the checks of `POST .../assignments`, because the generator
+        asks the roster itself (the same rule functions, never a copy): the home site, the qualification of the path and its
+        expiry, the windows the associate cannot work, approved time off at any site, double booking in any schedule, the rest
+        between shifts, the minutes of the ISO week and the days in a row of the site's work rules, and the cap of 5000 assignments
+        of a schedule. The candidates are the associates based at the site who hold one of the paths on a day of the window.
+
+        **The order, and nothing else**: gaps are filled by the day of the shift, its start, its id and the path; for each gap the
+        candidates are taken by (1) the fewest minutes already scheduled in the window (this schedule, other schedules and what
+        the proposal has added), then (2) the fewest shifts already on the day of the shift, then (3) the associate id in byte
+        order. No performance, adherence, wage or cost is an input.
+
+        **Bounds, each documented.** A window of at most 14 days (`422 proposal-window-too-long`); at most 20 `paths`
+        (`422 proposal-too-many-paths`); at most 500 open (shift, path) gaps in the window (`422 proposal-too-many-gaps`: narrow the
+        window or the paths); at most 1000 candidates (the first 1000 by id) and 50000 tries of an assignment against the rules.
+        When the proposal stopped before it had looked at everything (the tries ran out, or there were more candidates than are
+        read) `truncated` is `true` and the gaps it did not reach are `unfilled` with the reason `SEARCH_LIMIT_REACHED`.
+
+        **`unfilled[].reason`** is a closed list: `NO_ASSOCIATE_AT_SITE`, `NO_QUALIFIED_ASSOCIATE`, `NOT_ENOUGH_QUALIFIED` (every
+        qualified associate is on the shift and the gap is larger), `ALL_QUALIFIED_ON_TIME_OFF`, `ALL_QUALIFIED_UNAVAILABLE`,
+        `ALL_QUALIFIED_BOOKED`, `ALL_QUALIFIED_BREAK_A_WORK_RULE` (with `rule`, the first of `rest-rule-broken`,
+        `weekly-minutes-exceeded`, `consecutive-days-exceeded` that any of them broke), `ALL_QUALIFIED_BLOCKED` (every one is refused,
+        for more than one kind of reason), `SCHEDULE_FULL`, `SHIFT_NOT_SCHEDULABLE` and `SEARCH_LIMIT_REACHED`. Each associate
+        counts by the first rule the roster refuses it for, in the order of `POST .../assignments`.
+      tags: [Work schedules]
+      x-read-only-post: true
+      parameters:
+        - $ref: "#/components/parameters/Site"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProposeRequest"
+            example: { from: "2026-12-21", to: "2026-12-27", paths: [PICK, PACK] }
+      responses:
+        "200":
+          description: The proposal. `proposed` is in the order to apply; `unfilled` is in the order of the gaps.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ScheduleNotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/ProposalUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
   /sites/{site}/time-off-requests:
     post:
       operationId: requestTimeOff
@@ -2214,8 +2303,8 @@ components:
             instance: /sites/WH1/work-rules
     ScheduleNotFound:
       description: |
-        The schedule does not exist (`work-schedule-not-found`), or, on an assignment, the shift does not (`not-found`). RETRYABLE: a
-        later request may open the schedule or declare the shift.
+        The schedule does not exist (`work-schedule-not-found`; on a proposal, no work schedule of the site holds the window), or, on an
+        assignment, the shift does not (`not-found`). RETRYABLE: a later request may open the schedule or declare the shift.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -2337,6 +2426,22 @@ components:
             violations:
               - { code: rest-rule-broken, associate_id: EMP-1042, scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000002, detail: "rest 600 minutes, minimum 660" }
               - { code: shift-not-schedulable, associate_id: EMP-2001, scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000003 }
+    ProposalUnprocessable:
+      description: |
+        A value or a bound the proposal refuses. Problem types: `proposal-window-too-long` (FINAL: over 14 days),
+        `proposal-window-spans-schedules` (RETRYABLE: the window is not inside one work schedule of the site; a schedule may be
+        opened), `proposal-too-many-gaps` (RETRYABLE: more than 500 open gaps in the window), `proposal-too-many-paths` (FINAL: more
+        than 20), `invalid-range` (FINAL: `to` before `from`), `invalid-site-code`, `invalid-local-date`,
+        `invalid-qualification-name`. Nothing is stored under any of them: a proposal stores nothing.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/proposal-window-too-long
+            title: The window of a proposal is longer than 14 days
+            status: 422
+            detail: the window of a proposal is longer than the limit of days
+            instance: /sites/WH1/schedule-proposals
     PayloadTooLarge:
       description: |
         The request body is over 64 KiB (`payload-too-large`), by its declared length or by what was read. Nothing is stored
@@ -2704,6 +2809,58 @@ components:
       properties:
         associate_id: { type: string, minLength: 1, maxLength: 64 }
         scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+    ProposeRequest:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: { type: string, format: date, description: "The first day of the window, a local day of the site written `YYYY-MM-DD`." }
+        to: { type: string, format: date, description: "The last day of the window, both included; at most 14 days from `from`." }
+        paths:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: Narrows the proposal to the gaps of these paths. Absent or empty means every path.
+          items: { type: string, minLength: 1, maxLength: 64 }
+    Proposal:
+      type: object
+      required: [site, from, to, schedule, proposed, unfilled, truncated]
+      properties:
+        site: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        schedule:
+          type: object
+          description: The work schedule the assignments are for, and its state when it was read.
+          required: [from, to, status, version]
+          properties:
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+            status: { type: string, enum: [DRAFT, PUBLISHED] }
+            version: { type: integer, format: int64, description: "The version of the schedule when the proposal was read. A later one means the proposal may be stale." }
+        proposed:
+          type: array
+          description: The assignments to add, in the order to apply them, each shaped as an assignment of a schedule (`associate_id`, `scheduled_shift_id` and `intended_path` are the body of `POST .../assignments`).
+          items: { $ref: "#/components/schemas/Assignment" }
+        unfilled:
+          type: array
+          description: What is left of each gap that could not be filled, in the order of the gaps.
+          items: { $ref: "#/components/schemas/UnfilledGap" }
+        truncated: { type: boolean, description: "`true` when the proposal stopped before it had looked at everything; see the bounds in the description of the operation." }
+    UnfilledGap:
+      type: object
+      required: [scheduled_shift_id, path_id, missing, reason]
+      properties:
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        path_id: { type: string }
+        missing: { type: integer, minimum: 1, description: The heads still missing on that shift and path after the proposal. }
+        reason:
+          type: string
+          enum: [NO_ASSOCIATE_AT_SITE, NO_QUALIFIED_ASSOCIATE, NOT_ENOUGH_QUALIFIED, ALL_QUALIFIED_ON_TIME_OFF, ALL_QUALIFIED_UNAVAILABLE, ALL_QUALIFIED_BOOKED, ALL_QUALIFIED_BREAK_A_WORK_RULE, ALL_QUALIFIED_BLOCKED, SCHEDULE_FULL, SHIFT_NOT_SCHEDULABLE, SEARCH_LIMIT_REACHED]
+        rule:
+          type: string
+          enum: [rest-rule-broken, weekly-minutes-exceeded, consecutive-days-exceeded]
+          description: "Present only with `ALL_QUALIFIED_BREAK_A_WORK_RULE`: the first work rule, in the order of the roster, that any qualified associate broke."
     WorkSchedule:
       type: object
       required: [site, from, to, status, version, assignment_count, late_changes, cancelled_assignments, opened_at, updated_at]

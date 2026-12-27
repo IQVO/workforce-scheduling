@@ -85,7 +85,11 @@ func newWorld(collecting bool) *world {
 		Adherence: usecases.NewAdherenceProjector(store.Adherence(), store, cfg),
 	})
 	timeOff := usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: store.TimeOff(), Roster: store.Roster(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, TimeOff: timeOff, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	proposals := usecases.NewProposalService(usecases.ProposalDeps{
+		Snapshot: store, Reader: store.ProposalReader(), Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(),
+		Availability: availability.NoTimeOff{}, Strategy: usecases.GreedyStrategy{}, Clock: clock,
+	})
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, TimeOff: timeOff, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Proposals: proposals, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv), adherenceCfg: cfg}
 }
 

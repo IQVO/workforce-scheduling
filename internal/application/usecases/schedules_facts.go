@@ -19,7 +19,12 @@ const bookingReach = 32
 
 // policyOf reads the policy of the site, nil when it has none.
 func (s *ScheduleService) policyOf(ctx context.Context, site shared.SiteCode) (*rules.Rules, error) {
-	p, err := s.d.Rules.Get(ctx, site)
+	return readPolicy(ctx, s.d.Rules, site)
+}
+
+// readPolicy is policyOf for any reader of the policies: a roster and a proposal judge by the same one.
+func readPolicy(ctx context.Context, repo ports.RulePolicyRepo, site shared.SiteCode) (*rules.Rules, error) {
+	p, err := repo.Get(ctx, site)
 	if errors.Is(err, ports.ErrNotFound) {
 		return nil, nil
 	}
@@ -71,6 +76,18 @@ func widest(spans map[shared.AssociateId]span) (time.Time, time.Time) {
 // left out, which the domain reads as ErrNoProfile), the bookings in the other schedules, the windows it
 // cannot work and the windows of its approved time off.
 func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.ScheduleKey, spans map[shared.AssociateId]span) (map[shared.AssociateId]schedule.AssociateFact, error) {
+	return factReaders{roster: s.d.Roster, profiles: s.d.Profiles, availability: s.d.Availability}.associateFacts(ctx, key, spans)
+}
+
+// factReaders are the ports the facts about associates are read through. The roster and a proposal read them with this one
+// function, so what a proposal is judged by is what the roster judges the same assignment by.
+type factReaders struct {
+	roster       ports.RosterFacts
+	profiles     ports.ProfileRepo
+	availability ports.AvailabilityPort
+}
+
+func (f factReaders) associateFacts(ctx context.Context, key schedule.ScheduleKey, spans map[shared.AssociateId]span) (map[shared.AssociateId]schedule.AssociateFact, error) {
 	out := make(map[shared.AssociateId]schedule.AssociateFact, len(spans))
 	if len(spans) == 0 {
 		return out, nil
@@ -87,16 +104,16 @@ func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.Sched
 		}
 	}
 	slices.Sort(ids)
-	bookings, err := s.d.Roster.Bookings(ctx, ids, first.AddDays(-bookingReach), last.AddDays(bookingReach), key)
+	bookings, err := f.roster.Bookings(ctx, ids, first.AddDays(-bookingReach), last.AddDays(bookingReach), key)
 	if err != nil {
 		return nil, err
 	}
-	profiles, err := s.d.Profiles.GetMany(ctx, ids)
+	profiles, err := f.profiles.GetMany(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	from, to := widest(spans)
-	timeOff, err := s.d.Roster.ApprovedTimeOff(ctx, ids, from, to)
+	timeOff, err := f.roster.ApprovedTimeOff(ctx, ids, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +122,7 @@ func (s *ScheduleService) associateFacts(ctx context.Context, key schedule.Sched
 		if !ok {
 			continue
 		}
-		blocked, err := s.d.Availability.Blocked(ctx, a, spans[a].window.Start, spans[a].window.End)
+		blocked, err := f.availability.Blocked(ctx, a, spans[a].window.Start, spans[a].window.End)
 		if err != nil {
 			return nil, err
 		}
