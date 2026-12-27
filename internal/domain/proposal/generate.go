@@ -1,6 +1,7 @@
 package proposal
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -94,12 +95,13 @@ func (g *generator) orderedGaps() []Gap {
 func (g *generator) compareGaps(a, b Gap) int {
 	sa, okA := g.in.Facts.Shifts[a.Shift]
 	sb, okB := g.in.Facts.Shifts[b.Shift]
-	switch {
-	case okA && !okB:
-		return -1
-	case !okA && okB:
+	if okA != okB {
+		if okA {
+			return -1
+		}
 		return 1
-	case okA && okB:
+	}
+	if okA {
 		if c := compareDays(sa.Date, sb.Date); c != 0 {
 			return c
 		}
@@ -107,27 +109,14 @@ func (g *generator) compareGaps(a, b Gap) int {
 			return c
 		}
 	}
-	if a.Shift != b.Shift {
-		return compareStrings(a.Shift.String(), b.Shift.String())
-	}
-	return compareStrings(a.Path.String(), b.Path.String())
+	return cmp.Or(cmp.Compare(a.Shift.String(), b.Shift.String()), cmp.Compare(a.Path.String(), b.Path.String()))
 }
 
 func compareDays(a, b shared.LocalDate) int {
-	switch {
-	case a.Before(b):
+	if a.Before(b) {
 		return -1
-	case a.After(b):
-		return 1
 	}
-	return 0
-}
-
-func compareStrings(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
+	if a.After(b) {
 		return 1
 	}
 	return 0
@@ -185,17 +174,20 @@ func (g *generator) fill(gap Gap, out *Output) error {
 			qualified++
 			continue
 		}
-		switch kind, rule, ok := classify(err); {
-		case errors.Is(err, schedule.ErrTooManyAssignments):
+		kind, rule, known := classify(err)
+		if errors.Is(err, schedule.ErrTooManyAssignments) {
 			g.full = true
 			left(ReasonScheduleFull, missing)
 			return nil
-		case isShiftRefusal(err):
+		}
+		if isShiftRefusal(err) {
 			left(ReasonShiftNotSchedulable, missing)
 			return nil
-		case !ok:
+		}
+		if !known {
 			return fmt.Errorf("the roster refused a candidate for a reason a proposal does not know: %w", err)
-		case kind != notQualified:
+		}
+		if kind != notQualified {
 			qualified++
 			seen.add(kind, rule)
 		}

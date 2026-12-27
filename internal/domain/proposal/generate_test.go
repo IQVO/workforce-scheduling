@@ -270,3 +270,101 @@ func TestRefusedInputs(t *testing.T) {
 		t.Fatal("a snapshot that breaks the invariants is refused")
 	}
 }
+
+// A candidate that is not an associate id is a defect of the caller, not a reason: the roster's refusal of it is not one a
+// proposal knows, so the whole proposal is refused.
+func TestACandidateThatIsNotAnAssociateIsADefectNotAReason(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK")
+	w.cands = append(w.cands, "")
+	w.gap(w.shift(1, "2027-01-04", 8, 16), "PICK", 2)
+	if out, err := proposal.Generate(w.input()); err == nil {
+		t.Fatalf("a proposal over a candidate that is no id: %v", out)
+	}
+}
+
+// A shift the schedule cannot hold (outside its period, or with no length) is a gap left open with that reason, whoever the
+// candidates are.
+func TestAShiftTheScheduleCannotHoldIsLeftOpenAsNotSchedulable(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK")
+	outside := w.shift(1, "2027-02-01", 8, 16)
+	empty := w.shift(2, "2027-01-05", 8, 8)
+	w.gap(outside, "PICK", 1)
+	w.gap(empty, "PICK", 1)
+	out := w.run()
+	if len(out.Proposed) != 0 || len(out.Unfilled) != 2 {
+		t.Fatalf("%v %v", out.Proposed, out.Unfilled)
+	}
+	for _, u := range out.Unfilled {
+		if u.Reason != proposal.ReasonShiftNotSchedulable || u.Missing != 1 {
+			t.Errorf("%+v", u)
+		}
+	}
+}
+
+// The gaps of a shift the facts do not hold go last, by shift id and then path, whatever order they came in; and a gap of
+// nothing on such a shift is not a gap either.
+func TestGapsOfShiftsTheFactsDoNotHoldGoLastByIdAndPath(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK")
+	known := w.shift(1, "2027-01-04", 8, 16)
+	w.gap(shiftID(902), "PICK", 1)
+	w.gap(shiftID(901), "PICK", 1)
+	w.gap(shiftID(901), "PACK", 1)
+	w.gap(shiftID(903), "PICK", 0)
+	w.gap(known, "PICK", 1)
+	w.gap(known, "PACK", 1)
+	out := w.run()
+	if got := ids(out); !slices.Equal(got, []string{"A1>001/PICK"}) {
+		t.Fatalf("the known shift is filled first: %v", got)
+	}
+	var left []string
+	for _, u := range out.Unfilled {
+		if want := proposal.ReasonShiftNotSchedulable; u.Reason != want && u.Shift != known {
+			t.Errorf("%+v", u)
+		}
+		left = append(left, u.Shift.String()+"/"+u.Path.String())
+	}
+	if want := []string{known.String() + "/PACK", shiftID(901).String() + "/PACK", shiftID(901).String() + "/PICK", shiftID(902).String() + "/PICK"}; !slices.Equal(left, want) {
+		t.Fatalf("unfilled %v, want %v", left, want)
+	}
+}
+
+// Two gaps of one shift go by path, and two shifts of one start go by id, even when they are given the other way round.
+func TestGapsOfOneShiftGoByPathAndShiftsOfOneStartByIdWhateverTheInputOrder(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK", "PACK")
+	s1, s2 := w.shift(1, "2027-01-04", 8, 16), w.shift(2, "2027-01-04", 8, 16)
+	w.gap(s2, "PICK", 1)
+	w.gap(s1, "PICK", 1)
+	w.gap(s1, "PACK", 1)
+	if got := ids(w.run()); !slices.Equal(got, []string{"A1>001/PACK"}) {
+		// A1 takes the first gap (001, PACK); the shift 002 overlaps it, and 001/PICK is the same shift.
+		t.Fatalf("%v", got)
+	}
+}
+
+// A gap named twice is two gaps of the same key: the proposal stays deterministic and never doubles an assignment.
+func TestAGapNamedTwiceNeverProposesTheSameAssociateTwice(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK")
+	w.person("A2", "PICK")
+	s := w.shift(1, "2027-01-04", 8, 16)
+	w.gap(s, "PICK", 1)
+	w.gap(s, "PICK", 1)
+	if got := ids(w.run()); !slices.Equal(got, []string{"A1>001/PICK", "A2>001/PICK"}) {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A gap of nothing on a shift the schedule cannot hold, or once the roster is full, is no gap: it is not left open.
+func TestAGapOfNothingIsNeverLeftOpenWhateverTheShift(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK")
+	w.gap(shiftID(900), "PICK", 0)
+	w.gap(w.shift(1, "2027-02-01", 8, 16), "PICK", 0)
+	if out := w.run(); len(out.Proposed) != 0 || len(out.Unfilled) != 0 {
+		t.Fatalf("%v %v", out.Proposed, out.Unfilled)
+	}
+}
