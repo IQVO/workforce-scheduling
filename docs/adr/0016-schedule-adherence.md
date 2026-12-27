@@ -166,6 +166,9 @@ No REST or MCP call goes to workforce-management: its facts arrive as events and
   is storage and vacuum cost, not latency. The owner and the retention number are open (docs/before-first-release.md,
   the batch purge is designed there and not built): the report (`schedule_adherence`) is kept.
 - workforce-management v2.0.6 (2026-12-24) publishes the two events (its ADR 0046) and its AsyncAPI is the one pinned here.
+  Changed because the producer merged its ADR 0049 (2026-12-26): the pin was refreshed and `PathHeadcountSampled` now
+  shares the topic. It is additive and off by default there; the two consumed messages are byte for byte what they were,
+  and the consumer names it as deliberately ignored (committed past, nothing stored, no dead letter).
   A producer older than that publishes none: every row of this deployment would then stay pending, and with the group
   set and nothing arriving, become a no show. That is what the group is for: a deployment that has not deployed the
   producer and the chart's group and topic does not set `ATTENDANCE_CONSUMER_GROUP`, and judges no absence (decision 10).
