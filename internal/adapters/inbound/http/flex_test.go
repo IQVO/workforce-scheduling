@@ -177,7 +177,7 @@ func TestAcceptingAVETIsAnAssignmentOfThePublishedSchedule(t *testing.T) {
 	m := a.json(t)
 	hasFields(t, "answer", m, map[string]any{"heads_accepted": 1.0, "state": "OPEN", "version": 2.0, "replayed": false})
 	hasFields(t, "acceptance", m["acceptances"].([]any)[0].(map[string]any), map[string]any{"associate_id": "EMP-2001", "accepted_at": "2026-12-20T12:00:00Z"})
-	if got := w.store.EventNames()[since:]; !slices.Equal(got, []string{"AssociateScheduled", "CoverageGapDetected", "FlexOfferAccepted"}) {
+	if got := w.store.EventNames()[since:]; !slices.Equal(got, []string{"AssociateScheduled", "CoverageEvaluated", "CoverageGapDetected", "FlexOfferAccepted"}) {
 		t.Fatalf("events = %v", got)
 	}
 	w.assertOnTheRoster("EMP-2001")

@@ -44,7 +44,9 @@ var goldenIDs = map[string]string{
 	"qualification_renewed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e06", "qualification_revoked": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e07",
 
 	"work_rules_defined": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e08", "work_rules_changed": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e09",
-	"work_rules_regular_shift": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e41",
+	"work_rules_regular_shift":   "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e41",
+	"coverage_evaluated_partial": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e42",
+	"coverage_evaluated_covered": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e43",
 
 	"schedule_published": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0a", "associate_scheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0b",
 	"associate_scheduled_late": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0c", "associate_unscheduled": "9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e0d",
@@ -218,7 +220,7 @@ func TestAnInvalidEventFailsLoudly(t *testing.T) {
 	for name, ev := range map[string]calendar.Event{
 		"shift": calendar.ShiftScheduled{}, "grant": profile.QualificationGranted{}, "revoke": profile.QualificationRevoked{},
 		"rules": rules.WorkRulePolicyChanged{}, "published": schedule.SchedulePublished{}, "scheduled": schedule.AssociateScheduled{},
-		"unscheduled": schedule.AssociateUnscheduled{}, "coverage": coverage.CoverageGapDetected{}, "adherence": adherence.ScheduleAdherenceMissed{}, "timeoff": timeoff.TimeOffApproved{},
+		"unscheduled": schedule.AssociateUnscheduled{}, "coverage": coverage.CoverageGapDetected{}, "evaluated": coverage.CoverageEvaluated{}, "adherence": adherence.ScheduleAdherenceMissed{}, "timeoff": timeoff.TimeOffApproved{},
 		"flex opened": flex.FlexOfferOpened{}, "flex accepted": flex.FlexOfferAccepted{}, "flex closed": flex.FlexOfferClosed{},
 	} {
 		if _, err := (events.Encoder{}).Encode(context.Background(), ev); err == nil || errors.Is(err, events.ErrNoEncoder) {
@@ -285,9 +287,9 @@ func receiverName(e ast.Expr) string {
 // Every event the domain declares has an encoder, and every encoder is for a declared event.
 func TestEveryDomainEventHasAnEncoder(t *testing.T) {
 	declared := domainEventNames(t)
-	// changed because: the flex offers add FlexOfferOpened, FlexOfferAccepted and FlexOfferClosed
-	if len(declared) != 14 {
-		t.Fatalf("found %v, the test pins 14 events: a new event needs an encoder (encoder.go), an AsyncAPI message and this count", declared)
+	// changed because: the evaluated coverage adds CoverageEvaluated
+	if len(declared) != 15 {
+		t.Fatalf("found %v, the test pins 15 events: a new event needs an encoder (encoder.go), an AsyncAPI message and this count", declared)
 	}
 	if got := events.EncodedEventNames(); !reflect.DeepEqual(got, declared) {
 		t.Fatalf("encoders for %v, domain declares %v", got, declared)

@@ -69,7 +69,7 @@ func TestShouldRaise_TheDecision(t *testing.T) {
 }
 
 func TestRecompute_ANewRowStartsAtVersionOne(t *testing.T) {
-	row, changed, raise := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 2, Draft: 1, ShiftSite: "WH1"}, t0)
+	row, changed, raise, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 2, Draft: 1, ShiftSite: "WH1"}, t0)
 	if !changed || !raise || row.Version != 1 || row.Gap != 3 || row.Required != 5 || row.RequiredVersion != 3 || row.Published != 2 || row.Draft != 1 {
 		t.Fatalf("new row = %+v changed=%v raise=%v", row, changed, raise)
 	}
@@ -79,23 +79,23 @@ func TestRecompute_ANewRowStartsAtVersionOne(t *testing.T) {
 }
 
 func TestRecompute_NoPlanIsARowOfZeros(t *testing.T) {
-	row, changed, raise := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Published: 4, ShiftSite: "WH1"}, t0)
+	row, changed, raise, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Published: 4, ShiftSite: "WH1"}, t0)
 	if !changed || raise || row.Required != 0 || row.RequiredVersion != 0 || row.Gap != 0 || row.Published != 4 || row.Announced || row.Version != 1 {
 		t.Fatalf("row without a plan = %+v changed=%v raise=%v", row, changed, raise)
 	}
 }
 
 func TestRecompute_UnchangedFactsChangeNothing(t *testing.T) {
-	first, _, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 5}, t0)
+	first, _, _, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 5}, t0)
 	later := t0.Add(time.Hour)
-	again, changed, raise := coverage.Recompute(&first, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 5}, later)
+	again, changed, raise, _ := coverage.Recompute(&first, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 5}, later)
 	if changed || raise || again.Version != 1 || !again.UpdatedAt.Equal(t0) {
 		t.Fatalf("an unchanged recompute moved the row: %+v changed=%v raise=%v", again, changed, raise)
 	}
 }
 
 func TestRecompute_EachFactBumpsTheVersionOnce(t *testing.T) {
-	base, _, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 2, Draft: 1, ShiftSite: "WH1"}, t0)
+	base, _, _, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 2, Draft: 1, ShiftSite: "WH1"}, t0)
 	moves := map[string]coverage.Measure{
 		"required":         {Need: need(6, 3), Published: 2, Draft: 1, ShiftSite: "WH1"},
 		"required version": {Need: need(5, 4), Published: 2, Draft: 1, ShiftSite: "WH1"},
@@ -105,7 +105,7 @@ func TestRecompute_EachFactBumpsTheVersionOnce(t *testing.T) {
 		"site":             {Need: &coverage.Need{Site: "WH2", Heads: 5, Version: 3}, Published: 2, Draft: 1, ShiftSite: "WH2"},
 	}
 	for name, m := range moves {
-		next, changed, _ := coverage.Recompute(&base, keyA, "WH1", m, t0.Add(time.Minute))
+		next, changed, _, _ := coverage.Recompute(&base, keyA, "WH1", m, t0.Add(time.Minute))
 		if !changed || next.Version != 2 || !next.UpdatedAt.Equal(t0.Add(time.Minute)) {
 			t.Errorf("%s: changed=%v version=%d updated=%v", name, changed, next.Version, next.UpdatedAt)
 		}
@@ -113,14 +113,14 @@ func TestRecompute_EachFactBumpsTheVersionOnce(t *testing.T) {
 }
 
 func TestRecompute_AnUnknownShiftIsNotAMismatch(t *testing.T) {
-	row, _, raise := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(2, 1)}, t0)
+	row, _, raise, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(2, 1)}, t0)
 	if row.SiteMismatch || !raise {
 		t.Fatalf("a plan whose shift is not here: %+v raise=%v", row, raise)
 	}
 }
 
 func TestRecompute_AMismatchIsKeptAndNeverAnnounced(t *testing.T) {
-	row, changed, raise := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(2, 1), ShiftSite: "WH2"}, t0)
+	row, changed, raise, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(2, 1), ShiftSite: "WH2"}, t0)
 	if !row.SiteMismatch || !changed || raise || row.Announced || row.Gap != 2 {
 		t.Fatalf("mismatch row = %+v changed=%v raise=%v", row, changed, raise)
 	}
@@ -144,7 +144,7 @@ func TestRecompute_AClosingIsRaisedOnceAndTheRowRemembersIt(t *testing.T) {
 	at := t0
 	for _, s := range steps {
 		at = at.Add(time.Minute)
-		next, _, raise := coverage.Recompute(row, keyA, "WH1", coverage.Measure{Need: need(5, 1), Published: s.published}, at)
+		next, _, raise, _ := coverage.Recompute(row, keyA, "WH1", coverage.Measure{Need: need(5, 1), Published: s.published}, at)
 		if raise != s.raise || next.Gap != s.gap {
 			t.Fatalf("%s: raise=%v gap=%d, want raise=%v gap=%d", s.name, raise, next.Gap, s.raise, s.gap)
 		}
@@ -153,14 +153,14 @@ func TestRecompute_AClosingIsRaisedOnceAndTheRowRemembersIt(t *testing.T) {
 }
 
 func TestRecompute_AFirstComputationOfAClosedGapRaisesNothingEvenAfterAPlanArrives(t *testing.T) {
-	row, _, raise := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(2, 1), Published: 2}, t0)
+	row, _, raise, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(2, 1), Published: 2}, t0)
 	if raise || row.Announced {
 		t.Fatalf("a plan already covered: %+v raise=%v", row, raise)
 	}
 }
 
 func TestRow_EventCarriesTheRowAtItsVersion(t *testing.T) {
-	row, _, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 2}, t0)
+	row, _, _, _ := coverage.Recompute(nil, keyA, "WH1", coverage.Measure{Need: need(5, 3), Published: 2}, t0)
 	ev := row.Event(t0)
 	want := coverage.CoverageGapDetected{Site: "WH1", ScheduledShiftId: shiftA, Path: "PICK", Required: 5, Published: 2, Gap: 3, RequiredVersion: 3, Version: 1, OccurredAt: t0}
 	if ev != want || ev.EventName() != "CoverageGapDetected" {

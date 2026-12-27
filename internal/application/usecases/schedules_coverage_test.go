@@ -184,7 +184,7 @@ type failingProjector struct {
 	err error
 }
 
-func (f *failingProjector) Refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.CoverageGapDetected, error) {
+func (f *failingProjector) Refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.Event, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

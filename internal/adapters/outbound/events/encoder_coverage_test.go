@@ -26,7 +26,7 @@ func coverageEvents(t *testing.T) []coverage.CoverageGapDetected {
 	var row *coverage.Row
 	for i, published := range []int{0, 12, 15} {
 		at := opened.Add(time.Duration(i) * time.Hour).Add(-time.Hour)
-		next, _, raise := coverage.Recompute(row, key, "WH1", coverage.Measure{Need: need, Published: published, ShiftSite: "WH1"}, at)
+		next, _, raise, _ := coverage.Recompute(row, key, "WH1", coverage.Measure{Need: need, Published: published, ShiftSite: "WH1"}, at)
 		if raise {
 			out = append(out, next.Event(at))
 		}

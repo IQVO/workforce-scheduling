@@ -19,7 +19,7 @@ var allTables = []string{"shift_patterns", "scheduled_shifts", "idempotency_keys
 
 // latestMigration is the version of the newest migration pair in migrations/.
 // changed because: migration 0011 is the newest pair now.
-const latestMigration = 12
+const latestMigration = 13
 
 func tableExists(ctx context.Context, t *testing.T, conn *pgx.Conn, table string) bool {
 	t.Helper()

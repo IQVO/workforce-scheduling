@@ -121,8 +121,8 @@ func requirementTargets(stored coverage.Requirement, found bool, r coverage.Requ
 	return out
 }
 
-// refreshAndAppend recomputes the rows of the targets and puts the events of the ones whose gap is news on the
-// outbox, in the order of their keys, inside the caller's unit of work.
+// refreshAndAppend recomputes the rows of the targets and puts the events of the rows that are news (an evaluation, a gap)
+// on the outbox, in the order of their keys, inside the caller's unit of work.
 func refreshAndAppend(ctx context.Context, projector ports.CoverageProjector, sink ports.EventSink, targets []coverage.Target, at time.Time) error {
 	if len(targets) == 0 {
 		return nil

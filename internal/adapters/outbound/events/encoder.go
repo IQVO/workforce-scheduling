@@ -133,7 +133,7 @@ func EncodedEventNames() []string {
 		calendar.ShiftScheduled{}.EventName(), calendar.ShiftCancelled{}.EventName(),
 		profile.QualificationGranted{}.EventName(), profile.QualificationRevoked{}.EventName(),
 		rules.WorkRulePolicyChanged{}.EventName(), schedule.SchedulePublished{}.EventName(),
-		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(), adherence.ScheduleAdherenceMissed{}.EventName(),
+		schedule.AssociateScheduled{}.EventName(), schedule.AssociateUnscheduled{}.EventName(), coverage.CoverageGapDetected{}.EventName(), coverage.CoverageEvaluated{}.EventName(), adherence.ScheduleAdherenceMissed{}.EventName(),
 		timeoff.TimeOffApproved{}.EventName(), flex.FlexOfferOpened{}.EventName(), flex.FlexOfferAccepted{}.EventName(), flex.FlexOfferClosed{}.EventName(),
 	}
 	sort.Strings(names)

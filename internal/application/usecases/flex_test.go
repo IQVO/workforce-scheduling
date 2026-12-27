@@ -135,7 +135,7 @@ func TestAVETAcceptanceBecomesAnAssignmentOfThePublishedSchedule(t *testing.T) {
 	row := f.coverageRow(f.sh["mon"])
 	same(t, "gap", row.Gap, 1)
 	same(t, "published", row.Published, 2)
-	sameList(t, "events", f.store.EventNames()[before:], []string{"AssociateScheduled", "CoverageGapDetected", "FlexOfferAccepted"})
+	sameList(t, "events", f.store.EventNames()[before:], []string{"AssociateScheduled", "CoverageEvaluated", "CoverageGapDetected", "FlexOfferAccepted"})
 
 	// the second head fills the offer and closes the gap
 	got = f.mustAccept(offer.Id, "A3")
@@ -444,7 +444,7 @@ func TestAPlannerAssigningTheLastHeadClosesTheVETInTheSameUnit(t *testing.T) {
 		t.Fatalf("offer = %+v", got)
 	}
 	names := f.store.EventNames()[before:]
-	if len(names) != 3 || names[0] != "AssociateScheduled" || names[1] != "CoverageGapDetected" || names[2] != "FlexOfferClosed" {
+	if len(names) != 4 || names[0] != "AssociateScheduled" || names[1] != "CoverageEvaluated" || names[2] != "CoverageGapDetected" || names[3] != "FlexOfferClosed" {
 		t.Fatalf("events = %v", names)
 	}
 }

@@ -28,8 +28,9 @@ func TestMigration0011StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	}
 	defer func() { _, _ = m.Close() }()
 	conn, ctx := connect(t, dsn)
-	if err := m.Steps(-1); err != nil {
-		t.Fatalf("one step down: %v", err)
+	// changed because: migrations 0012 and 0013 sit on top of 0011, so three steps undo it.
+	if err := m.Steps(-3); err != nil {
+		t.Fatalf("three steps down: %v", err)
 	}
 	for _, table := range []string{"flex_offers", "flex_offer_acceptances"} {
 		if tableExists(ctx, t, conn, table) {

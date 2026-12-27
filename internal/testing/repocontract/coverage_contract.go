@@ -15,7 +15,8 @@ import (
 func RunCoverageContract(t *testing.T, f Factory) {
 	t.Helper()
 	for name, fn := range map[string]func(*testing.T, Env){
-		"coverage-counts-published-and-draft": coverageCountsPublishedAndDraft, "coverage-unchanged-changes-nothing": coverageUnchanged,
+		"coverage-counts-published-and-draft": coverageCountsPublishedAndDraft, "coverage-evaluated-follows-the-rule": coverageEvaluatedFollowsTheRule,
+		"coverage-evaluated-ignores-drafts-and-empty-keys": coverageEvaluatedIgnoresDraftsAndEmptyKeys, "coverage-evaluated-skips-a-mismatch": coverageEvaluatedSkipsAMismatch, "coverage-unchanged-changes-nothing": coverageUnchanged,
 		"coverage-gap-events-follow-the-rule": coverageGapEvents, "coverage-counts-only-the-path-and-the-shift": coverageOnlyThePathAndShift,
 		"coverage-unknown-shift-and-site-mismatch": coverageUnknownShiftAndMismatch, "coverage-repointed-plan": coverageRepointedPlan,
 		"coverage-events-in-key-order": coverageEventsInKeyOrder, "coverage-plans-sharing-a-shift": coveragePlansSharingAShift, "coverage-rolled-back-leaves-nothing": coverageRolledBack,
@@ -64,7 +65,19 @@ func storePlan(t *testing.T, e Env, r coverage.Requirement) {
 // refresh recomputes the keys in one unit of work, the way a use case does, and returns the events.
 func refresh(t *testing.T, e Env, site shared.SiteCode, at time.Time, keys ...coverage.Key) []coverage.CoverageGapDetected {
 	t.Helper()
-	var evs []coverage.CoverageGapDetected
+	var gaps []coverage.CoverageGapDetected
+	for _, ev := range refreshAll(t, e, site, at, keys...) {
+		if g, ok := ev.(coverage.CoverageGapDetected); ok {
+			gaps = append(gaps, g)
+		}
+	}
+	return gaps
+}
+
+// refreshAll is refresh with every event the recompute raises, evaluations included, in the order it returned them.
+func refreshAll(t *testing.T, e Env, site shared.SiteCode, at time.Time, keys ...coverage.Key) []coverage.Event {
+	t.Helper()
+	var evs []coverage.Event
 	targets := make([]coverage.Target, 0, len(keys))
 	for _, k := range keys {
 		targets = append(targets, coverage.Target{Key: k, Site: site})

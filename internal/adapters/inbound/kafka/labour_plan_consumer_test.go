@@ -187,11 +187,11 @@ func TestAPlanWithoutAScheduledShiftIsKeptAndFeedsNoRow(t *testing.T) {
 	}
 }
 
-func TestAPlanThatNamesAShiftRaisesTheGapEventOnce(t *testing.T) {
+func TestAPlanThatNamesAShiftRaisesTheEvaluationAndTheGapEventOnce(t *testing.T) {
 	h := newHarness(t)
 	h.mustRun(t, messageOf(t, example(t, "LabourPlanCommitted", "namesAScheduledShift")))
 	evs := h.store.EventNames()
-	if len(evs) != 1 || evs[0] != "CoverageGapDetected" {
+	if len(evs) != 2 || evs[0] != "CoverageEvaluated" || evs[1] != "CoverageGapDetected" {
 		t.Fatalf("events = %v", evs)
 	}
 	if h.row(t, namedShift, "PICK").Gap != 15 {
