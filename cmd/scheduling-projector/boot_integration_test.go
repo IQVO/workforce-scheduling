@@ -37,6 +37,12 @@ type booted struct {
 
 var groups int
 
+var seeds int64
+
+// newSeed is a seed no earlier test of this binary used: with -count=2 a stream of a fixed seed would be a redelivery of the first
+// iteration's, which the projector rightly applies once, and a test of a failure would never meet it.
+func newSeed() int64 { seeds++; return seeds }
+
 func newGroup() string {
 	groups++
 	return fmt.Sprintf("kpi-projector-itest-%d-%d", time.Now().UnixNano(), groups)
@@ -177,7 +183,7 @@ func count(t *testing.T, pool *pgxpool.Pool, sql string) int {
 func TestTheProjectorFoldsTheTopicIntoWhatARecomputationFromTheStreamSays(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
 	b := boot(t, dsn, newGroup())
-	messages := kpistream.Generate(1, 60)
+	messages := kpistream.Generate(newSeed(), 60)
 	b.handled(produce(t, messages...))
 	for _, site := range []string{kpistream.SiteA, kpistream.SiteB} {
 		if got, want := reports(t, dsn, site), kpistream.Expected(site, history); got != want {
@@ -208,7 +214,7 @@ func TestTheProjectorFoldsTheTopicIntoWhatARecomputationFromTheStreamSays(t *tes
 // The rebuild procedure of the docs: stop, empty the database, start on a new group, replay from offset 0: the same figures.
 func TestAReplayIntoAnEmptyDatabaseRebuildsTheSameFigures(t *testing.T) {
 	first, second := pgtest.EmptyURL(t), pgtest.EmptyURL(t)
-	messages := kpistream.Generate(2, 50)
+	messages := kpistream.Generate(newSeed(), 50)
 	a := boot(t, first, newGroup())
 	a.handled(produce(t, messages...))
 	want := reports(t, first, kpistream.SiteA)
@@ -217,7 +223,7 @@ func TestAReplayIntoAnEmptyDatabaseRebuildsTheSameFigures(t *testing.T) {
 	}
 	a.stop()
 	b := boot(t, second, newGroup())
-	b.handled(kafkatest.EndOffset(t, inboundkafka.KPITopic))
+	b.handled(kafkatest.EndOffset(t, inboundkafka.KPITopic)) // the first run produced, so the topic is not empty
 	if got := reports(t, second, kpistream.SiteA); got != want || want == "" {
 		t.Fatalf("the replay differs from the first run\n--- replay\n%s\n--- first\n%s", got, want)
 	}
@@ -229,7 +235,7 @@ func TestAnUnknownTypeIsCommittedPastAndAMalformedMessageIsDeadLettered(t *testi
 	dsn := pgtest.EmptyURL(t)
 	b := boot(t, dsn, newGroup())
 	dlqBefore := kafkatest.EndOffset(t, dlqTopic)
-	good := kpistream.Generate(5, 10)
+	good := kpistream.Generate(newSeed(), 10)
 	malformed := []byte(`{"specversion":"1.0","id":"x","type":"com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled","dataschema":"urn:warehouse:workforce-scheduling:events:ShiftScheduled:v1","time":"2027-01-01T00:00:00Z","data":{"site":"WH1"}}`)
 	history = append(history, good...)
 	b.handled(put(t, append([][]byte{[]byte("{not json"), malformed}, good...)...))
@@ -252,12 +258,14 @@ func TestAFailureOfTheDatabaseIsRetriedAndNeverDeadLettered(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
 	b := boot(t, dsn, newGroup()) // the boot migrates the database
 	pool := pgtest.Open(t, dsn)
-	b.handled(kafkatest.EndOffset(t, inboundkafka.KPITopic)) // what earlier tests left on the topic is applied first
+	if end := kafkatest.EndOffset(t, inboundkafka.KPITopic); end > 0 {
+		b.handled(end) // what earlier tests left on the topic is applied first
+	}
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE kpi_shifts RENAME TO kpi_shifts_away`); err != nil {
 		t.Fatal(err)
 	}
 	dlqBefore := kafkatest.EndOffset(t, dlqTopic)
-	messages := kpistream.Generate(7, 30)
+	messages := kpistream.Generate(newSeed(), 30)
 	end := produce(t, messages...)
 	eventually(t, "the projector to hit the missing table and retry", 60*time.Second, func() bool {
 		_, metrics := b.get("/metrics")
@@ -283,7 +291,7 @@ func TestAConsumerGroupRebalanceDoesNotEndTheProjectorNorDoubleCount(t *testing.
 	dsn := pgtest.EmptyURL(t)
 	group := newGroup()
 	a := boot(t, dsn, group)
-	messages := kpistream.Generate(9, 40)
+	messages := kpistream.Generate(newSeed(), 40)
 	half := len(messages) / 2
 	a.handled(produce(t, messages[:half]...))
 	b := boot(t, dsn, group) // the second member: the group rebalances
