@@ -141,19 +141,27 @@ func (p proposalReader) Minutes(ctx context.Context, associates []shared.Associa
 	var err error
 	p.s.locked(ctx, func() {
 		for _, row := range p.s.st.schedules {
-			for _, a := range row.snap.Assignments {
-				if !want[a.AssociateId] {
-					continue
-				}
-				var date shared.LocalDate
-				if date, err = shared.ParseLocalDate(a.Date); err != nil {
-					return
-				}
-				if !date.Before(from) && !date.After(to) {
-					out[shared.AssociateId(a.AssociateId)] += int(a.ShiftEnd.Sub(a.ShiftStart) / time.Minute)
-				}
+			if err = addMinutes(out, want, row.snap.Assignments, from, to); err != nil {
+				return
 			}
 		}
 	})
 	return out, err
+}
+
+// addMinutes adds the whole minutes of the assignments of the wanted associates that start on a day of the range.
+func addMinutes(out map[shared.AssociateId]int, want map[string]bool, assignments []schedule.AssignmentSnapshot, from, to shared.LocalDate) error {
+	for _, a := range assignments {
+		if !want[a.AssociateId] {
+			continue
+		}
+		date, err := shared.ParseLocalDate(a.Date)
+		if err != nil {
+			return err
+		}
+		if !date.Before(from) && !date.After(to) {
+			out[shared.AssociateId(a.AssociateId)] += int(a.ShiftEnd.Sub(a.ShiftStart) / time.Minute)
+		}
+	}
+	return nil
 }

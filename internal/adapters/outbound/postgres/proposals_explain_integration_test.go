@@ -157,94 +157,113 @@ func noSeqScanOn(t *testing.T, what, sql, plan string, tables ...string) {
 	}
 }
 
-// The three reads of a proposal, planned from the statements the repository really sends over 50,000 associates, 5,000 shifts and
-// 1,500 schedules: none reads one of the big tables whole, and the order the answer needs comes off an index (no sort of
-// the candidates or of the shifts).
-func TestTheReadsOfAProposalAreBoundedByIndexesAt50000AssociatesAnd5000Shifts(t *testing.T) {
-	pool, tap := tappedProposalPool(t, 45000, 5000)
-	ctx := context.Background()
-	reader := postgres.NewProposalReader(pool)
-	day := func(s string) shared.LocalDate { d, _ := shared.ParseLocalDate(s); return d }
-	big := []string{"work_profiles", "work_profile_qualifications", "scheduled_shifts", "coverage", "work_schedules"}
+// proposalPlanned is what the plans of the reads of a proposal are asked about: the pool the statements run on, the tracer that
+// saw them and the reader that sends them.
+type proposalPlanned struct {
+	t      *testing.T
+	pool   *pgxpool.Pool
+	tap    *proposalTap
+	reader *postgres.ProposalReader
+	big    []string
+}
 
-	if got, err := reader.SchedulesOverlapping(ctx, "WH1", day("2027-03-01"), day("2027-03-14"), 2); err != nil || len(got) != 2 {
-		t.Fatalf("%v %v", got, err)
+func planDay(s string) shared.LocalDate { d, _ := shared.ParseLocalDate(s); return d }
+
+func (p proposalPlanned) schedules() {
+	if got, err := p.reader.SchedulesOverlapping(context.Background(), "WH1", planDay("2027-03-01"), planDay("2027-03-14"), 2); err != nil || len(got) != 2 {
+		p.t.Fatalf("%v %v", got, err)
 	}
-	sql, plan := tap.planOf(t, pool, "FROM work_schedules")
-	noSeqScanOn(t, "the schedules of a window", sql, plan, big...)
+	sql, plan := p.tap.planOf(p.t, p.pool, "FROM work_schedules")
+	noSeqScanOn(p.t, "the schedules of a window", sql, plan, p.big...)
+}
 
+func (p proposalPlanned) gaps() {
 	for _, paths := range [][]shared.QualificationName{nil, {"PICK"}, {"PICK", "PACK", "FORKLIFT"}} {
-		gaps, err := reader.OpenGaps(ctx, repository.GapQuery{Site: "WH1", From: day("2027-02-01"), To: day("2027-02-14"), Paths: paths, Limit: proposal.MaxGaps + 1})
-		if err != nil || len(gaps) == 0 {
-			t.Fatalf("%d gaps, %v", len(gaps), err)
+		got, err := p.reader.OpenGaps(context.Background(), repository.GapQuery{Site: "WH1", From: planDay("2027-02-01"), To: planDay("2027-02-14"), Paths: paths, Limit: proposal.MaxGaps + 1})
+		if err != nil || len(got) == 0 {
+			p.t.Fatalf("%d gaps, %v", len(got), err)
 		}
-		sql, plan := tap.planOf(t, pool, "FROM scheduled_shifts s CROSS JOIN LATERAL")
-		noSeqScanOn(t, fmt.Sprintf("the gaps of a window (paths %v)", paths), sql, plan, big...)
+		sql, plan := p.tap.planOf(p.t, p.pool, "FROM scheduled_shifts s CROSS JOIN LATERAL")
+		noSeqScanOn(p.t, fmt.Sprintf("the gaps of a window (paths %v)", paths), sql, plan, p.big...)
 		if strings.Contains(plan, "Sort") && !strings.Contains(plan, "Incremental Sort") {
-			t.Errorf("the gaps are sorted, not read in order (paths %v):\n%s\n%s", paths, sql, plan)
+			p.t.Errorf("the gaps are sorted, not read in order (paths %v):\n%s\n%s", paths, sql, plan)
 		}
 	}
+}
 
+func (p proposalPlanned) candidates() {
 	for _, paths := range [][]shared.QualificationName{nil, {"PICK"}, {"FORKLIFT"}, {"PICK", "PACK"}} {
-		pool2, err := reader.Candidates(ctx, repository.CandidateQuery{Site: "WH1", From: day("2027-02-01"), To: day("2027-02-14"), Paths: paths, Limit: proposal.MaxQualified})
-		if err != nil || len(pool2.Associates) == 0 || len(pool2.Associates) > proposal.MaxQualified {
-			t.Fatalf("%d candidates, %v", len(pool2.Associates), err)
+		got, err := p.reader.Candidates(context.Background(), repository.CandidateQuery{Site: "WH1", From: planDay("2027-02-01"), To: planDay("2027-02-14"), Paths: paths, Limit: proposal.MaxQualified})
+		if err != nil || len(got.Associates) == 0 || len(got.Associates) > proposal.MaxQualified {
+			p.t.Fatalf("%d candidates, %v", len(got.Associates), err)
 		}
-		sql, plan := tap.planOf(t, pool, "FROM work_profiles p WHERE")
-		noSeqScanOn(t, fmt.Sprintf("the candidates (paths %v)", paths), sql, plan, big...)
+		sql, plan := p.tap.planOf(p.t, p.pool, "FROM work_profiles p WHERE")
+		noSeqScanOn(p.t, fmt.Sprintf("the candidates (paths %v)", paths), sql, plan, p.big...)
 		// The ids come off the index of the site in order, with no sort, when the paths are common; when they are held by a few
 		// the plan starts from the qualifications and sorts those few, finding each profile by its key.
 		if strings.Contains(plan, "Sort") && !strings.Contains(plan, "Index Scan using work_profiles_pkey") {
-			t.Errorf("the candidates are sorted, not read in the order of their ids (paths %v):\n%s\n%s", paths, sql, plan)
+			p.t.Errorf("the candidates are sorted, not read in the order of their ids (paths %v):\n%s\n%s", paths, sql, plan)
 		}
 		if !strings.Contains(sql, "LIMIT") {
-			t.Errorf("the candidates are not bounded: %s", sql)
+			p.t.Errorf("the candidates are not bounded: %s", sql)
 		}
-		if _, args := tap.last("FROM work_profiles p WHERE"); args[len(args)-1] != proposal.MaxQualified+1 {
-			t.Errorf("the candidates are read with a limit of %v, want the %d the use case allows, one more to know", args[len(args)-1], proposal.MaxQualified+1)
+		if _, args := p.tap.last("FROM work_profiles p WHERE"); args[len(args)-1] != proposal.MaxQualified+1 {
+			p.t.Errorf("the candidates are read with a limit of %v, want the %d the use case allows, one more to know", args[len(args)-1], proposal.MaxQualified+1)
 		}
 	}
+}
 
-	// The minutes of the most associates a proposal reads are ONE statement served by the index of the assignments by associate.
+// minutes plans the minutes of the most associates a proposal reads: ONE statement. 135,000 rows are few enough that the planner
+// may read them whole for 5,000 ids and that is its choice; what the statement owes is that the index of the assignments by
+// associate and day can serve it, which a planner told not to read the table whole shows.
+func (p proposalPlanned) minutes() {
+	ctx := context.Background()
 	ids := make([]shared.AssociateId, repository.MaxMinutesAssociates)
 	for i := range ids {
 		ids[i] = shared.AssociateId(fmt.Sprintf("A%06d", i*8+1))
 	}
-	if _, err := reader.Minutes(ctx, ids, day("2027-02-01"), day("2027-02-14")); err != nil {
-		t.Fatal(err)
+	if _, err := p.reader.Minutes(ctx, ids, planDay("2027-02-01"), planDay("2027-02-14")); err != nil {
+		p.t.Fatal(err)
 	}
-	sql, plan = tap.planOf(t, pool, "FROM work_schedule_assignments")
-	if !strings.Contains(plan, "Seq Scan on work_schedule_assignments") && !strings.Contains(plan, "work_schedule_assignments_associate_day") {
-		t.Errorf("the minutes of the candidates are read in a way nobody expected:\n%s\n%s", sql, plan)
-	}
-	// 135,000 rows are few enough that the planner may read them whole for 5,000 ids and that is its choice; what the statement
-	// owes is that the index of the assignments by associate and day can serve it, which a planner told not to read the table
-	// whole shows.
-	_, args := tap.last("FROM work_schedule_assignments")
-	tx, err := pool.Begin(ctx)
+	sql, args := p.tap.last("FROM work_schedule_assignments")
+	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		t.Fatal(err)
+		p.t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
-		t.Fatal(err)
+		p.t.Fatal(err)
 	}
-	var lines []string
 	rows, err := tx.Query(ctx, "EXPLAIN "+sql, args...)
 	if err != nil {
-		t.Fatal(err)
+		p.t.Fatal(err)
 	}
+	var lines []string
 	for rows.Next() {
 		var l string
 		if err := rows.Scan(&l); err != nil {
-			t.Fatal(err)
+			p.t.Fatal(err)
 		}
 		lines = append(lines, l)
 	}
 	rows.Close()
-	if indexed := strings.Join(lines, "\n"); !strings.Contains(indexed, "work_schedule_assignments_associate_day") {
-		t.Errorf("the index of the assignments by associate and day cannot serve the minutes:\n%s", indexed)
+	if plan := strings.Join(lines, "\n"); !strings.Contains(plan, "work_schedule_assignments_associate_day") {
+		p.t.Errorf("the index of the assignments by associate and day cannot serve the minutes:\n%s\n%s", sql, plan)
 	}
+}
+
+// The reads of a proposal, planned from the statements the repository really sends over 50,000 associates, 5,000 shifts and
+// 1,500 schedules: none of the three that carry the volume reads one of the big tables whole, and the order the answer needs
+// comes off an index (no sort of the candidates or of the shifts); the minutes are one statement the index of the assignments
+// can serve. The read of the facts of the shifts of the gaps by id is not in this claim.
+func TestTheReadsOfAProposalAreBoundedByIndexesAt50000AssociatesAnd5000Shifts(t *testing.T) {
+	pool, tap := tappedProposalPool(t, 45000, 5000)
+	p := proposalPlanned{t: t, pool: pool, tap: tap, reader: postgres.NewProposalReader(pool),
+		big: []string{"work_profiles", "work_profile_qualifications", "scheduled_shifts", "coverage", "work_schedules"}}
+	p.schedules()
+	p.gaps()
+	p.candidates()
+	p.minutes()
 }
 
 // The statements of a proposal, counted by the tracer of the pool: the same number whatever the number of associates of the

@@ -106,7 +106,7 @@ type poSpec struct {
 
 func poDay(s poSite, off int) string { return s.dst.AddDate(0, 0, off).Format("2006-01-02") }
 
-func poDraw(rng *rand.Rand) poSpec {
+func poDraw(rng *rand.Rand) poSpec { //nolint:gocognit,cyclop // the model reads straight down, one branch for each rule of the ADR; splitting it would hide the order it is checked against
 	var sp poSpec
 	for i := range sp.homes {
 		sp.homes[i] = rng.Intn(3)
@@ -191,7 +191,7 @@ func poRef(site int, inP bool) usecases.ScheduleRef {
 	return usecases.ScheduleRef{Site: s.code, From: poDay(s, -1), To: poDay(s, 27)}
 }
 
-func poBuild(sp poSpec) *poEnv {
+func poBuild(sp poSpec) *poEnv { //nolint:gocognit,cyclop // the model reads straight down, one branch for each rule of the ADR; splitting it would hide the order it is checked against
 	ctx := context.Background()
 	s := memory.NewStore()
 	clk := memory.NewFixedClock(time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC))
@@ -330,7 +330,7 @@ type poGap struct {
 	missing int
 }
 
-func poGaps(e *poEnv, sp poSpec) []poGap {
+func poGaps(e *poEnv, sp poSpec) []poGap { //nolint:gocognit // the model reads straight down, one branch for each rule of the ADR; splitting it would hide the order it is checked against
 	var out []poGap
 	for _, sh := range e.shifts[sp.site] {
 		if sh.def < 2 {
@@ -409,7 +409,7 @@ type poLeft struct {
 }
 
 // poReference is the greedy of the ADR run through the roster's REAL use case on env c.
-func poReference(c *poEnv, sp poSpec) ([]poWant, []poLeft) {
+func poReference(c *poEnv, sp poSpec) ([]poWant, []poLeft) { //nolint:gocognit,cyclop // the model reads straight down, one branch for each rule of the ADR; splitting it would hide the order it is checked against
 	ctx := context.Background()
 	site := poSites[sp.site]
 	lo, hi := poDay(site, sp.lo), poDay(site, sp.hi)
@@ -579,7 +579,7 @@ func poReference(c *poEnv, sp poSpec) ([]poWant, []poLeft) {
 var poStats struct{ seqs, proposed, unfilled, both, dstShift, nonEmpty, truncated, cutEqual atomic.Int64 }
 var poReasons sync.Map
 
-func poOne(seed int64) (failure string) {
+func poOne(seed int64) (failure string) { //nolint:gocognit,cyclop // the model reads straight down, one branch for each rule of the ADR; splitting it would hide the order it is checked against
 	defer func() {
 		if r := recover(); r != nil {
 			failure = fmt.Sprintf("seed %d: PANIC %v", seed, r)
@@ -663,7 +663,7 @@ func poOne(seed int64) (failure string) {
 	return ""
 }
 
-func TestTheProposalIsTheReferenceGreedyOverRandomStates(t *testing.T) {
+func TestTheProposalIsTheReferenceGreedyOverRandomStates(t *testing.T) { //nolint:gocognit // the model reads straight down, one branch for each rule of the ADR; splitting it would hide the order it is checked against
 	seqs, workers := oracleSequences, 4
 	if s := os.Getenv("PROPOSAL_ORACLE_SEQS"); s != "" {
 		seqs, _ = strconv.Atoi(s)

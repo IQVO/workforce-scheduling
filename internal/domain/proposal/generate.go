@@ -183,83 +183,115 @@ func unique(in []shared.AssociateId) []shared.AssociateId {
 	return out
 }
 
+// gapRun is the filling of one gap: what is still missing, how many associates the roster found qualified, and what it refused
+// the others for.
+type gapRun struct {
+	gap       Gap
+	shift     schedule.ShiftFact
+	missing   int
+	qualified int
+	seen      refusals
+}
+
+// left records what is left of the gap, for the reason.
+func (r *gapRun) left(out *Output, reason Reason) {
+	out.Unfilled = append(out.Unfilled, Unfilled{Shift: r.gap.Shift, Path: r.gap.Path, Missing: r.missing, Reason: reason})
+}
+
+// closedBefore is the reason a gap is not even tried, when there is one: the schedule is full, the work ran out on an earlier
+// gap, or the shift is not one the roster can schedule.
+func (g *generator) closedBefore(usable bool) (Reason, bool) {
+	switch {
+	case g.full:
+		return ReasonScheduleFull, true
+	case g.exhausted:
+		return ReasonSearchLimitReached, true
+	case !usable:
+		return ReasonShiftNotSchedulable, true
+	}
+	return "", false
+}
+
 // fill puts associates on one gap, the best first, and records what is left of it. An answer of the roster that is none of
 // the refusals of a rule is a defect, not a reason, and is returned.
 func (g *generator) fill(ctx context.Context, gap Gap, out *Output) error {
 	shift, known := g.in.Facts.Shifts[gap.Shift]
-	switch {
-	case g.full:
-		out.Unfilled = append(out.Unfilled, Unfilled{Shift: gap.Shift, Path: gap.Path, Missing: gap.Missing, Reason: ReasonScheduleFull})
-		return nil
-	case g.exhausted:
-		out.Unfilled = append(out.Unfilled, Unfilled{Shift: gap.Shift, Path: gap.Path, Missing: gap.Missing, Reason: ReasonSearchLimitReached})
-		return nil
-	case !known || shift.Cancelled:
-		out.Unfilled = append(out.Unfilled, Unfilled{Shift: gap.Shift, Path: gap.Path, Missing: gap.Missing, Reason: ReasonShiftNotSchedulable})
+	run := &gapRun{gap: gap, shift: shift, missing: gap.Missing}
+	if reason, closed := g.closedBefore(known && !shift.Cancelled); closed {
+		run.left(out, reason)
 		return nil
 	}
-	left := func(reason Reason, missing int) {
-		out.Unfilled = append(out.Unfilled, Unfilled{Shift: gap.Shift, Path: gap.Path, Missing: missing, Reason: reason})
-	}
-	var seen refusals
-	missing, qualified := gap.Missing, 0
 	for _, who := range g.load.ordered(g.cands, shift.Date) {
-		if missing == 0 {
+		if run.missing == 0 {
 			break
 		}
-		visit := g.entries + 1
-		if g.evaluations >= g.budget || g.visited+visit > g.maxWork {
-			g.exhausted, out.Truncated = true, true
-			left(ReasonSearchLimitReached, missing)
-			return nil
-		}
-		if g.evaluations%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		if g.in.CandidatesCut && g.mayComeAfterOneLeftOut(who) {
-			out.Truncated = true // the uncut greedy may have tried one left out before this one
-		}
-		g.evaluations++
-		g.visited += visit
-		err := g.work.Assign(schedule.Assignment{Associate: who, Shift: gap.Shift, IntendedPath: gap.Path}, g.in.Facts, g.in.Now)
-		if err == nil {
-			g.load.add(who, shift)
-			g.entries++
-			out.Proposed = append(out.Proposed, Proposed{Associate: who, Shift: gap.Shift, Path: gap.Path, Date: shift.Date, Start: shift.Window.Start.UTC(), End: shift.Window.End.UTC()})
-			missing--
-			qualified++
-			continue
-		}
-		verdict, kind, rule := judge(err)
-		if errors.Is(err, schedule.ErrAlreadyAssigned) && g.notQualified(who, gap) {
-			kind = notQualified // on the shift, but not qualified that day: the roster answers this first, the qualification is the reason
-		}
-		switch verdict {
-		case verdictFull:
-			g.full = true
-			left(ReasonScheduleFull, missing)
-			return nil
-		case verdictShift:
-			left(ReasonShiftNotSchedulable, missing)
-			return nil
-		case verdictUnknown:
-			return fmt.Errorf("%w: %w", ErrUnclassifiedRefusal, err)
-		}
-		if kind != notQualified {
-			qualified++
-			seen.add(kind, rule)
+		if done, err := g.try(ctx, who, run, out); done {
+			return err
 		}
 	}
-	if missing > 0 {
+	if run.missing > 0 {
 		if g.in.CandidatesCut {
 			out.Truncated = true // every kept associate was tried and the gap is open: the ones left out would have been tried next
 		}
-		reason, rule := g.reasonFor(qualified, &seen)
-		out.Unfilled = append(out.Unfilled, Unfilled{Shift: gap.Shift, Path: gap.Path, Missing: missing, Reason: reason, Rule: rule})
+		reason, rule := g.reasonFor(run.qualified, &run.seen)
+		out.Unfilled = append(out.Unfilled, Unfilled{Shift: gap.Shift, Path: gap.Path, Missing: run.missing, Reason: reason, Rule: rule})
 	}
 	return nil
+}
+
+// try asks the roster to take one associate on the gap. It reports done when nothing more can be tried for the gap (the work ran
+// out, the schedule is full, the shift is not schedulable, the context ended or the roster said what a proposal was not taught).
+func (g *generator) try(ctx context.Context, who shared.AssociateId, run *gapRun, out *Output) (done bool, err error) {
+	visit := g.entries + 1
+	if g.evaluations >= g.budget || g.visited+visit > g.maxWork {
+		g.exhausted, out.Truncated = true, true
+		run.left(out, ReasonSearchLimitReached)
+		return true, nil
+	}
+	if g.evaluations%checkEvery == 0 {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+	}
+	if g.in.CandidatesCut && g.mayComeAfterOneLeftOut(who) {
+		out.Truncated = true // the uncut greedy may have tried one left out before this one
+	}
+	g.evaluations++
+	g.visited += visit
+	err = g.work.Assign(schedule.Assignment{Associate: who, Shift: run.gap.Shift, IntendedPath: run.gap.Path}, g.in.Facts, g.in.Now)
+	if err == nil {
+		g.load.add(who, run.shift)
+		g.entries++
+		out.Proposed = append(out.Proposed, Proposed{Associate: who, Shift: run.gap.Shift, Path: run.gap.Path, Date: run.shift.Date, Start: run.shift.Window.Start.UTC(), End: run.shift.Window.End.UTC()})
+		run.missing--
+		run.qualified++
+		return false, nil
+	}
+	return g.refused(who, err, run, out)
+}
+
+// refused counts what the roster said about an associate it would not take.
+func (g *generator) refused(who shared.AssociateId, err error, run *gapRun, out *Output) (done bool, failed error) {
+	verdict, kind, rule := judge(err)
+	if errors.Is(err, schedule.ErrAlreadyAssigned) && g.notQualified(who, run.gap) {
+		kind = notQualified // on the shift, but not qualified that day: the roster answers this first, the qualification is the reason
+	}
+	switch verdict {
+	case verdictFull:
+		g.full = true
+		run.left(out, ReasonScheduleFull)
+		return true, nil
+	case verdictShift:
+		run.left(out, ReasonShiftNotSchedulable)
+		return true, nil
+	case verdictUnknown:
+		return true, fmt.Errorf("%w: %w", ErrUnclassifiedRefusal, err)
+	}
+	if kind != notQualified {
+		run.qualified++
+		run.seen.add(kind, rule)
+	}
+	return false, nil
 }
 
 // mayComeAfterOneLeftOut is whether an associate left out by the cut could rank ahead of the associate: one with fewer minutes

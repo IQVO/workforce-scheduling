@@ -76,21 +76,28 @@ func errNames(t *testing.T, dir string) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, decl := range file.Decls {
-			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				for _, n := range spec.(*ast.ValueSpec).Names {
-					if strings.HasPrefix(n.Name, "Err") && n.IsExported() {
-						names = append(names, n.Name)
-					}
+		names = append(names, errVars(file)...)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// errVars is the exported Err* variables a file declares.
+func errVars(file *ast.File) []string {
+	var names []string
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			for _, n := range spec.(*ast.ValueSpec).Names {
+				if strings.HasPrefix(n.Name, "Err") && n.IsExported() {
+					names = append(names, n.Name)
 				}
 			}
 		}
 	}
-	slices.Sort(names)
 	return names
 }
 

@@ -96,7 +96,7 @@ type pvSpec struct {
 
 func pvDay(s pvSite, off int) string { return s.dst.AddDate(0, 0, off).Format("2006-01-02") }
 
-func pvDraw(rng *rand.Rand) pvSpec {
+func pvDraw(rng *rand.Rand) pvSpec { //nolint:gocognit,cyclop // a random state is built by one draw for each rule of the roster; splitting it would hide the sequence the seed fixes
 	var sp pvSpec
 	for i := range sp.homes {
 		sp.homes[i] = rng.Intn(3)
@@ -212,7 +212,7 @@ func pvPostgres(t *testing.T) *pvEnv {
 	return &pvEnv{clock: clk, cal: uc.Calendar, svc: uc.Schedules, off: uc.TimeOff, rec: uc.RecordLabour, profiles: uc.Profiles, rules: uc.Rules, prop: uc.Proposals}
 }
 
-func pvBuild(e *pvEnv, sp pvSpec, noBlock bool) {
+func pvBuild(e *pvEnv, sp pvSpec, noBlock bool) { //nolint:gocognit,cyclop // a random state is built by one draw for each rule of the roster; splitting it would hide the sequence the seed fixes
 	ctx := context.Background()
 	for si, site := range pvSites {
 		if sp.policy[si][3] == 1 {

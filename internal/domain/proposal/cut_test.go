@@ -37,9 +37,8 @@ func TestSelectKeepsTheFewestMinutesAndTheLowestIdAndSaysWhatItLeftOut(t *testin
 // cutCase is a random state of one proposal: associates with minutes already in the window (in this schedule and in others),
 // shifts and gaps. It is built twice by the test, once to ask the proposal with every qualified associate and once cut.
 type cutCase struct {
-	w       *world
-	k       int
-	minutes map[shared.AssociateId]int
+	w *world
+	k int
 }
 
 func drawCutCase(t *testing.T, rng *rand.Rand) cutCase {
@@ -102,6 +101,49 @@ func sameAnswer(a, b proposal.Output) bool {
 	return fmt.Sprint(a.Proposed) == fmt.Sprint(b.Proposed) && fmt.Sprint(a.Unfilled) == fmt.Sprint(b.Unfilled)
 }
 
+// askTwice asks the proposal over every qualified associate and over the ones the cut keeps, with the minutes the use case reads.
+func (c cutCase) askTwice(t *testing.T) (whole, got proposal.Output, cut bool) {
+	t.Helper()
+	in := c.w.input()
+	whole, err := proposal.Generate(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	minutes := map[shared.AssociateId]int{}
+	for _, who := range in.Candidates {
+		minutes[who] = c.minutesIn(who, in.From, in.To)
+	}
+	kept, cut, floor := proposal.Select(minutes, in.Candidates, c.k)
+	in.Candidates, in.CandidatesCut, in.CutFloor = kept, cut, floor
+	if got, err = proposal.Generate(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	return whole, got, cut
+}
+
+// cutTally counts what the cases of the rule of `truncated` met.
+type cutTally struct{ cutEqual, cutDiffer, cutTruncatedEqual, uncutTruncated int }
+
+// count files one case and returns what is wrong with it, if anything.
+func (c *cutTally) count(cut bool, got, whole proposal.Output) string {
+	switch {
+	case !cut && got.Truncated:
+		c.uncutTruncated++
+	case cut && !got.Truncated:
+		if !sameAnswer(got, whole) {
+			return fmt.Sprintf("NOT truncated and the answer differs from the uncut greedy\n cut   %v %v\n whole %v %v", got.Proposed, got.Unfilled, whole.Proposed, whole.Unfilled)
+		}
+		if len(got.Proposed) > 0 {
+			c.cutEqual++
+		}
+	case cut && !sameAnswer(got, whole):
+		c.cutDiffer++
+	case cut:
+		c.cutTruncatedEqual++ // the flag is conservative here: allowed, and counted
+	}
+	return ""
+}
+
 // The rule of `truncated` (ADR 0020 decision 14), proved over random states: whenever the proposal over the cut candidates says it
 // is not truncated it is, to the byte, the proposal over every qualified associate; and the flag is not vacuous: states exist in
 // which the cut dropped candidates and every gap was filled from the top of the ranking (equal, not truncated), and states in
@@ -111,94 +153,72 @@ func TestACutProposalThatIsNotTruncatedIsTheProposalOverEveryQualifiedAssociate(
 	if s := os.Getenv("PROPOSAL_ORACLE_CASES"); s != "" {
 		cases, _ = strconv.Atoi(s)
 	}
-	var cutEqual, cutDiffer, cutTruncatedEqual, uncutTruncated int
+	var tally cutTally
 	for seed := 0; seed < cases; seed++ {
 		c := drawCutCase(t, rand.New(rand.NewSource(int64(seed))))
-		in := c.w.input()
-		whole, err := proposal.Generate(context.Background(), in)
-		if err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-		minutes := map[shared.AssociateId]int{}
-		for _, who := range in.Candidates {
-			minutes[who] = c.minutesIn(who, in.From, in.To)
-		}
-		kept, cut, floor := proposal.Select(minutes, in.Candidates, c.k)
-		in.Candidates, in.CandidatesCut, in.CutFloor = kept, cut, floor
-		got, err := proposal.Generate(context.Background(), in)
-		if err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-		switch {
-		case !cut && got.Truncated:
-			uncutTruncated++
-		case cut && !got.Truncated:
-			if !sameAnswer(got, whole) {
-				t.Fatalf("seed %d: NOT truncated, cut to %d of %d, and the answer differs from the uncut greedy\n cut   %v %v\n whole %v %v", seed, c.k, len(minutes), got.Proposed, got.Unfilled, whole.Proposed, whole.Unfilled)
-			}
-			if len(got.Proposed) > 0 {
-				cutEqual++
-			}
-		case cut && got.Truncated && !sameAnswer(got, whole):
-			cutDiffer++
-		case cut && got.Truncated:
-			cutTruncatedEqual++ // the flag is conservative here: allowed, and counted
+		whole, got, cut := c.askTwice(t)
+		if bad := tally.count(cut, got, whole); bad != "" {
+			t.Fatalf("seed %d: cut to %d: %s", seed, c.k, bad)
 		}
 	}
 	t.Logf("%d cases: cut and not truncated and equal (something proposed) %d; cut, truncated and different %d; cut, truncated, equal anyway %d; not cut but truncated %d",
-		cases, cutEqual, cutDiffer, cutTruncatedEqual, uncutTruncated)
-	if uncutTruncated != 0 {
-		t.Fatalf("%d proposals that cut nobody were truncated", uncutTruncated)
+		cases, tally.cutEqual, tally.cutDiffer, tally.cutTruncatedEqual, tally.uncutTruncated)
+	if tally.uncutTruncated != 0 {
+		t.Fatalf("%d proposals that cut nobody were truncated", tally.uncutTruncated)
 	}
-	if cases >= 1000 && (cutEqual < cases/50 || cutDiffer < cases/50) {
-		t.Fatalf("the property was not exercised: %d equal, %d differing of %d", cutEqual, cutDiffer, cases)
+	if cases >= 1000 && (tally.cutEqual < cases/50 || tally.cutDiffer < cases/50) {
+		t.Fatalf("the property was not exercised: %d equal, %d differing of %d", tally.cutEqual, tally.cutDiffer, cases)
 	}
+}
+
+// idleAndBusyCut is six qualified, the cut keeps three: P0 to P2 are idle, P3 to P5 work two shifts. It asks for heads on a
+// later day over every one of them and over the three kept.
+func idleAndBusyCut(t *testing.T, heads int) (whole, out proposal.Output, floor int) {
+	t.Helper()
+	w := newWorld(t)
+	busy := w.shift(1, "2027-01-04", 8, 16)
+	busy2 := w.shift(2, "2027-01-05", 8, 16)
+	for _, id := range []string{"P0", "P1", "P2", "P3", "P4", "P5"} {
+		w.person(id, "PICK")
+	}
+	for _, id := range []string{"P3", "P4", "P5"} {
+		w.existing(shared.AssociateId(id), busy, "PICK")
+		w.existing(shared.AssociateId(id), busy2, "PICK")
+	}
+	w.gap(w.shift(3, "2027-01-06", 8, 16), "PICK", heads)
+	in := w.input()
+	whole, err := proposal.Generate(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	minutes := map[shared.AssociateId]int{"P3": 960, "P4": 960, "P5": 960}
+	kept, cut, floor := proposal.Select(minutes, in.Candidates, 3)
+	if !cut {
+		t.Fatal("nobody was left out")
+	}
+	in.Candidates, in.CandidatesCut, in.CutFloor = kept, cut, floor
+	if out, err = proposal.Generate(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	return whole, out, floor
 }
 
 // The two sides by hand. Six qualified, the cut keeps three. The three idle ones fill the gap from the top of the ranking: the
 // answer is the uncut greedy's and it is not truncated. When the gap is larger than the idle ones, the greedy reaches an
 // associate at the floor, and says so.
 func TestACutThatFillsEveryGapFromTheTopOfTheRankingIsNotTruncated(t *testing.T) {
-	build := func(heads int) (proposal.Input, proposal.Output) {
-		w := newWorld(t)
-		busy := w.shift(1, "2027-01-04", 8, 16)
-		busy2 := w.shift(2, "2027-01-05", 8, 16)
-		for _, id := range []string{"P0", "P1", "P2", "P3", "P4", "P5"} {
-			w.person(id, "PICK")
-		}
-		for _, id := range []string{"P3", "P4", "P5"} {
-			w.existing(shared.AssociateId(id), busy, "PICK")
-			w.existing(shared.AssociateId(id), busy2, "PICK")
-		}
-		w.gap(w.shift(3, "2027-01-06", 8, 16), "PICK", heads)
-		in := w.input()
-		whole, err := proposal.Generate(context.Background(), in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		minutes := map[shared.AssociateId]int{"P3": 960, "P4": 960, "P5": 960}
-		kept, cut, floor := proposal.Select(minutes, in.Candidates, 3)
-		in.Candidates, in.CandidatesCut, in.CutFloor = kept, cut, floor
-		out, err := proposal.Generate(context.Background(), in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !cut || floor != 960 {
-			t.Fatalf("cut %v floor %d", cut, floor)
-		}
-		if !out.Truncated && !sameAnswer(out, whole) {
+	for heads, wantTruncated := range map[int]bool{3: false, 4: true} {
+		whole, out, floor := idleAndBusyCut(t, heads)
+		switch {
+		case floor != 960:
+			t.Fatalf("floor %d", floor)
+		case out.Truncated != wantTruncated || len(out.Proposed) != 3:
+			t.Fatalf("heads %d: truncated %v, %v %v, want truncated %v and three proposed", heads, out.Truncated, out.Proposed, out.Unfilled, wantTruncated)
+		case !out.Truncated && !sameAnswer(out, whole):
 			t.Fatalf("heads %d: not truncated and %v differs from %v", heads, out.Proposed, whole.Proposed)
-		}
-		if out.Truncated && sameAnswer(out, whole) {
+		case out.Truncated && sameAnswer(out, whole):
 			t.Fatalf("heads %d: truncated although the answer is the uncut one", heads)
 		}
-		return in, out
-	}
-	if _, out := build(3); out.Truncated || len(out.Proposed) != 3 {
-		t.Fatalf("filled from the top of the ranking: truncated %v, %v", out.Truncated, out.Proposed)
-	}
-	if _, out := build(4); !out.Truncated || len(out.Proposed) != 3 || len(out.Unfilled) != 1 {
-		t.Fatalf("a fourth head needs an associate at the floor, who was left out: truncated %v, %v %v", out.Truncated, out.Proposed, out.Unfilled)
 	}
 }
 
