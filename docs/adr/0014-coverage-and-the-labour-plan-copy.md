@@ -28,6 +28,10 @@ No REST or MCP call goes to warehouse-planning: its facts arrive as events and n
    `internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml` and registered in `contracts/pinned.json`; the
    `pinned-contracts` job fails when it drifts from the producer's `develop`. The contract test reads the producer's own
    examples from the pin and drives them through the real decoder, so a producer change that breaks this reader fails here.
+   Changed because warehouse-planning merged its ADR 0031 (2026-12-26): the pin was refreshed and `PathProjectionUpdated`,
+   `CutoffAtRisk` and `CutoffRiskCleared` now share the topic. They are additive; `LabourPlanCommitted` is byte for byte what
+   it was, and every other message of the topic is named as deliberately ignored in the contract test, with the producer's
+   examples run through the real consumer (committed past, nothing stored, no dead letter).
 4. **The consumed event is declared in this service's AsyncAPI, tagged `consumed`.** `LabourPlanCommitted` sits on a channel of
    its own (`warehouse.warehouse-planning.events`) with a `receive` operation and the same tag, the producer's `type`,
    `source` and `dataschema` as constants, and only the data fields the consumer reads (a field the producer may omit is not
