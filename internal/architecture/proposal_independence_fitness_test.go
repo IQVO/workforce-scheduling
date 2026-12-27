@@ -22,8 +22,6 @@ import (
 // package knows it, nothing it reads or says is a wage, a cost, a score or what a person did (ADR 0001, invariant 4), and nothing
 // of its adapter or its use case writes, locks or raises an event.
 
-const proposalDomain = "internal/domain/proposal"
-
 // The domain packages that do not know the proposal: no one of them imports it.
 func TestNoDomainPackageImportsTheProposal(t *testing.T) {
 	moduleInfo := configuration.Load(modulePath)

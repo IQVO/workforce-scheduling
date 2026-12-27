@@ -126,33 +126,26 @@ var routes = []route{
 	{"revokeQualification", http.MethodPost, "/work-profiles/{associate_id}/qualification-revocations", func(s *Server) http.HandlerFunc { return s.handleRevokeQualification }, true},
 }
 
+// requireServices panics, as a router does that has no store, when a service the routes call is missing: a nil service is a
+// wiring defect that would otherwise be a panic in the first request.
+func (s *Server) requireServices() {
+	for _, need := range []struct {
+		present bool
+		what    string
+	}{
+		{s.Profiles != nil, "work profile"}, {s.Rules != nil, "work rules"}, {s.Schedules != nil, "work schedule"}, {s.TimeOff != nil, "time off"},
+		{s.Flex != nil, "flex offer"}, {s.Coverage != nil, "coverage"}, {s.Adherence != nil, "adherence"}, {s.Proposals != nil, "proposal"},
+	} {
+		if !need.present {
+			panic("http: the router needs the " + need.what + " service")
+		}
+	}
+}
+
 // NewRouter builds the chi router for every route of apis/openapi.yaml.
 func NewRouter(s *Server) http.Handler {
 	keyed := s.keyed() // first: a router without a store refuses to build
-	if s.Profiles == nil {
-		panic("http: the router needs the work profile service")
-	}
-	if s.Rules == nil {
-		panic("http: the router needs the work rules service")
-	}
-	if s.Schedules == nil {
-		panic("http: the router needs the work schedule service")
-	}
-	if s.TimeOff == nil {
-		panic("http: the router needs the time off service")
-	}
-	if s.Flex == nil {
-		panic("http: the router needs the flex offer service")
-	}
-	if s.Coverage == nil {
-		panic("http: the router needs the coverage service")
-	}
-	if s.Adherence == nil {
-		panic("http: the router needs the adherence service")
-	}
-	if s.Proposals == nil {
-		panic("http: the router needs the proposal service")
-	}
+	s.requireServices()
 	r := chi.NewRouter()
 	name := s.ServiceName
 	if name == "" {

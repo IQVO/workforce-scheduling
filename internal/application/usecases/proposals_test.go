@@ -32,6 +32,14 @@ func TestAProposalFillsTheGapWithQualifiedAssociatesAndTheRosterTakesEveryOne(t 
 	if p.ShiftDate != "2026-12-28" || p.ShiftStart != "2026-12-28T08:00:00Z" || p.ShiftEnd != "2026-12-28T16:00:00Z" {
 		t.Fatalf("%+v", p)
 	}
+}
+
+func TestAProposalChangesNothingAndTheRosterThenTakesEveryAssignmentOfIt(t *testing.T) {
+	e, sh := ready(t)
+	e.qualify("A1", "PICK", "2026-01-01", "")
+	e.qualify("A2", "PICK", "2026-01-01", "")
+	e.plan(sh["mon"], "PICK", 2)
+	v := e.propose(monTue)
 	before := e.fingerprint()
 	e.propose(monTue)
 	if e.fingerprint() != before {

@@ -76,6 +76,18 @@ func drawScenario(rt *rapid.T) scenario {
 		}
 		sc.people = append(sc.people, p)
 	}
+	sc.drawShiftsAndPlans(rt)
+	if rapid.Bool().Draw(rt, "policy") {
+		sc.policy = &policySpec{rest: rapid.SampledFrom([]int{0, 300, 660}).Draw(rt, "rest"), weekly: rapid.SampledFrom([]int{1200, 1800, 2400}).Draw(rt, "weekly"), days: rapid.SampledFrom([]int{2, 3, 5}).Draw(rt, "days")}
+	}
+	if len(sc.people) > 0 {
+		sc.drawWhatIsInTheWay(rt)
+	}
+	sc.publish = rapid.Bool().Draw(rt, "publish")
+	return sc
+}
+
+func (sc *scenario) drawShiftsAndPlans(rt *rapid.T) {
 	for i := 0; i < rapid.IntRange(1, 7).Draw(rt, "shifts"); i++ {
 		start := rapid.SampledFrom([]int{0, 5, 6, 8, 14, 20, 22}).Draw(rt, "start")
 		length := rapid.SampledFrom([]int{4, 6, 8, 10}).Draw(rt, "length")
@@ -88,22 +100,19 @@ func drawScenario(rt *rapid.T) scenario {
 			}
 		}
 	}
-	if rapid.Bool().Draw(rt, "policy") {
-		sc.policy = &policySpec{rest: rapid.SampledFrom([]int{0, 300, 660}).Draw(rt, "rest"), weekly: rapid.SampledFrom([]int{1200, 1800, 2400}).Draw(rt, "weekly"), days: rapid.SampledFrom([]int{2, 3, 5}).Draw(rt, "days")}
+}
+
+// drawWhatIsInTheWay draws the assignments the roster holds already, the time off and the windows nobody can work.
+func (sc *scenario) drawWhatIsInTheWay(rt *rapid.T) {
+	for i := 0; i < rapid.IntRange(0, 8).Draw(rt, "existing"); i++ {
+		sc.existing = append(sc.existing, assignSpec{person: rapid.IntRange(0, len(sc.people)-1).Draw(rt, "who"), shift: rapid.IntRange(0, len(sc.shifts)-1).Draw(rt, "on"), path: rapid.SampledFrom(append([]string{""}, propPaths...)).Draw(rt, "as")})
 	}
-	if len(sc.people) > 0 {
-		for i := 0; i < rapid.IntRange(0, 8).Draw(rt, "existing"); i++ {
-			sc.existing = append(sc.existing, assignSpec{person: rapid.IntRange(0, len(sc.people)-1).Draw(rt, "who"), shift: rapid.IntRange(0, len(sc.shifts)-1).Draw(rt, "on"), path: rapid.SampledFrom(append([]string{""}, propPaths...)).Draw(rt, "as")})
-		}
-		for i := 0; i < rapid.IntRange(0, 3).Draw(rt, "off"); i++ {
-			sc.timeOff = append(sc.timeOff, offSpec{person: rapid.IntRange(0, len(sc.people)-1).Draw(rt, "off who"), day: rapid.IntRange(0, 6).Draw(rt, "off day")})
-		}
-		for i := 0; i < rapid.IntRange(0, 2).Draw(rt, "blocked"); i++ {
-			sc.blocked = append(sc.blocked, blockSpec{person: rapid.IntRange(0, len(sc.people)-1).Draw(rt, "blocked who"), shift: rapid.IntRange(0, len(sc.shifts)-1).Draw(rt, "blocked on")})
-		}
+	for i := 0; i < rapid.IntRange(0, 3).Draw(rt, "off"); i++ {
+		sc.timeOff = append(sc.timeOff, offSpec{person: rapid.IntRange(0, len(sc.people)-1).Draw(rt, "off who"), day: rapid.IntRange(0, 6).Draw(rt, "off day")})
 	}
-	sc.publish = rapid.Bool().Draw(rt, "publish")
-	return sc
+	for i := 0; i < rapid.IntRange(0, 2).Draw(rt, "blocked"); i++ {
+		sc.blocked = append(sc.blocked, blockSpec{person: rapid.IntRange(0, len(sc.people)-1).Draw(rt, "blocked who"), shift: rapid.IntRange(0, len(sc.shifts)-1).Draw(rt, "blocked on")})
+	}
 }
 
 // build makes the state of the scenario through the use cases, ignoring what the roster refuses: the refusals are part of the
@@ -189,43 +198,7 @@ func TestPropEveryProposedAssignmentIsAcceptedByTheRosterAndTheGapsLeftAreTheOne
 	var met seen
 	reasons := map[string]bool{}
 	rapid.Check(t, func(rt *rapid.T) {
-		sc := drawScenario(rt)
-		asked, shifts := sc.build(t)
-		copyOf, _ := sc.build(t)
-		before := asked.fingerprint()
-		if before != copyOf.fingerprint() {
-			rt.Fatal("the same scenario built two states")
-		}
-		gaps := openGaps(asked, shifts)
-		v, err := asked.proposer(nil).Propose(context.Background(), propWeek)
-		if err != nil {
-			rt.Fatalf("%v", err)
-		}
-		if again, err := asked.proposer(nil).Propose(context.Background(), propWeek); err != nil || fmt.Sprint(again) != fmt.Sprint(v) {
-			rt.Fatalf("the same question twice: %v\n%+v\n%+v", err, v, again)
-		}
-		if asked.fingerprint() != before {
-			rt.Fatal("a proposal changed the state")
-		}
-		per := map[string]int{}
-		for _, p := range v.Proposed {
-			k := p.ScheduledShiftId + "/" + p.IntendedPath
-			if per[k]++; per[k] > gaps[k] {
-				rt.Fatalf("%s: %d heads proposed for a gap of %d", k, per[k], gaps[k])
-			}
-		}
-		for _, p := range v.Proposed {
-			if _, err := copyOf.assign(ref, p.AssociateId, p.ScheduledShiftId, p.IntendedPath); err != nil {
-				rt.Fatalf("the roster refuses the proposed %+v: %v\n%+v", p, err, v)
-			}
-		}
-		if v.Truncated {
-			rt.Fatal("a small scenario was truncated")
-		}
-		after := openGaps(copyOf, shifts)
-		if fmt.Sprint(after) != fmt.Sprint(unfilledOf(v)) {
-			rt.Fatalf("after applying, the coverage lacks %v; the proposal left %v\n%+v", after, unfilledOf(v), v)
-		}
+		v := checkOneProposal(rt, drawScenario(rt), t)
 		met.proposed += len(v.Proposed)
 		met.unfilled += len(v.Unfilled)
 		if len(v.Proposed) > 0 && len(v.Unfilled) > 0 {
@@ -239,6 +212,47 @@ func TestPropEveryProposedAssignmentIsAcceptedByTheRosterAndTheGapsLeftAreTheOne
 	if met.proposed == 0 || met.unfilled == 0 || met.partly == 0 || len(reasons) < 3 {
 		t.Fatalf("the property was not exercised: %+v, reasons %v", met, reasons)
 	}
+}
+
+// checkOneProposal builds the scenario twice, asks for the proposal on one, applies it to the other through the roster's own
+// use case and holds every claim of the property against what came back.
+func checkOneProposal(rt *rapid.T, sc scenario, t *testing.T) views.ProposalView {
+	asked, shifts := sc.build(t)
+	copyOf, _ := sc.build(t)
+	before := asked.fingerprint()
+	if before != copyOf.fingerprint() {
+		rt.Fatal("the same scenario built two states")
+	}
+	gaps := openGaps(asked, shifts)
+	v, err := asked.proposer(nil).Propose(context.Background(), propWeek)
+	if err != nil {
+		rt.Fatalf("%v", err)
+	}
+	if again, err := asked.proposer(nil).Propose(context.Background(), propWeek); err != nil || fmt.Sprint(again) != fmt.Sprint(v) {
+		rt.Fatalf("the same question twice: %v\n%+v\n%+v", err, v, again)
+	}
+	if asked.fingerprint() != before {
+		rt.Fatal("a proposal changed the state")
+	}
+	per := map[string]int{}
+	for _, p := range v.Proposed {
+		k := p.ScheduledShiftId + "/" + p.IntendedPath
+		if per[k]++; per[k] > gaps[k] {
+			rt.Fatalf("%s: %d heads proposed for a gap of %d", k, per[k], gaps[k])
+		}
+	}
+	for _, p := range v.Proposed {
+		if _, err := copyOf.assign(ref, p.AssociateId, p.ScheduledShiftId, p.IntendedPath); err != nil {
+			rt.Fatalf("the roster refuses the proposed %+v: %v\n%+v", p, err, v)
+		}
+	}
+	if v.Truncated {
+		rt.Fatal("a small scenario was truncated")
+	}
+	if after := openGaps(copyOf, shifts); fmt.Sprint(after) != fmt.Sprint(unfilledOf(v)) {
+		rt.Fatalf("after applying, the coverage lacks %v; the proposal left %v\n%+v", after, unfilledOf(v), v)
+	}
+	return v
 }
 
 func coverageKey(shift, path string) coverage.Key {

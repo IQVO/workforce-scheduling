@@ -33,33 +33,41 @@ func proposalFixture(t *testing.T) (*fixture, string) {
 
 const mondayBody = `{"from":"2026-12-28","to":"2026-12-29"}`
 
-func TestAProposalAnswersTheAssignmentsAndTheRosterTakesEachOneAsItIs(t *testing.T) {
+// wantMembers fails for each member of want that the object does not hold with that value.
+func wantMembers(t *testing.T, what string, got map[string]any, want map[string]any) {
+	t.Helper()
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s is %v, want %v (%v)", what, k, got[k], v, got)
+		}
+	}
+}
+
+func TestAProposalAnswersTheAssignmentsAndTheScheduleItWasReadFrom(t *testing.T) {
 	f, shift := proposalFixture(t)
 	a := f.propose(mondayBody)
 	if a.status != 200 || a.header.Get("Content-Type") != "application/json" || a.header.Get("Idempotency-Replayed") != "" {
 		t.Fatalf("%d %v %s", a.status, a.header, a.body)
 	}
 	body := a.json(t)
-	if body["site"] != "WH1" || body["from"] != "2026-12-28" || body["to"] != "2026-12-29" || body["truncated"] != false {
-		t.Fatalf("%v", body)
-	}
-	sched := body["schedule"].(map[string]any)
-	if sched["from"] != "2026-12-21" || sched["to"] != "2027-01-17" || sched["status"] != "DRAFT" || sched["version"] != float64(1) {
-		t.Fatalf("%v", sched)
-	}
+	wantMembers(t, "the proposal", body, map[string]any{"site": "WH1", "from": "2026-12-28", "to": "2026-12-29", "truncated": false})
+	wantMembers(t, "the schedule", body["schedule"].(map[string]any), map[string]any{"from": "2026-12-21", "to": "2027-01-17", "status": "DRAFT", "version": float64(1)})
 	proposed := body["proposed"].([]any)
 	if len(proposed) != 2 || len(body["unfilled"].([]any)) != 0 {
 		t.Fatalf("%v", body)
 	}
-	first := proposed[0].(map[string]any)
-	if first["associate_id"] != "EMP-1042" || first["scheduled_shift_id"] != shift || first["intended_path"] != "PICK" || first["shift_date"] != "2026-12-28" ||
-		first["shift_start"] != "2026-12-28T06:00:00Z" || first["shift_end"] != "2026-12-28T14:00:00Z" {
-		t.Fatalf("%v", first)
-	}
+	wantMembers(t, "the first assignment", proposed[0].(map[string]any), map[string]any{
+		"associate_id": "EMP-1042", "scheduled_shift_id": shift, "intended_path": "PICK", "shift_date": "2026-12-28",
+		"shift_start": "2026-12-28T06:00:00Z", "shift_end": "2026-12-28T14:00:00Z",
+	})
 	if again := f.propose(mondayBody); string(again.body) != string(a.body) {
 		t.Fatalf("the same question, the same bytes:\n%s\n%s", a.body, again.body)
 	}
-	for _, p := range proposed {
+}
+
+func TestTheRosterTakesEveryProposedAssignmentAsItIsAndThenNothingIsLeftToPropose(t *testing.T) {
+	f, _ := proposalFixture(t)
+	for _, p := range f.propose(mondayBody).json(t)["proposed"].([]any) {
 		m := p.(map[string]any)
 		if r := f.assign(m["associate_id"].(string), m["scheduled_shift_id"].(string), m["intended_path"].(string)); r.status != 201 {
 			t.Fatalf("the roster refuses %v: %d %s", m, r.status, r.body)
@@ -135,11 +143,12 @@ func TestEveryRefusalOfAProposalIsItsOwnProblem(t *testing.T) {
 	}
 	for _, c := range cases {
 		var a answer
-		if c.contentType != "" {
+		switch {
+		case c.contentType != "":
 			a = f.do(http.MethodPost, proposalsURL, c.body, "Content-Type", c.contentType)
-		} else if c.body == "" {
+		case c.body == "":
 			a = f.do(http.MethodPost, proposalsURL, "")
-		} else {
+		default:
 			a = f.propose(c.body)
 		}
 		if a.status != c.status || a.slug(t) != c.slug {
