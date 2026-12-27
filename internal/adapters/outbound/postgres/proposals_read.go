@@ -70,23 +70,27 @@ func (r *ProposalReader) SchedulesOverlapping(ctx context.Context, site shared.S
 }
 
 // OpenGaps implements ports.ProposalReader. The shifts of the site in the days come off the keyset index of the calendar, in
-// the order the answer is wanted in, and each one finds its coverage rows by their primary key; the heads of the draft and of
-// the published rosters are both taken off the required heads. The ORDER BY names the columns of the tables, so the order is
-// the one of the index and not of the text the select list turns them into.
+// the order the answer is wanted in, and each one finds its coverage rows by their primary key: the lateral subquery, which has
+// an ORDER BY of its own so the planner cannot flatten it into a join of its own choosing, is what makes the read cost the shifts
+// of the window and not the rows of the coverage. The heads of the draft and of the published rosters are both taken off the
+// required heads. The ORDER BY names the columns of the tables, so the order is the one of the index and not of the text the
+// select list turns them into.
 func (r *ProposalReader) OpenGaps(ctx context.Context, q repository.GapQuery) ([]proposal.Gap, error) {
 	if invalidProposalQuery(q.Site, q.From, q.To, q.Limit) {
 		return nil, repository.ErrInvalidProposalQuery
 	}
 	args := []any{q.Site.String(), q.From.String(), q.To.String()}
-	where := []string{"s.site = $1", "s.shift_date BETWEEN $2::date AND $3::date", "s.status <> 'CANCELLED'", "NOT c.site_mismatch", "c.required_heads > c.published_heads + c.draft_heads"}
+	where := []string{"c.scheduled_shift_id = s.id", "NOT c.site_mismatch", "c.required_heads > c.published_heads + c.draft_heads"}
 	if len(q.Paths) > 0 {
 		args = append(args, pathNames(q.Paths))
 		where = append(where, "c.path_id = ANY($"+strconv.Itoa(len(args))+"::text[])")
 	}
 	args = append(args, q.Limit)
-	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT c.scheduled_shift_id::text, c.path_id, c.required_heads - c.published_heads - c.draft_heads
-		FROM scheduled_shifts s JOIN coverage c ON c.scheduled_shift_id = s.id
-		WHERE `+strings.Join(where, " AND ")+`
+	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT c.scheduled_shift_id::text, c.path_id, c.missing
+		FROM scheduled_shifts s CROSS JOIN LATERAL (
+			SELECT c.scheduled_shift_id, c.path_id, c.required_heads - c.published_heads - c.draft_heads AS missing FROM coverage c
+			WHERE `+strings.Join(where, " AND ")+` ORDER BY c.path_id) c
+		WHERE s.site = $1 AND s.shift_date BETWEEN $2::date AND $3::date AND s.status <> 'CANCELLED'
 		ORDER BY s.shift_date, s.start_at, s.id, c.path_id LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the open gaps of a proposal: %w", err)

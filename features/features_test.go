@@ -151,6 +151,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerCoverage(sc, w)
 	registerAdherence(sc, w)
 	registerTimeOff(sc, w)
+	registerProposal(sc, w)
 }
 
 func jsonBody(v any) string {

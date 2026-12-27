@@ -26,7 +26,7 @@ func newLoad(in Input, work *schedule.WorkSchedule) load {
 	for _, e := range work.Entries() {
 		l.count(e.Associate, e.Date, e.Window.Minutes())
 	}
-	for _, who := range sortedUnique(in.Candidates) {
+	for _, who := range unique(in.Candidates) {
 		for _, b := range in.Facts.Associates[who].Others {
 			l.count(who, b.Date, b.Window.Minutes())
 		}
@@ -66,9 +66,9 @@ func (l load) onDay(who shared.AssociateId, date shared.LocalDate) int {
 	return 0
 }
 
-// rank orders the candidates for a shift on the day: the fewest minutes in the window first, then the fewest shifts on the
+// ordered returns the candidates in the order they are tried in: the fewest minutes in the window first, then the fewest shifts on the
 // day, then the associate id in byte order. The last key makes the order total, so it never depends on the order they came in.
-func (l load) rank(cands []shared.AssociateId, date shared.LocalDate) []shared.AssociateId {
+func (l load) ordered(cands []shared.AssociateId, date shared.LocalDate) []shared.AssociateId {
 	out := slices.Clone(cands)
 	slices.SortFunc(out, func(a, b shared.AssociateId) int {
 		return cmp.Or(

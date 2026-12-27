@@ -60,6 +60,10 @@ type Env struct {
 	Adherence     ports.AdherenceStore
 	Attendance    ports.AttendanceCopy
 	AdherenceRead ports.AdherenceReader
+	// Proposals is the reader of what a schedule proposal is computed from and Snapshot the read-only view it reads them in;
+	// RunProposalContract exercises both.
+	Proposals ports.ProposalReader
+	Snapshot  ports.ReadSnapshot
 	// Recorded returns the names of the events appended and committed so far, in order.
 	Recorded func(t *testing.T) []string
 	// Messages returns the outbox messages committed so far, in order.
@@ -80,6 +84,7 @@ func Run(t *testing.T, f Factory) {
 	RunTimeOffContract(t, f)
 	RunCoverageContract(t, f)
 	RunAdherenceContract(t, f)
+	RunProposalContract(t, f)
 	RunUnitOfWorkContract(t, f)
 	RunIdempotencyContract(t, f)
 	RunOutboxContract(t, f)

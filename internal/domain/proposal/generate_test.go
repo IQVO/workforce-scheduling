@@ -77,6 +77,29 @@ func TestTheShiftsOnTheDayBreakATieOfHours(t *testing.T) {
 	_ = a1
 }
 
+// What the proposal has added counts for the rest of it: the associate put on Monday has hours in the window, so the next gap goes
+// to the one who has none, and a second gap on the same day goes past the one already on that day.
+func TestWhatTheProposalAddedCountsForTheGapsAfterIt(t *testing.T) {
+	w := newWorld(t)
+	w.person("A1", "PICK")
+	w.person("A2", "PICK")
+	monday, tuesday := w.shift(1, "2027-01-04", 8, 16), w.shift(2, "2027-01-05", 8, 16)
+	w.gap(monday, "PICK", 1)
+	w.gap(tuesday, "PICK", 1)
+	if got, want := ids(w.run()), []string{"A1>001/PICK", "A2>002/PICK"}; !slices.Equal(got, want) {
+		t.Fatalf("A1 is on Monday, so Tuesday goes to A2: %v, want %v", got, want)
+	}
+	w = newWorld(t)
+	w.person("A1", "PICK")
+	w.person("A2", "PICK")
+	early, late := w.shift(3, "2027-01-06", 0, 4), w.shift(4, "2027-01-06", 8, 12)
+	w.gap(early, "PICK", 1)
+	w.gap(late, "PICK", 1)
+	if got, want := ids(w.run()), []string{"A1>003/PICK", "A2>004/PICK"}; !slices.Equal(got, want) {
+		t.Fatalf("the second shift of the day goes to the one with none: %v, want %v", got, want)
+	}
+}
+
 func TestHoursOutsideTheWindowAndInOtherSchedulesAreCountedAsTheyFall(t *testing.T) {
 	w := newWorld(t)
 	a1, a2 := w.person("A1", "PICK"), w.person("A2", "PICK")

@@ -53,7 +53,7 @@ func Generate(in Input) (Output, error) {
 	if err != nil {
 		return Output{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
-	g := &generator{in: in, work: work, load: newLoad(in, work), cands: sortedUnique(in.Candidates), budget: in.MaxEvaluations}
+	g := &generator{in: in, work: work, load: newLoad(in, work), cands: unique(in.Candidates), budget: in.MaxEvaluations}
 	if g.budget <= 0 {
 		g.budget = MaxEvaluations
 	}
@@ -133,10 +133,18 @@ func compareStrings(a, b string) int {
 	return 0
 }
 
-func sortedUnique(in []shared.AssociateId) []shared.AssociateId {
-	out := slices.Clone(in)
-	slices.Sort(out)
-	return slices.Compact(out)
+// unique drops a candidate named twice and keeps the order they came in: the order of the ranking is never the one of the input,
+// because the ranking ends on the associate id.
+func unique(in []shared.AssociateId) []shared.AssociateId {
+	seen := make(map[shared.AssociateId]bool, len(in))
+	out := make([]shared.AssociateId, 0, len(in))
+	for _, who := range in {
+		if !seen[who] {
+			seen[who] = true
+			out = append(out, who)
+		}
+	}
+	return out
 }
 
 // fill puts associates on one gap, the best first, and records what is left of it. An answer of the roster that is none of
@@ -159,7 +167,7 @@ func (g *generator) fill(gap Gap, out *Output) error {
 	}
 	var seen refusals
 	missing, qualified := gap.Missing, 0
-	for _, who := range g.load.rank(g.cands, shift.Date) {
+	for _, who := range g.load.ordered(g.cands, shift.Date) {
 		if missing == 0 {
 			break
 		}
