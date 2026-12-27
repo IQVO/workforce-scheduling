@@ -136,6 +136,9 @@ func (f AssignmentFact) Validate() error {
 	if !f.Associate.Valid() {
 		return invalid("associate_id is not an associate id")
 	}
+	if f.Start.IsZero() {
+		return invalid("shift_start is missing")
+	}
 	return nil
 }
 

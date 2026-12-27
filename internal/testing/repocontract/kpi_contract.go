@@ -95,7 +95,7 @@ func (h *kpiHarness) filter(from, to int) repository.KPIFilter {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return repository.KPIFilter{Site: h.site, Window: w, AsOf: kpiNoon}
+	return repository.KPIFilter{Site: h.site, Window: w, AsOf: kpiNoon, Limit: 1000}
 }
 
 func (h *kpiHarness) coverage(f repository.KPIFilter) []kpi.CoverageRow {

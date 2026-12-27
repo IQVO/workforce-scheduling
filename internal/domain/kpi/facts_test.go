@@ -72,6 +72,7 @@ func TestFactsAreValidatedAtTheEdge(t *testing.T) {
 		"coverage with negative heads":   kpi.CoverageFact{Site: "WH1", Shift: shiftID, Path: "PICK", Published: -1, Version: 1},
 		"coverage with no path":          kpi.CoverageFact{Site: "WH1", Shift: shiftID, Required: 1, Version: 1},
 		"coverage at version 0":          kpi.CoverageFact{Site: "WH1", Shift: shiftID, Path: "PICK", Required: 1},
+		"assignment with no start":       kpi.AssignmentFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Present: true, Version: 1},
 		"assignment of nobody":           kpi.AssignmentFact{Site: "WH1", Shift: shiftID, Present: true, Version: 1},
 		"assignment at version 0":        kpi.AssignmentFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Present: true},
 		"miss with another outcome":      kpi.MissFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Outcome: "early_leave", Version: 1},
