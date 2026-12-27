@@ -11,6 +11,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/application/usecases"
+	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/kpi"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -93,13 +94,14 @@ func TestAReportNeedsASiteAndAWindowOfAtMostAYear(t *testing.T) {
 		q    usecases.KPIQuery
 		want error
 	}{
-		"no site":          {q("", "2027-01-01", "2027-01-31"), shared.ErrInvalidSiteCode},
-		"no from":          {q("WH1", "", "2027-01-31"), shared.ErrInvalidLocalDate},
-		"a bad to":         {q("WH1", "2027-01-01", "2027-13-31"), shared.ErrInvalidLocalDate},
-		"backwards":        {q("WH1", "2027-02-01", "2027-01-31"), kpi.ErrInvalidWindow},
-		"a year and a day": {q("WH1", "2027-01-01", "2028-01-02"), kpi.ErrInvalidWindow},
-		"366 days":         {q("WH1", "2027-01-01", "2028-01-01"), nil},
-		"one day":          {q("WH1", "2027-01-01", "2027-01-01"), nil},
+		"no site":                                {q("", "2027-01-01", "2027-01-31"), shared.ErrInvalidSiteCode},
+		"no from":                                {q("WH1", "", "2027-01-31"), shared.ErrInvalidLocalDate},
+		"a bad to":                               {q("WH1", "2027-01-01", "2027-13-31"), shared.ErrInvalidLocalDate},
+		"backwards":                              {q("WH1", "2027-02-01", "2027-01-31"), kpi.ErrInvalidWindow},
+		"a year and a day":                       {q("WH1", "2027-01-01", "2028-01-02"), kpi.ErrInvalidWindow},
+		"backwards, as the calendar's own range": {q("WH1", "2027-02-01", "2027-01-31"), calendar.ErrInvalidRange},
+		"366 days":                               {q("WH1", "2027-01-01", "2028-01-01"), nil},
+		"one day":                                {q("WH1", "2027-01-01", "2027-01-01"), nil},
 	} {
 		_, err := r.Coverage(ctx, c.q)
 		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {

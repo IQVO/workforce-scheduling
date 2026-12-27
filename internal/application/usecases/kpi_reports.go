@@ -9,6 +9,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
+	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/kpi"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
@@ -45,6 +46,12 @@ type KPIFreshness struct {
 	Lag         time.Duration
 }
 
+// KPISummary is every KPI of one site over a window, as sums, and the instant the adherence counted heads that had started.
+type KPISummary struct {
+	Summary kpi.Summary
+	AsOf    time.Time
+}
+
 // Coverage serves the coverage of the site's roster per shift date and path.
 func (s *KPIReports) Coverage(ctx context.Context, q KPIQuery) (KPIPage[kpi.CoverageRow], error) {
 	return listKPI(ctx, s, q, kpiCoverageKey, s.Reader.Coverage, func(r kpi.CoverageRow) repository.KPICursor {
@@ -74,15 +81,16 @@ func (s *KPIReports) Flex(ctx context.Context, q KPIQuery) (KPIPage[kpi.FlexRow]
 }
 
 // Summary serves every KPI of the site over the window as sums. It takes no page: a limit or a cursor is refused.
-func (s *KPIReports) Summary(ctx context.Context, q KPIQuery) (kpi.Summary, error) {
+func (s *KPIReports) Summary(ctx context.Context, q KPIQuery) (KPISummary, error) {
 	if q.Limit != 0 || q.Cursor != "" {
-		return kpi.Summary{}, fmt.Errorf("%w: a summary has no page", ErrInvalidListQuery)
+		return KPISummary{}, fmt.Errorf("%w: a summary has no page", ErrInvalidListQuery)
 	}
 	f, err := s.filter(q)
 	if err != nil {
-		return kpi.Summary{}, err
+		return KPISummary{}, err
 	}
-	return s.Reader.Summary(ctx, f)
+	sum, err := s.Reader.Summary(ctx, f)
+	return KPISummary{Summary: sum, AsOf: f.AsOf}, err
 }
 
 // Freshness says how far the projection trails the stream.
@@ -110,10 +118,18 @@ func (s *KPIReports) filter(q KPIQuery) (repository.KPIFilter, error) {
 	}
 	w, err := kpi.NewWindow(from, to)
 	if err != nil {
-		return repository.KPIFilter{}, err
+		return repository.KPIFilter{}, windowRefused{err}
 	}
 	return repository.KPIFilter{Site: site, Window: w, AsOf: s.Clock.Now()}, nil
 }
+
+// windowRefused is a window the reports refuse. It is the calendar's own invalid range for whoever sorts errors (422
+// invalid-range), and says its own reason, which is the reports' limit and not the calendar's.
+type windowRefused struct{ cause error }
+
+func (e windowRefused) Error() string        { return e.cause.Error() }
+func (e windowRefused) Unwrap() error        { return e.cause }
+func (e windowRefused) Is(target error) bool { return target == calendar.ErrInvalidRange }
 
 // kpiKeyRule says what the second part of a cursor may hold for one report.
 type kpiKeyRule func(string) bool

@@ -59,3 +59,12 @@ func KeyMiddleware(store ports.IdempotencyStore, uow ports.UnitOfWork, now func(
 
 // ValidIdempotencyKey exposes the key rule.
 func ValidIdempotencyKey(k string) bool { return validIdempotencyKey(k) }
+
+// ReportOperations lists every operation the reports router serves: the routes of the table and the probes.
+func ReportOperations() []Operation {
+	out := []Operation{{"getReportsHealthz", http.MethodGet, "/healthz"}, {"getReportsReadyz", http.MethodGet, "/readyz"}, {"getReportsMetrics", http.MethodGet, "/metrics"}}
+	for _, r := range reportRoutes {
+		out = append(out, Operation{r.operationID, http.MethodGet, r.pattern})
+	}
+	return out
+}
