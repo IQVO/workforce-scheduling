@@ -130,7 +130,7 @@ The owner's split applies: **REST goes through Kong; MCP and A2A go through the 
 (warehouse-infra ADR 0014). The fleet rule file `a2a.md` still says Kong for the route; ADR 0014 of warehouse-infra supersedes
 that sentence for the A2A routes and the rule file is to be corrected by its owner (the suggested text is in the report of
 this change). There is no chart in this repository yet: the route, the value that renders `A2A_AGENT_URL` and the chart tests are
-before-first-release rows 56 to 58.
+before-first-release rows 61 to 63.
 
 ## Consequences
 
@@ -139,14 +139,26 @@ before-first-release rows 56 to 58.
   change a roster, release one, decide an absence or answer an offer, so what a wrong delegation can cost is bounded to a read.
 - `cmd/a2a` boots through `composition.OpenPool`, which runs the embedded migrations (as `cmd/mcp` does; golang-migrate's
   advisory lock makes concurrent starts safe), so the role in its `DATABASE_URL` still holds DDL rights. A read-only agent
-  that holds no write grant needs a migrations DSN split from the runtime DSN: before-first-release row 62.
+  that holds no write grant needs a migrations DSN split from the runtime DSN: before-first-release row 67.
 - The skills read the local copies of other contexts' facts (the labour plan, the attendance facts) through this context's
   tables only; the agent makes no call to any sibling.
-- **The schedule proposal is not exposed here.** ADR 0020 (`feature/schedule-proposal`) was not on `develop` when this agent
-  was built and has merged since; the agent depends on nothing of it. The proposal stays REST only for the reason ADR 0020 gives
-  (decision 17): a read that returns assignments an agent would then apply is the first step of a write path nobody has designed.
-  A proposal ranks and proposes, so it is L2 and its own skill, which would be a third. Before-first-release row 59 records the
-  TODO and the choice it forces (a third skill against the two-skill rule, or an MCP-only intent-level read).
+- **The schedule proposal (ADR 0020, `GET /sites/{site}/schedule-proposals`) is deliberately not a skill, and the decision is
+  taken here, not deferred.** It is on `develop` and could be called through `Reads`; the fleet rules say why it is not:
+  - It is **L2**: it ranks and proposes assignments. `agent-authority` gives a skill exactly one level, so it cannot join
+    `coverage_status` or `attendance_status` without turning a fact skill into a recommendation (the authority skill: a read skill that can return a
+    recommendation is L2, not L1). It would be a **third skill**, and `a2a` allows at most two per context (Assets Control reports
+    `A2A_TOO_MANY_SKILLS`); no sibling goes past two, and none was granted an exception.
+  - The rules allow an L2 skill in principle (read-only, changes nothing), so this is not an authority objection. The objection is the one ADR
+    0020 decision 17 gives for MCP: a list of assignments an agent would then apply is the first step of a write path nobody has
+    designed, and in this context the apply step is `POST .../assignments` followed by the publication, both human-commit.
+    Which agent may delegate "propose and then apply" is the supervisor's decision (before-first-release row 53), not this
+    adapter's.
+  - Cost: a proposal reads up to 5,000 qualified associates and asks the availability port once per associate tried (ADR 0020,
+    decisions 18 and 19), on an unauthenticated endpoint with no rate limit (not in this change). Two cheap reads are not
+    the place to carry it.
+  What would reopen it: the row 53 decision names the A2A agent as a caller, and either the two-skill rule yields in writing for
+  an L2 `propose_assignments` skill (its own level, its own card entry, `Reads` gains one method and the read-only sensor's allowlist
+  one name in the same reviewed diff) or the proposal is folded into an MCP intent-level read. Before-first-release row 64 records it.
 - Any change to the card also changes the fleet card index (warehouse-docs `a2a-cards.py --add-built`, the A2A agents page and
   the capability graph); the supervisor's pin of that graph follows. The card is pinned here by
   `internal/adapters/inbound/a2a/testdata/agent_card.golden.json`, regenerated with `-update`.
