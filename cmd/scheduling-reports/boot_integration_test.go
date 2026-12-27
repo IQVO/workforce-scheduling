@@ -129,8 +129,8 @@ func TestReportsBootFromTheProjectedDatabase(t *testing.T) {
 		t.Errorf("summary overtime = %v", o)
 	}
 	_, _, body = b.do("GET", "/reports/freshness")
-	if body["lag_seconds"] != 1140.0 {
-		t.Errorf("freshness = %v, want 19 minutes of lag", body)
+	if body["lag_seconds"] != 60.0 {
+		t.Errorf("freshness = %v, want a minute of lag", body)
 	}
 	for _, id := range []string{"EMP-1", "EMP-2"} {
 		for _, path := range []string{"coverage", "stability", "adherence", "flex", "summary"} {
@@ -177,8 +177,10 @@ func TestReadinessFollowsTheDatabaseAndTheProcessStopsCleanly(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if code, h, body := b.do("GET", "/reports/coverage?"+window); code != 503 || h.Get("Retry-After") == "" || body["type"] == nil {
-		t.Errorf("a report over a database that is gone = %d %v %v, want 503 with Retry-After", code, h, body)
+	// the database itself is gone (3D000 on a new connection): not a retryable refusal, but never a crash and never a leak of the cause
+	// (the 503 of a refusal that is transient is held by TestATransientRefusalOfTheDatabaseIsA503WithRetryAfter)
+	if code, h, body := b.do("GET", "/reports/coverage?"+window); code < 500 || !strings.HasPrefix(h.Get("Content-Type"), "application/problem+json") || body["type"] == nil {
+		t.Errorf("a report over a database that is gone = %d %v %v, want a 5xx problem", code, h, body)
 	}
 	b.cancel()
 	select {

@@ -40,6 +40,7 @@ func AssociateID(n int) string { return fmt.Sprintf("EMP-%04d", n) }
 
 type builder struct {
 	rng  *rand.Rand
+	seed int64
 	msgs [][]byte
 	seq  int
 }
@@ -47,7 +48,7 @@ type builder struct {
 func (b *builder) emit(entity, name, subject string, at time.Time, data map[string]any) {
 	b.seq++
 	m := map[string]any{
-		"specversion": "1.0", "id": fmt.Sprintf("00000000-0000-4000-8000-%012d", b.seq), "source": "/warehouse/workforce-scheduling",
+		"specversion": "1.0", "id": fmt.Sprintf("%08d-0000-4000-8000-%012d", b.seed, b.seq), "source": "/warehouse/workforce-scheduling",
 		"type": typePrefix + entity + "." + name, "subject": subject, "datacontenttype": "application/json",
 		"dataschema": schemaPrefix + name + ":v1", "time": at.Format(time.RFC3339), "data": data,
 	}
@@ -60,13 +61,17 @@ func (b *builder) emit(entity, name, subject string, at time.Time, data map[stri
 
 func day(n int) time.Time { return From.AddDate(0, 0, n) }
 
-func shiftID(n int) string { return fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5d-%012d", n) }
+// shiftID is the id of the nth shift of a stream: the streams of two seeds share no shift, so a topic that holds both reads as two
+// independent rosters.
+func shiftID(seed int64, n int) string {
+	return fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5d-%012d", seed*100000+int64(n))
+}
 
 // Generate returns the messages of a stream of n scheduled shifts over January 2027 at two sites, every kind of event the KPIs are
 // folded from, in an order a broker could deliver them in: each key's events in any order (a close before its acceptances), some
 // delivered twice, and events of types the projection ignores in between. The same seed gives the same stream.
 func Generate(seed int64, n int) [][]byte {
-	b := &builder{rng: rand.New(rand.NewSource(seed))}
+	b := &builder{rng: rand.New(rand.NewSource(seed)), seed: seed}
 	for i := 1; i <= n; i++ {
 		b.shift(i)
 	}
@@ -86,7 +91,7 @@ func (b *builder) shift(i int) {
 	if i%3 == 0 {
 		site = SiteB
 	}
-	d, code, id := b.rng.Intn(31), fmt.Sprintf("S%d", b.rng.Intn(3)), shiftID(i)
+	d, code, id := b.rng.Intn(31), fmt.Sprintf("S%d", b.rng.Intn(3)), shiftID(b.seed, i)
 	at := day(d)
 	shiftData := func(date time.Time, version int) map[string]any {
 		return map[string]any{"scheduled_shift_id": id, "site": site, "shift_date": date.Format("2006-01-02"), "shift_code": code,
@@ -124,7 +129,7 @@ func (b *builder) shift(i int) {
 		b.assignment(site, id, AssociateID(1+(i+a*5)%Associates), at)
 	}
 	for o := 0; o < b.rng.Intn(3); o++ {
-		b.offer(site, id, fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5f-%06d%06d", i, o), at)
+		b.offer(site, id, fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5f-%06d%06d", b.seed*1000+int64(i), o), at)
 	}
 }
 

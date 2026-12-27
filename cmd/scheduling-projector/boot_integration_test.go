@@ -103,7 +103,20 @@ func eventually(t *testing.T, what string, timeout time.Duration, cond func() bo
 	t.Fatalf("timed out after %s waiting for %s", timeout, what)
 }
 
+// history is every valid message this test binary has put on the topic, in order: the topic is the service's own and is shared by
+// every test of the package, and a group that starts anew reads it from offset 0, so what a database must hold is the
+// recomputation over all of it.
+var history [][]byte
+
+// produce puts valid messages on the topic and remembers them; it returns the end offset the group must commit past.
 func produce(t *testing.T, messages ...[]byte) int64 {
+	t.Helper()
+	history = append(history, messages...)
+	return put(t, messages...)
+}
+
+// put puts messages on the topic, valid or not, and returns the end offset.
+func put(t *testing.T, messages ...[]byte) int64 {
 	t.Helper()
 	kafkatest.EnsureTopic(t, inboundkafka.KPITopic)
 	before := kafkatest.EndOffset(t, inboundkafka.KPITopic)
@@ -167,7 +180,7 @@ func TestTheProjectorFoldsTheTopicIntoWhatARecomputationFromTheStreamSays(t *tes
 	messages := kpistream.Generate(1, 60)
 	b.handled(produce(t, messages...))
 	for _, site := range []string{kpistream.SiteA, kpistream.SiteB} {
-		if got, want := reports(t, dsn, site), kpistream.Expected(site, messages); got != want {
+		if got, want := reports(t, dsn, site), kpistream.Expected(site, history); got != want {
 			t.Fatalf("site %s: the database differs from the recomputation\n--- database\n%s\n--- recomputed\n%s", site, got, want)
 		}
 	}
@@ -199,6 +212,9 @@ func TestAReplayIntoAnEmptyDatabaseRebuildsTheSameFigures(t *testing.T) {
 	a := boot(t, first, newGroup())
 	a.handled(produce(t, messages...))
 	want := reports(t, first, kpistream.SiteA)
+	if want != kpistream.Expected(kpistream.SiteA, history) {
+		t.Fatalf("the first run differs from the recomputation:\n%s", want)
+	}
 	a.stop()
 	b := boot(t, second, newGroup())
 	b.handled(kafkatest.EndOffset(t, inboundkafka.KPITopic))
@@ -215,13 +231,13 @@ func TestAnUnknownTypeIsCommittedPastAndAMalformedMessageIsDeadLettered(t *testi
 	dlqBefore := kafkatest.EndOffset(t, dlqTopic)
 	good := kpistream.Generate(5, 10)
 	malformed := []byte(`{"specversion":"1.0","id":"x","type":"com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled","dataschema":"urn:warehouse:workforce-scheduling:events:ShiftScheduled:v1","time":"2027-01-01T00:00:00Z","data":{"site":"WH1"}}`)
-	stream := append([][]byte{[]byte("{not json"), malformed}, good...)
-	b.handled(produce(t, stream...))
+	history = append(history, good...)
+	b.handled(put(t, append([][]byte{[]byte("{not json"), malformed}, good...)...))
 	dead := kafkatest.ReadFrom(t, dlqTopic, dlqBefore, 2, 30*time.Second)
 	if string(dead[0].Value) != "{not json" || string(dead[1].Value) != string(malformed) {
 		t.Errorf("the dead letters do not hold the raw messages: %q %q", dead[0].Value, dead[1].Value)
 	}
-	if got, want := reports(t, dsn, kpistream.SiteA), kpistream.Expected(kpistream.SiteA, good); got != want {
+	if got, want := reports(t, dsn, kpistream.SiteA), kpistream.Expected(kpistream.SiteA, history); got != want {
 		t.Errorf("the messages around the poison ones were not applied\n%s\nwant\n%s", got, want)
 	}
 	pool := pgtest.Open(t, dsn)
@@ -234,11 +250,12 @@ func TestAnUnknownTypeIsCommittedPastAndAMalformedMessageIsDeadLettered(t *testi
 // a failure the data did not cause; once it is back every message is applied, and the dead-letter topic did not move.
 func TestAFailureOfTheDatabaseIsRetriedAndNeverDeadLettered(t *testing.T) {
 	dsn := pgtest.EmptyURL(t)
+	b := boot(t, dsn, newGroup()) // the boot migrates the database
 	pool := pgtest.Open(t, dsn)
+	b.handled(kafkatest.EndOffset(t, inboundkafka.KPITopic)) // what earlier tests left on the topic is applied first
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE kpi_shifts RENAME TO kpi_shifts_away`); err != nil {
 		t.Fatal(err)
 	}
-	b := boot(t, dsn, newGroup())
 	dlqBefore := kafkatest.EndOffset(t, dlqTopic)
 	messages := kpistream.Generate(7, 30)
 	end := produce(t, messages...)
@@ -256,7 +273,7 @@ func TestAFailureOfTheDatabaseIsRetriedAndNeverDeadLettered(t *testing.T) {
 	if got := kafkatest.EndOffset(t, dlqTopic); got != dlqBefore {
 		t.Errorf("the dead-letter topic moved from %d to %d on a failure of the environment", dlqBefore, got)
 	}
-	if got, want := reports(t, dsn, kpistream.SiteA), kpistream.Expected(kpistream.SiteA, messages); got != want {
+	if got, want := reports(t, dsn, kpistream.SiteA), kpistream.Expected(kpistream.SiteA, history); got != want {
 		t.Errorf("after the retries the figures differ from the recomputation\n%s\nwant\n%s", got, want)
 	}
 }
@@ -279,7 +296,7 @@ func TestAConsumerGroupRebalanceDoesNotEndTheProjectorNorDoubleCount(t *testing.
 		default:
 		}
 	}
-	if got, want := reports(t, dsn, kpistream.SiteA), kpistream.Expected(kpistream.SiteA, messages); got != want {
+	if got, want := reports(t, dsn, kpistream.SiteA), kpistream.Expected(kpistream.SiteA, history); got != want {
 		t.Errorf("a rebalance changed the figures\n%s\nwant\n%s", got, want)
 	}
 }

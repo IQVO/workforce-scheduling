@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gopkg.in/yaml.v3"
 
 	inboundhttp "github.com/claudioed/workforce-scheduling/internal/adapters/inbound/http"
@@ -309,6 +310,52 @@ func TestNoReportBodyOrSpecPropertyNamesAnAssociate(t *testing.T) {
 			if strings.Contains(rec.Body.String(), id) {
 				t.Errorf("%s answers the associate id %s", target, id)
 			}
+		}
+	}
+}
+
+// failingReader answers every read with one error.
+type failingReader struct{ err error }
+
+func (f failingReader) Coverage(context.Context, repository.KPIFilter) ([]kpi.CoverageRow, error) {
+	return nil, f.err
+}
+func (f failingReader) Stability(context.Context, repository.KPIFilter) ([]kpi.StabilityRow, error) {
+	return nil, f.err
+}
+func (f failingReader) Adherence(context.Context, repository.KPIFilter) ([]kpi.AdherenceRow, error) {
+	return nil, f.err
+}
+func (f failingReader) Flex(context.Context, repository.KPIFilter) ([]kpi.FlexRow, error) {
+	return nil, f.err
+}
+func (f failingReader) Summary(context.Context, repository.KPIFilter) (kpi.Summary, error) {
+	return kpi.Summary{}, f.err
+}
+func (f failingReader) LastEvent(context.Context) (time.Time, bool, error) {
+	return time.Time{}, false, f.err
+}
+
+// A transient refusal of the database (a statement that waited out its timeout, a serialization failure) is a 503 with
+// Retry-After on every report; any other failure is a 500 whose detail never echoes the cause.
+func TestATransientRefusalOfTheDatabaseIsA503WithRetryAfter(t *testing.T) {
+	for name, c := range map[string]struct {
+		err    error
+		status int
+	}{
+		"a statement timeout":     {&pgconn.PgError{Code: "57014", Message: "secret-detail"}, 503},
+		"a serialization failure": {&pgconn.PgError{Code: "40001"}, 503},
+		"an unexpected failure":   {&pgconn.PgError{Code: "XX000", Message: "secret-detail"}, 500},
+	} {
+		h := inboundhttp.NewReportsRouter(&inboundhttp.ReportsServer{Reports: &usecases.KPIReports{Reader: failingReader{c.err}, Clock: memory.NewFixedClock(reportsNow)}})
+		for _, path := range []string{"coverage", "stability", "adherence", "flex", "summary"} {
+			rec, body := getReport(t, h, "/reports/"+path+"?"+window)
+			if rec.Code != c.status || (c.status == 503) != (rec.Header().Get("Retry-After") != "") || strings.Contains(rec.Body.String(), "secret-detail") || body["type"] == nil {
+				t.Errorf("%s, %s = %d %v (Retry-After %q)", name, path, rec.Code, body, rec.Header().Get("Retry-After"))
+			}
+		}
+		if rec, _ := getReport(t, h, "/reports/freshness"); rec.Code != c.status {
+			t.Errorf("%s, freshness = %d, want %d", name, rec.Code, c.status)
 		}
 	}
 }
