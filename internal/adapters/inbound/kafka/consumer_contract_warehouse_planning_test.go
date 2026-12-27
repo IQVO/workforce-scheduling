@@ -6,6 +6,9 @@ package kafka
 // registered in contracts/pinned.json; the pinned-contracts CI job fails when the copy drifts from
 // IQVO/warehouse-planning@develop). That file documents the producer's own topics under `subscribe:` (channel
 // perspective), keyed by the topic name.
+// Last refreshed to the develop that adds the shift projection events (PathProjectionUpdated, CutoffAtRisk,
+// CutoffRiskCleared; the producer's ADR 0031) to the topic: additive, LabourPlanCommitted is unchanged, and the new messages
+// are named as ignored in labour_plan_ignored_test.go.
 //
 // The golden fixtures are the producer spec's OWN examples, read from the pin: nothing here is hand-written JSON.
 
