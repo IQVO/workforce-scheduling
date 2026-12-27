@@ -98,6 +98,7 @@ api-lint:
 	elif command -v spectral >/dev/null 2>&1; then s=spectral; \
 	else echo "spectral is not installed: run 'npm ci --prefix apis/tooling'"; exit 1; fi; \
 	$$s lint apis/openapi.yaml --ruleset .spectral.yaml --fail-severity=warn && \
+	$$s lint apis/openapi-reports.yaml --ruleset .spectral.yaml --fail-severity=warn && \
 	$$s lint apis/asyncapi.yaml --ruleset .spectral.asyncapi.yaml --fail-severity=warn
 
 test:

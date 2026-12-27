@@ -40,7 +40,9 @@ sibling contract and makes no call to a sibling.
    consumer. The assignment keeps two versions, one for the roster fact and one for the adherence fact, which are independent
    streams.
 8. **No associate in the database.** `kpi_assignments` keys an assignment by `(scheduled_shift_id, associate_ref)` where
-   `associate_ref` is 32 hex digits of a one-way hash of the associate id (a `CHECK` pins the shape). The reports cannot name an
+   `associate_ref` is 32 hex digits of a SHA-256 of the associate id under a fixed label (a `CHECK` pins the shape). The hash is
+   stable, so the same associate is the same row, and it is not a secret: ids that are short or guessable can be hashed again by
+   whoever holds the database, so the database is as sensitive as the topic. What it buys is that the reports cannot name an
    associate whatever a query says, so a ranking or a per-associate series is impossible, not merely absent (decision 6a: no
    individual measure is an input of the schedule, and adherence stays a report).
 9. **What the projector reads.** The full CloudEvents `type` and the `v1` dataschema of this service's own events:
@@ -90,7 +92,7 @@ All figures are aggregates, cut by the local date of the shift, one site per req
     this report and window (`400 invalid-list-query` otherwise), `site`, `from` and `to` on every report with the site written
     exactly (`400`) and a window the domain refuses `422 invalid-range`, problem documents, `503 temporarily-unavailable` with
     `Retry-After`, `Cache-Control: no-store`, no authentication. The paths live under `/reports/`, which the R7 rule exempts from
-    the plural-collection check (the sibling reports specs do the same), and carry no verb.
+    the plural-collection check, and carry no verb.
 17. **Every list is bounded** by its page; a summary is ONE statement, so it reads one snapshot, and every report is **one
     statement whatever the data holds** (a test counts them). `GET /reports/freshness` answers the CloudEvents time of the newest
     event applied and its lag, the read-model freshness field the sibling reports carry.
