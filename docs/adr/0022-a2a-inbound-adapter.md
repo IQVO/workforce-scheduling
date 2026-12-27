@@ -130,7 +130,7 @@ The owner's split applies: **REST goes through Kong; MCP and A2A go through the 
 (warehouse-infra ADR 0014). The fleet rule file `a2a.md` still says Kong for the route; ADR 0014 of warehouse-infra supersedes
 that sentence for the A2A routes and the rule file is to be corrected by its owner (the suggested text is in the report of
 this change). There is no chart in this repository yet: the route, the value that renders `A2A_AGENT_URL` and the chart tests are
-before-first-release rows 52 to 54.
+before-first-release rows 56 to 58.
 
 ## Consequences
 
@@ -139,13 +139,14 @@ before-first-release rows 52 to 54.
   change a roster, release one, decide an absence or answer an offer, so what a wrong delegation can cost is bounded to a read.
 - `cmd/a2a` boots through `composition.OpenPool`, which runs the embedded migrations (as `cmd/mcp` does; golang-migrate's
   advisory lock makes concurrent starts safe), so the role in its `DATABASE_URL` still holds DDL rights. A read-only agent
-  that holds no write grant needs a migrations DSN split from the runtime DSN: before-first-release row 58.
+  that holds no write grant needs a migrations DSN split from the runtime DSN: before-first-release row 62.
 - The skills read the local copies of other contexts' facts (the labour plan, the attendance facts) through this context's
   tables only; the agent makes no call to any sibling.
-- **The schedule proposal is not built here.** ADR 0020 (`feature/schedule-proposal`) is not on `develop`, and this change does
-  not depend on an unmerged branch. A proposal read ranks or proposes, so it is L2 and its own skill, which would be a third:
-  before-first-release row 55 records the TODO and the choice it forces (a third skill against the two-skill rule, or a
-  proposal folded into one skill, which breaks one level per skill).
+- **The schedule proposal is not exposed here.** ADR 0020 (`feature/schedule-proposal`) was not on `develop` when this agent
+  was built and has merged since; the agent depends on nothing of it. The proposal stays REST only for the reason ADR 0020 gives
+  (decision 17): a read that returns assignments an agent would then apply is the first step of a write path nobody has designed.
+  A proposal ranks and proposes, so it is L2 and its own skill, which would be a third. Before-first-release row 59 records the
+  TODO and the choice it forces (a third skill against the two-skill rule, or an MCP-only intent-level read).
 - Any change to the card also changes the fleet card index (warehouse-docs `a2a-cards.py --add-built`, the A2A agents page and
   the capability graph); the supervisor's pin of that graph follows. The card is pinned here by
   `internal/adapters/inbound/a2a/testdata/agent_card.golden.json`, regenerated with `-update`.

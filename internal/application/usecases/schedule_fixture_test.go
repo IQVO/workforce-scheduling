@@ -42,6 +42,8 @@ type senv struct {
 	svc      *usecases.ScheduleService
 	// cfg is the configuration of the adherence the service and the helpers were built with.
 	cfg adherence.Config
+	// planVersion numbers the labour plans a test records.
+	planVersion int
 }
 
 func newSchedEnv(t *testing.T) *senv { return newSchedEnvWith(t, func(*usecases.ScheduleDeps) {}) }

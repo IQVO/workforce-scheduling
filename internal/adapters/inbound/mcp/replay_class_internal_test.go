@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -147,6 +148,11 @@ func TestEveryMCPProblemDeclaresTheTargetStatusAndClassOfItsRESTTwin(t *testing.
 func TestEveryRESTSchedulePublicationProblemIsInTheMCPCatalogue(t *testing.T) {
 	mine := slugsOf(t, "errors_catalogue.go", true)
 	for slug := range slugsOf(t, "../http/errors_schedule.go", false) {
+		// changed because: the schedule proposal is REST only (ADR 0020, the tool ceiling of ADR 0015), so its refusals are not
+		// problems a tool can answer.
+		if strings.HasPrefix(slug, "proposal-") {
+			continue
+		}
 		if _, ok := mine[slug]; !ok {
 			t.Errorf("the REST schedule problem %s is not in the MCP catalogue", slug)
 		}

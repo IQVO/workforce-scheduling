@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres/pgtx"
@@ -40,11 +41,7 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 	// work when fn panics. It runs on a context that outlives ctx, so a cancelled request still
 	// rolls back, and that has its own deadline, so a connection that no longer answers cannot
 	// pin the request.
-	defer func() {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RollbackTimeout)
-		defer cancel()
-		_ = tx.Rollback(rollbackCtx)
-	}()
+	defer rollbackUnit(ctx, tx)
 	if err := fn(pgtx.With(ctx, tx)); err != nil {
 		return err
 	}
@@ -52,4 +49,11 @@ func (u *UnitOfWork) Do(ctx context.Context, fn func(ctx context.Context) error)
 		return fmt.Errorf("commit unit of work: %w", err)
 	}
 	return nil
+}
+
+// rollbackUnit rolls the transaction back on a context that outlives ctx and has a deadline of its own.
+func rollbackUnit(ctx context.Context, tx pgx.Tx) {
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RollbackTimeout)
+	defer cancel()
+	_ = tx.Rollback(rollbackCtx)
 }
