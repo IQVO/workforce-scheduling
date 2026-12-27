@@ -8,9 +8,11 @@ type WorkRulesView struct {
 	MaxWeeklyMinutes   int
 	MaxConsecutiveDays int
 	PublishNoticeDays  int
-	Version            int64
-	DefinedAt          string
-	UpdatedAt          string
+	// RegularShiftMinutes is zero when the site defines no regular shift.
+	RegularShiftMinutes int
+	Version             int64
+	DefinedAt           string
+	UpdatedAt           string
 }
 
 // WorkRulesPage is one page of a policy listing; NextCursor is empty on the last page.

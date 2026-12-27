@@ -15,9 +15,11 @@ type Snapshot struct {
 	MaxWeeklyMinutes   int
 	MaxConsecutiveDays int
 	PublishNoticeDays  int
-	Version            int64
-	DefinedAt          time.Time
-	UpdatedAt          time.Time
+	// RegularShiftMinutes is zero when the policy defines none.
+	RegularShiftMinutes int
+	Version             int64
+	DefinedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // Snapshot returns the persisted form of the policy. Pending events are not part of it.
@@ -25,7 +27,7 @@ func (p WorkRulePolicy) Snapshot() Snapshot {
 	return Snapshot{
 		Site: p.site.String(), MaxShiftMinutes: p.rules.MaxShiftMinutes, MinRestMinutes: p.rules.MinRestMinutes,
 		MaxWeeklyMinutes: p.rules.MaxWeeklyMinutes, MaxConsecutiveDays: p.rules.MaxConsecutiveDays,
-		PublishNoticeDays: p.rules.PublishNoticeDays, Version: int64(p.version), DefinedAt: p.definedAt, UpdatedAt: p.updatedAt,
+		PublishNoticeDays: p.rules.PublishNoticeDays, RegularShiftMinutes: p.rules.RegularShiftMinutes, Version: int64(p.version), DefinedAt: p.definedAt, UpdatedAt: p.updatedAt,
 	}
 }
 
@@ -39,7 +41,7 @@ func Restore(snap Snapshot) (*WorkRulePolicy, error) {
 	}
 	r := Rules{
 		MaxShiftMinutes: snap.MaxShiftMinutes, MinRestMinutes: snap.MinRestMinutes, MaxWeeklyMinutes: snap.MaxWeeklyMinutes,
-		MaxConsecutiveDays: snap.MaxConsecutiveDays, PublishNoticeDays: snap.PublishNoticeDays,
+		MaxConsecutiveDays: snap.MaxConsecutiveDays, PublishNoticeDays: snap.PublishNoticeDays, RegularShiftMinutes: snap.RegularShiftMinutes,
 	}
 	if err := r.Validate(); err != nil {
 		return nil, snapshotError(err)

@@ -26,6 +26,8 @@ const (
 	MaxConsecutiveDaysMax = 31
 	PublishNoticeDaysMin  = 0
 	PublishNoticeDaysMax  = 60
+	// RegularShiftMinutesMin is the shortest regular shift a site can name; zero means the site names none.
+	RegularShiftMinutesMin = 60
 )
 
 var (
@@ -43,6 +45,9 @@ var (
 	ErrInvalidMaxConsecutiveDays = errors.New("max_consecutive_days must be 1..31")
 	// ErrInvalidPublishNoticeDays is returned for publish_notice_days outside 0..60.
 	ErrInvalidPublishNoticeDays = errors.New("publish_notice_days must be 0..60")
+	// ErrInvalidRegularShiftMinutes is returned for a regular_shift_minutes that is neither absent (zero) nor between 60 and
+	// max_shift_minutes.
+	ErrInvalidRegularShiftMinutes = errors.New("regular_shift_minutes must be absent or 60..max_shift_minutes")
 	// ErrWeeklyBelowShift is returned when max_weekly_minutes is below max_shift_minutes: a week
 	// could not hold one longest shift.
 	ErrWeeklyBelowShift = errors.New("max_weekly_minutes must not be below max_shift_minutes")
@@ -62,13 +67,17 @@ var (
 	ErrConcurrentUpdate = shared.ErrConcurrentUpdate
 )
 
-// Rules are the five values of a site policy, all required, whole numbers.
+// Rules are the values of a site policy: the five required whole numbers and the optional regular shift.
 type Rules struct {
 	MaxShiftMinutes    int
 	MinRestMinutes     int
 	MaxWeeklyMinutes   int
 	MaxConsecutiveDays int
 	PublishNoticeDays  int
+	// RegularShiftMinutes is the length of a shift up to which the minutes are regular; the minutes of a shift beyond it are
+	// overtime. Zero means the site defines none (no overtime is computed for it). It is a threshold of ONE shift: no value
+	// of it depends on a person or on a week.
+	RegularShiftMinutes int
 }
 
 // Violations is every rule a set of values breaks, in the order of the fields. errors.Is finds each
@@ -116,8 +125,24 @@ func (r Rules) Validate() error {
 	if shiftOK && weeklyOK && r.MaxWeeklyMinutes < r.MaxShiftMinutes {
 		errs = append(errs, ErrWeeklyBelowShift)
 	}
+	if !r.regularShiftOK(shiftOK) {
+		errs = append(errs, ErrInvalidRegularShiftMinutes)
+	}
 	if len(errs) == 0 {
 		return nil
 	}
 	return Violations(errs)
+}
+
+// regularShiftOK judges the optional regular shift: absent, or from 60 up to the longest shift. When the longest shift is
+// itself out of range only the calendar ceiling bounds it, so one wrong value is not reported twice.
+func (r Rules) regularShiftOK(shiftOK bool) bool {
+	if r.RegularShiftMinutes == 0 {
+		return true
+	}
+	ceiling := MaxShiftMinutesMax
+	if shiftOK {
+		ceiling = r.MaxShiftMinutes
+	}
+	return r.RegularShiftMinutes >= RegularShiftMinutesMin && r.RegularShiftMinutes <= ceiling
 }

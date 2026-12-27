@@ -27,7 +27,7 @@ func RunRulePolicyRepoContract(t *testing.T, f Factory) {
 		"rules-unicode-spellings-are-distinct": rulesUnicodeSpellingsAreDistinct, "rules-paging": rulesPaging,
 		"rules-paging-with-inserts": rulesPagingWithInserts, "rules-invalid-filters": rulesInvalidFilters,
 		"rules-unit-of-work-rollback": rulesRollback, "rules-concurrent-same-site": rulesConcurrentSameSite,
-		"rules-concurrent-stale-updates": rulesConcurrentStale, "rules-concurrent-locked-updates": rulesConcurrentLocked,
+		"rules-concurrent-stale-updates": rulesConcurrentStale, "rules-concurrent-locked-updates": rulesConcurrentLocked, "rules-regular-shift-round-trip": rulesRegularShiftRoundTrip,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
@@ -295,5 +295,40 @@ func rulesInstantsKeepMicroseconds(t *testing.T, e Env) {
 		if got.DefinedAt().Location() != time.UTC || got.UpdatedAt().Location() != time.UTC {
 			t.Fatalf("instants read back in %v and %v, want UTC", got.DefinedAt().Location(), got.UpdatedAt().Location())
 		}
+	}
+}
+
+// The optional regular shift is stored and read back as written, at its lowest and at the longest shift of its row, and a change
+// that only clears it is a change that persists: a column that drops it, or turns "none" into a number, fails.
+func rulesRegularShiftRoundTrip(t *testing.T, e Env) {
+	ctx := context.Background()
+	for site, regular := range map[shared.SiteCode]int{"NONE": 0, "FLOOR": 60, "MID": 480, "CEIL": 600} {
+		r := policyRules(1)
+		r.RegularShiftMinutes = regular
+		savePolicy(t, e, newPolicy(t, site, r))
+		got, err := e.Rules.Get(ctx, site)
+		must(t, err)
+		locked, err := e.Rules.GetForUpdate(ctx, site)
+		must(t, err)
+		if got.Rules() != r || locked.Rules() != r || got.Rules().RegularShiftMinutes != regular {
+			t.Fatalf("%s came back as %+v and %+v, want %+v", site, got.Rules(), locked.Rules(), r)
+		}
+	}
+	listed, err := e.Rules.List(ctx, repository.RulePolicyFilter{Limit: 10})
+	must(t, err)
+	byRegular := map[shared.SiteCode]int{}
+	for _, p := range listed {
+		byRegular[p.Site()] = p.Rules().RegularShiftMinutes
+	}
+	if !reflect.DeepEqual(byRegular, map[shared.SiteCode]int{"NONE": 0, "FLOOR": 60, "MID": 480, "CEIL": 600}) {
+		t.Fatalf("listing holds %v", byRegular)
+	}
+	p, err := e.Rules.Get(ctx, "MID")
+	must(t, err)
+	cleared := p.Rules()
+	cleared.RegularShiftMinutes = 0
+	changeAndSave(t, e, p, cleared, created.Add(time.Hour))
+	if got, err := e.Rules.Get(ctx, "MID"); err != nil || got.Rules() != cleared || got.Version() != 2 {
+		t.Fatalf("after clearing: %+v, %v", got, err)
 	}
 }

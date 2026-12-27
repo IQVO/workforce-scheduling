@@ -26,17 +26,18 @@ func drawRules(t *rapid.T) rules.Rules {
 	// including outside the bounds.
 	if rapid.IntRange(0, 3).Draw(t, "small") > 0 {
 		return rules.Rules{
-			MaxShiftMinutes:    rapid.SampledFrom([]int{60, 480, 600, 960}).Draw(t, "shift"),
-			MinRestMinutes:     rapid.SampledFrom([]int{0, 660}).Draw(t, "rest"),
-			MaxWeeklyMinutes:   rapid.SampledFrom([]int{60, 600, 2400, 10080}).Draw(t, "weekly"),
-			MaxConsecutiveDays: rapid.SampledFrom([]int{1, 6}).Draw(t, "days"),
-			PublishNoticeDays:  rapid.SampledFrom([]int{0, 14}).Draw(t, "notice"),
+			MaxShiftMinutes:     rapid.SampledFrom([]int{60, 480, 600, 960}).Draw(t, "shift"),
+			MinRestMinutes:      rapid.SampledFrom([]int{0, 660}).Draw(t, "rest"),
+			MaxWeeklyMinutes:    rapid.SampledFrom([]int{60, 600, 2400, 10080}).Draw(t, "weekly"),
+			MaxConsecutiveDays:  rapid.SampledFrom([]int{1, 6}).Draw(t, "days"),
+			PublishNoticeDays:   rapid.SampledFrom([]int{0, 14}).Draw(t, "notice"),
+			RegularShiftMinutes: rapid.SampledFrom([]int{0, 0, 60, 480, 600}).Draw(t, "regular"),
 		}
 	}
 	return rules.Rules{
 		MaxShiftMinutes: rapid.IntRange(-5, 1000).Draw(t, "shift"), MinRestMinutes: rapid.IntRange(-5, 3000).Draw(t, "rest"),
 		MaxWeeklyMinutes: rapid.IntRange(-5, 10200).Draw(t, "weekly"), MaxConsecutiveDays: rapid.IntRange(-2, 40).Draw(t, "days"),
-		PublishNoticeDays: rapid.IntRange(-2, 70).Draw(t, "notice"),
+		PublishNoticeDays: rapid.IntRange(-2, 70).Draw(t, "notice"), RegularShiftMinutes: rapid.IntRange(-2, 1000).Draw(t, "regular"),
 	}
 }
 
@@ -44,7 +45,8 @@ func drawRules(t *rapid.T) rules.Rules {
 func naiveValid(r rules.Rules) bool {
 	in := func(v, lo, hi int) bool { return lo <= v && v <= hi }
 	return in(r.MaxShiftMinutes, 60, 960) && in(r.MinRestMinutes, 0, 2880) && in(r.MaxWeeklyMinutes, 60, 10080) &&
-		in(r.MaxConsecutiveDays, 1, 31) && in(r.PublishNoticeDays, 0, 60) && r.MaxWeeklyMinutes >= r.MaxShiftMinutes
+		in(r.MaxConsecutiveDays, 1, 31) && in(r.PublishNoticeDays, 0, 60) && r.MaxWeeklyMinutes >= r.MaxShiftMinutes &&
+		(r.RegularShiftMinutes == 0 || in(r.RegularShiftMinutes, 60, r.MaxShiftMinutes))
 }
 
 type policyHarness struct {

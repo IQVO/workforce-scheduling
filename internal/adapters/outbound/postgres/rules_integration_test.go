@@ -487,3 +487,62 @@ func TestAPolicyAndItsEventCommitTogetherOrNotAtAll(t *testing.T) {
 		t.Fatalf("events = %v, want one WorkRulePolicyChanged", names)
 	}
 }
+
+const insertRegularSQL = `INSERT INTO work_rule_policies (site, max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days,
+		publish_notice_days, regular_shift_minutes, version, defined_at, updated_at)
+	VALUES (@site, @shift, @rest, @weekly, @days, @notice, @regular, @version, @defined::timestamptz, @updated::timestamptz)`
+
+// The CHECK of the optional regular shift mirrors the domain: NULL, or from 60 up to the longest shift of the same row.
+func TestTheRegularShiftColumnRefusesWhatTheDomainRefuses(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.NewPool(t)
+	row := func(site string, shift int, regular any) pgx.NamedArgs {
+		r := rulesRow(pgx.NamedArgs{"site": site, "shift": shift})
+		r["regular"] = regular
+		return r
+	}
+	for name, r := range map[string]pgx.NamedArgs{"below an hour": row("A", 600, 59), "zero is stored as null, never 0": row("B", 600, 0), "above the longest shift": row("C", 600, 601), "negative": row("D", 600, -60)} {
+		expectRefusal(ctx, t, pool, name, insertRegularSQL, r, checkViolation, "work_rule_policies_regular_shift_check")
+	}
+	for name, r := range map[string]pgx.NamedArgs{"none": row("E", 600, nil), "an hour": row("F", 600, 60), "equal to the longest shift": row("G", 600, 600), "the calendar ceiling": row("H", 960, 960)} {
+		if _, err := pool.Exec(ctx, insertRegularSQL, r); err != nil {
+			t.Fatalf("%s must be accepted: %v", name, err)
+		}
+	}
+}
+
+// Migration 0012 on its own: a row written before it keeps NULL (no regular shift), one step down removes the column and keeps the
+// row, and one step up brings the column back as NULL.
+func TestMigration0012AddsAndRemovesTheRegularShiftWithoutTouchingTheRows(t *testing.T) {
+	dsn := pgtest.EmptyURL(t)
+	if err := postgres.RunMigrations(dsn); err != nil {
+		t.Fatal(err)
+	}
+	m, err := postgres.Migrator(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.Close() }()
+	conn, ctx := connect(t, dsn)
+	if _, err := conn.Exec(ctx, insertRegularSQL, func() pgx.NamedArgs { r := rulesRow(nil); r["regular"] = 480; return r }()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Migrate(11); err != nil {
+		t.Fatalf("down to 11: %v", err)
+	}
+	var shift int
+	if err := conn.QueryRow(ctx, `SELECT max_shift_minutes FROM work_rule_policies WHERE site = 'WH1'`).Scan(&shift); err != nil || shift != 600 {
+		t.Fatalf("the row after the down step: %d, %v", shift, err)
+	}
+	var cols int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'work_rule_policies' AND column_name = 'regular_shift_minutes'`).Scan(&cols); err != nil || cols != 0 {
+		t.Fatalf("the column survived its down migration: %d, %v", cols, err)
+	}
+	if err := m.Migrate(12); err != nil {
+		t.Fatalf("up to 12: %v", err)
+	}
+	var regular *int
+	if err := conn.QueryRow(ctx, `SELECT regular_shift_minutes FROM work_rule_policies WHERE site = 'WH1'`).Scan(&regular); err != nil || regular != nil {
+		t.Fatalf("a row from before the column reads %v, %v: want NULL", regular, err)
+	}
+}

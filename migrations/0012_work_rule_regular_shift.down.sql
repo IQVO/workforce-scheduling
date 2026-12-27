@@ -1,0 +1,2 @@
+ALTER TABLE work_rule_policies DROP CONSTRAINT work_rule_policies_regular_shift_check;
+ALTER TABLE work_rule_policies DROP COLUMN regular_shift_minutes;
