@@ -15,6 +15,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
+	"github.com/claudioed/workforce-scheduling/internal/domain/proposal"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
 )
@@ -101,6 +102,11 @@ func tappedProposalPool(t *testing.T, associates, shifts int) (*pgxpool.Pool, *p
 		`INSERT INTO work_schedules (site, from_date, to_date, status, version, late_changes, opened_at, updated_at)
 			SELECT s.site, date '2027-01-04' + w * 7, date '2027-01-10' + w * 7, 'DRAFT', 1, 0, timestamptz '2026-12-01', timestamptz '2026-12-01'
 			FROM (VALUES ('WH1'), ('WH2'), ('WH3')) s(site) CROSS JOIN generate_series(0, 499) w`,
+		fmt.Sprintf(`INSERT INTO work_schedule_assignments (site, from_date, to_date, associate_id, scheduled_shift_id, intended_path, shift_date, shift_start, shift_end)
+			SELECT 'WH1', date '2027-01-04', date '2027-01-10', 'A' || lpad(g::text, 6, '0'), ('0194f3c2-7b1a-7c3e-8a5d-' || lpad(to_hex(g * 4 + k), 12, '0'))::uuid, 'PICK',
+			       date '2027-01-04' + k, timestamptz '2027-01-04 08:00+00' + k * interval '1 day', timestamptz '2027-01-04 16:00+00' + k * interval '1 day'
+			FROM generate_series(1, %d) g CROSS JOIN generate_series(0, 2) k`, associates),
+		`ANALYZE work_schedule_assignments`,
 		`ANALYZE work_profiles`, `ANALYZE work_profile_qualifications`, `ANALYZE scheduled_shifts`, `ANALYZE coverage`, `ANALYZE work_schedules`,
 	} {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
@@ -168,7 +174,7 @@ func TestTheReadsOfAProposalAreBoundedByIndexesAt50000AssociatesAnd5000Shifts(t 
 	noSeqScanOn(t, "the schedules of a window", sql, plan, big...)
 
 	for _, paths := range [][]shared.QualificationName{nil, {"PICK"}, {"PICK", "PACK", "FORKLIFT"}} {
-		gaps, err := reader.OpenGaps(ctx, repository.GapQuery{Site: "WH1", From: day("2027-02-01"), To: day("2027-02-14"), Paths: paths, Limit: 501})
+		gaps, err := reader.OpenGaps(ctx, repository.GapQuery{Site: "WH1", From: day("2027-02-01"), To: day("2027-02-14"), Paths: paths, Limit: proposal.MaxGaps + 1})
 		if err != nil || len(gaps) == 0 {
 			t.Fatalf("%d gaps, %v", len(gaps), err)
 		}
@@ -180,8 +186,8 @@ func TestTheReadsOfAProposalAreBoundedByIndexesAt50000AssociatesAnd5000Shifts(t 
 	}
 
 	for _, paths := range [][]shared.QualificationName{nil, {"PICK"}, {"FORKLIFT"}, {"PICK", "PACK"}} {
-		pool2, err := reader.Candidates(ctx, repository.CandidateQuery{Site: "WH1", From: day("2027-02-01"), To: day("2027-02-14"), Paths: paths, Limit: 1000})
-		if err != nil || len(pool2.Associates) == 0 || len(pool2.Associates) > 1000 {
+		pool2, err := reader.Candidates(ctx, repository.CandidateQuery{Site: "WH1", From: day("2027-02-01"), To: day("2027-02-14"), Paths: paths, Limit: proposal.MaxQualified})
+		if err != nil || len(pool2.Associates) == 0 || len(pool2.Associates) > proposal.MaxQualified {
 			t.Fatalf("%d candidates, %v", len(pool2.Associates), err)
 		}
 		sql, plan := tap.planOf(t, pool, "FROM work_profiles p WHERE")
@@ -194,6 +200,50 @@ func TestTheReadsOfAProposalAreBoundedByIndexesAt50000AssociatesAnd5000Shifts(t 
 		if !strings.Contains(sql, "LIMIT") {
 			t.Errorf("the candidates are not bounded: %s", sql)
 		}
+		if _, args := tap.last("FROM work_profiles p WHERE"); args[len(args)-1] != proposal.MaxQualified+1 {
+			t.Errorf("the candidates are read with a limit of %v, want the %d the use case allows, one more to know", args[len(args)-1], proposal.MaxQualified+1)
+		}
+	}
+
+	// The minutes of the most associates a proposal reads are ONE statement served by the index of the assignments by associate.
+	ids := make([]shared.AssociateId, repository.MaxMinutesAssociates)
+	for i := range ids {
+		ids[i] = shared.AssociateId(fmt.Sprintf("A%06d", i*8+1))
+	}
+	if _, err := reader.Minutes(ctx, ids, day("2027-02-01"), day("2027-02-14")); err != nil {
+		t.Fatal(err)
+	}
+	sql, plan = tap.planOf(t, pool, "FROM work_schedule_assignments")
+	if !strings.Contains(plan, "Seq Scan on work_schedule_assignments") && !strings.Contains(plan, "work_schedule_assignments_associate_day") {
+		t.Errorf("the minutes of the candidates are read in a way nobody expected:\n%s\n%s", sql, plan)
+	}
+	// 135,000 rows are few enough that the planner may read them whole for 5,000 ids and that is its choice; what the statement
+	// owes is that the index of the assignments by associate and day can serve it, which a planner told not to read the table
+	// whole shows.
+	_, args := tap.last("FROM work_schedule_assignments")
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	rows, err := tx.Query(ctx, "EXPLAIN "+sql, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, l)
+	}
+	rows.Close()
+	if indexed := strings.Join(lines, "\n"); !strings.Contains(indexed, "work_schedule_assignments_associate_day") {
+		t.Errorf("the index of the assignments by associate and day cannot serve the minutes:\n%s", indexed)
 	}
 }
 

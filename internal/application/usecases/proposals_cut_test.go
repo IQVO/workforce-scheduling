@@ -161,3 +161,27 @@ func TestACancelledRequestStopsTheProposal(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The minutes of every qualified associate decide the cut, not the minutes of the ones with the lowest ids: P4 and P5 work more
+// than P1 to P3 and P6 works nothing, so two heads go to P6 and P1 whether the pool is cut to three or not.
+func TestTheMinutesOfEveryQualifiedAssociateDecideTheCut(t *testing.T) {
+	e, who := cutWorld(t, 2)
+	for i, day := range []string{"2026-12-28", "2026-12-29", "2026-12-30"} {
+		x := e.shift("WH1", fmt.Sprintf("X%d", i), day, "15:00", "23:00")
+		for _, p := range who[3:5] {
+			e.mustAssign(ref, p, x)
+		}
+	}
+	ids := func(v views.ProposalView) []string {
+		var out []string
+		for _, p := range v.Proposed {
+			out = append(out, p.AssociateId)
+		}
+		return out
+	}
+	full, cut := e.propose(cutWindow), mustPropose(t, e, cutAt(3), cutWindow)
+	want := []string{who[5], who[0]}
+	if !slices.Equal(ids(cut), want) || !slices.Equal(ids(full), want) {
+		t.Fatalf("cut to 3: %v, uncut: %v, want %v", ids(cut), ids(full), want)
+	}
+}

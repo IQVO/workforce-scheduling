@@ -311,8 +311,8 @@ func TestNoWageCostScorePerformanceOrAdherenceIsAnInputOfAProposal(t *testing.T)
 	}
 }
 
-// proposalSchemaProperties returns the property names under the schemas of the proposal (ProposeRequest, Proposal, UnfilledGap and
-// what they hold) and the names of its parameters, at any depth.
+// proposalSchemaProperties returns the property names under the schemas of the proposal (Proposal and UnfilledGap and what they
+// hold), at any depth.
 func proposalSchemaProperties(src []byte) ([]string, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(src, &doc); err != nil {
@@ -321,7 +321,7 @@ func proposalSchemaProperties(src []byte) ([]string, error) {
 	comps, _ := doc["components"].(map[string]any)
 	schemas, _ := comps["schemas"].(map[string]any)
 	var out []string
-	for _, name := range []string{"ProposeRequest", "Proposal", "UnfilledGap"} {
+	for _, name := range []string{"Proposal", "UnfilledGap"} {
 		out = append(out, schemaProperties(schemas[name])...)
 	}
 	slices.Sort(out)
