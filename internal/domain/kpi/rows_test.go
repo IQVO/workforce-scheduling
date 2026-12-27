@@ -130,8 +130,11 @@ func TestAdherenceRowRates(t *testing.T) {
 			t.Error("a shift with no heads has no rate")
 		}
 	}
+}
+
+func TestAdherenceTotalsHaveTheRatesOfTheirSums(t *testing.T) {
 	var tot kpi.AdherenceTotals
-	tot.Add(r)
+	tot.Add(kpi.AdherenceRow{Heads: 20, NoShows: 3, Late: 2})
 	tot.Add(kpi.AdherenceRow{Heads: 10, NoShows: 1})
 	if tot.Heads != 30 || tot.NoShows != 4 || tot.Late != 2 {
 		t.Errorf("totals = %+v", tot)
