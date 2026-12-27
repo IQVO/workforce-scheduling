@@ -104,7 +104,8 @@ func TestTheAdherenceSensorFindsEveryWayIn(t *testing.T) {
 // read it). Which file a decision lives in is not a way out: a new file is guarded by default.
 func guardedFromAdherence(path string) bool {
 	rel := filepath.ToSlash(path)
-	for _, dir := range []string{"../domain/schedule/", "../domain/rules/", "../domain/calendar/", "../domain/profile/", "../domain/coverage/"} {
+	// The proposal package decides who is put on a shift, so the adherence is never an input of it either (ADR 0020).
+	for _, dir := range []string{"../domain/schedule/", "../domain/rules/", "../domain/calendar/", "../domain/profile/", "../domain/coverage/", "../domain/proposal/"} {
 		if strings.HasPrefix(rel, dir) {
 			return true
 		}

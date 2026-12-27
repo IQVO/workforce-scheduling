@@ -40,4 +40,12 @@ var scheduleCatalogue = []catalogueEntry{
 	{schedule.ErrWeeklyMinutes, entry(422, "weekly-minutes-exceeded", "The associate would work more than the maximum minutes of the week"), replayRetryable},
 	{schedule.ErrConsecutiveDays, entry(422, "consecutive-days-exceeded", "The associate would work more than the maximum consecutive days"), replayRetryable},
 	{schedule.ErrInvalidPeriod, entry(422, "invalid-period", "The period of the work schedule is invalid"), replayFinal},
+
+	// The refusals of a schedule proposal. The proposal is a read that is not stored under a key, so the class is not read by any
+	// middleware; the entries say what the answer depends on all the same: the schedules and the gaps a later request can change.
+	{usecases.ErrProposalWindowTooLong, entry(422, "proposal-window-too-long", "The window of a proposal is longer than 14 days"), replayFinal},
+	{usecases.ErrProposalWindowSpansSchedules, entry(422, "proposal-window-spans-schedules", "The window must lie inside one work schedule of the site"), replayRetryable},
+	{usecases.ErrProposalTooManyGaps, entry(422, "proposal-too-many-gaps", "The window holds more open gaps than a proposal takes"), replayRetryable},
+	{usecases.ErrProposalTooLarge, entry(422, "proposal-too-large", "More associates are qualified than a proposal reads"), replayRetryable},
+	{usecases.ErrProposalTooManyPaths, entry(422, "proposal-too-many-paths", "A proposal names at most 20 paths"), replayFinal},
 }
