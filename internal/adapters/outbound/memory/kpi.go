@@ -1,0 +1,115 @@
+package memory
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/claudioed/workforce-scheduling/internal/application/ports"
+	"github.com/claudioed/workforce-scheduling/internal/application/repository"
+	"github.com/claudioed/workforce-scheduling/internal/domain/kpi"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
+)
+
+// KPIStore is the in-memory twin of the KPI projection and of its reader. It folds the same facts with the same version
+// guards as the Postgres adapter and answers the same reports, and it is held to the same contract suite. It holds no
+// associate id: an assignment is a row of an AssociateRef, as in the database.
+type KPIStore struct {
+	mu          sync.Mutex
+	claims      map[string]time.Time
+	shifts      map[shared.ScheduledShiftId]kpi.ShiftFact
+	coverage    map[coverageKey]kpi.CoverageFact
+	assignments map[assignmentKey]*assignmentRow
+	lateChanges map[string]lateRow
+	offers      map[string]kpi.OfferFact
+	// Statements counts the units of work and reads the store ran, so a test can assert that a report costs a constant number.
+	Statements int
+}
+
+type coverageKey struct {
+	shift shared.ScheduledShiftId
+	path  shared.QualificationName
+}
+
+type assignmentKey struct {
+	shift shared.ScheduledShiftId
+	ref   string
+}
+
+type assignmentRow struct {
+	present       bool
+	start         time.Time
+	assignVersion int64
+	outcome       kpi.Outcome
+	missVersion   int64
+}
+
+type lateRow struct {
+	shift shared.ScheduledShiftId
+	kind  kpi.LateKind
+}
+
+var (
+	_ ports.KPIProjection = (*KPIStore)(nil)
+	_ ports.KPIReader     = (*KPIStore)(nil)
+)
+
+// NewKPIStore returns an empty store.
+func NewKPIStore() *KPIStore {
+	return &KPIStore{
+		claims: map[string]time.Time{}, shifts: map[shared.ScheduledShiftId]kpi.ShiftFact{}, coverage: map[coverageKey]kpi.CoverageFact{},
+		assignments: map[assignmentKey]*assignmentRow{}, lateChanges: map[string]lateRow{}, offers: map[string]kpi.OfferFact{},
+	}
+}
+
+// Apply implements ports.KPIProjection.
+func (s *KPIStore) Apply(_ context.Context, ev repository.KPIEvent, fact kpi.Fact) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Statements++
+	if _, ok := s.claims[ev.ID]; ok {
+		return false, nil
+	}
+	s.claims[ev.ID] = ev.Time
+	switch f := fact.(type) {
+	case kpi.ShiftFact:
+		if held, ok := s.shifts[f.Shift]; !ok || kpi.Newer(held.Version, f.Version) {
+			s.shifts[f.Shift] = f
+		}
+	case kpi.CoverageFact:
+		k := coverageKey{f.Shift, f.Path}
+		if held, ok := s.coverage[k]; !ok || kpi.Newer(held.Version, f.Version) {
+			s.coverage[k] = f
+		}
+	case kpi.AssignmentFact:
+		s.applyAssignment(ev, f)
+	case kpi.MissFact:
+		row := s.row(f.Shift, f.Associate)
+		if kpi.Newer(row.missVersion, f.Version) {
+			row.outcome, row.missVersion = f.Outcome, f.Version
+		}
+	case kpi.OfferFact:
+		if held, ok := s.offers[f.Offer]; !ok || kpi.Newer(held.Version, f.Version) {
+			s.offers[f.Offer] = f
+		}
+	}
+	return true, nil
+}
+
+func (s *KPIStore) row(shift shared.ScheduledShiftId, a shared.AssociateId) *assignmentRow {
+	k := assignmentKey{shift, kpi.AssociateRef(a)}
+	if s.assignments[k] == nil {
+		s.assignments[k] = &assignmentRow{}
+	}
+	return s.assignments[k]
+}
+
+func (s *KPIStore) applyAssignment(ev repository.KPIEvent, f kpi.AssignmentFact) {
+	row := s.row(f.Shift, f.Associate)
+	if kpi.Newer(row.assignVersion, f.Version) {
+		row.present, row.start, row.assignVersion = f.Present, f.Start, f.Version
+	}
+	if kind, late := f.LateChange(); late {
+		s.lateChanges[ev.ID] = lateRow{shift: f.Shift, kind: kind}
+	}
+}

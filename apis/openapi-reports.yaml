@@ -1,0 +1,526 @@
+openapi: 3.1.0
+info:
+  title: workforce-scheduling Reports API
+  version: 1.0.0
+  description: |
+    The READ-ONLY analytical surface of workforce-scheduling's workforce KPIs (ADR 0021), served by the separate
+    `cmd/scheduling-reports` binary over a read-only Postgres pool against the ANALYTICAL database. It is NOT the OLTP API of
+    `cmd/api` (`apis/openapi.yaml`): a different binary, port and database.
+
+    **Every figure is an aggregate.** The reports count heads per site, shift date, shift and path, and late changes per site and
+    week. No route, no field and no filter names an associate, and none ranks, scores or compares associates: the projection does
+    not hold an associate id (decision 6a: no individual measure is an input of a schedule, and adherence stays a report). A zero
+    in the adherence report means no miss was announced for those heads; where the attendance facts are not collected nothing is
+    announced and every miss reads zero.
+
+    **The figures are projections of this service's own events** (`apis/asyncapi.yaml`, topic `warehouse.workforce-scheduling.events`),
+    folded by `cmd/scheduling-projector`, the only writer. They are EVENTUALLY CONSISTENT: read `GET /reports/freshness` to see
+    how far the projection trails the stream. Every report is cut by the local date of the shift (`shift_date`, `YYYY-MM-DD`,
+    both ends of the window included); a fact whose shift the projection has not heard of yet is not counted until it has.
+
+    **Every report names one `site` and a window of at most 366 days** (`from` and `to`), so a read is bounded whatever the
+    estate holds. Lists are keyset paged (`limit` 1 to 500, default 100; `cursor`) in the byte order of their key and answer
+    `{items, nextCursor}`; repeat every filter on every page request. An empty window is `200` with `{"items": []}`. A rate is a
+    number in [0, 1], or `null` where its denominator is zero (never `0`, never an error).
+
+    Errors are RFC 7807 problem documents (`application/problem+json`) with
+    `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient database refusal is `503
+    temporarily-unavailable` with `Retry-After`. Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+    No route requires authentication (fleet decision 2026-09-11).
+  contact:
+    name: workforce-scheduling maintainers
+    url: https://github.com/IQVO/workforce-scheduling
+  license:
+    name: UNLICENSED
+servers:
+  - url: http://localhost:8092
+    description: Local development (cmd/scheduling-reports, HTTP_ADDR default :8092)
+tags:
+  - name: Reports
+    description: The workforce KPIs of one site, as aggregates.
+  - name: Health
+    description: Liveness and readiness of the reports process.
+paths:
+  /healthz:
+    get:
+      operationId: getReportsHealthz
+      summary: Liveness probe
+      description: Reports that the reports process is up. It does not touch the analytical database.
+      tags: [Health]
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+  /readyz:
+    get:
+      operationId: getReportsReadyz
+      summary: Readiness probe
+      description: 200 while the drain gate is open and the analytical database answers a ping; `503 dependency-unavailable` (a problem document) while it does not.
+      tags: [Health]
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /metrics:
+    get:
+      operationId: getReportsMetrics
+      summary: Prometheus scrape
+      description: The Prometheus text exposition of the reports process (series `workforce_scheduling_reports_*`). Carries no associate, shift or database text.
+      tags: [Health]
+      responses:
+        "200":
+          description: The metrics.
+          content:
+            text/plain:
+              schema: { type: string }
+  /reports/coverage:
+    get:
+      operationId: getCoverageReport
+      summary: Schedule coverage per shift date and path
+      description: |
+        The coverage of the site's published rosters, one row per (`shift_date`, `path_id`), summed over the shifts of the day and
+        ordered by the bytes of (date, path). The formulas, per shift and path then summed:
+
+        - `required_heads`: the heads a labour plan requires.
+        - `scheduled_heads`: the heads of the PUBLISHED rosters on that path. Every one of them passed the qualification check of the
+          roster when it was assigned and again when the schedule was published, so they are qualified heads.
+        - `counted_heads` = `min(scheduled_heads, required_heads)` per shift and path, summed: a surplus on one shift does not pay for
+          a gap on another.
+        - `gap_heads` = `required_heads - counted_heads`; `surplus_heads` = `scheduled_heads - counted_heads`.
+        - `coverage` = `counted_heads / required_heads`, a number in [0, 1], `null` where `required_heads` is 0.
+
+        **Population.** The projection learns a requirement only from `CoverageGapDetected`, which this service raises when the gap of
+        a shift and path CHANGES; a key whose first computation had no gap raises nothing. So the report covers the shifts and paths
+        that announced a gap at least once (and then every change, to zero included): a shift covered from the first moment is
+        absent, and the figure reads lower than the whole roster's. Cancelled shifts are left out. Figures are aggregates of heads.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page of coverage rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoveragePage" }
+              example:
+                items:
+                  - { shift_date: "2027-01-04", path_id: PICK, required_heads: 30, scheduled_heads: 27, counted_heads: 24, gap_heads: 6, surplus_heads: 3, coverage: 0.8 }
+                nextCursor: eyJkIjoiMjAyNy0wMS0wNCIsImsiOiJQSUNLIn0
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/stability:
+    get:
+      operationId: getStabilityReport
+      summary: Late changes of the roster per week
+      description: |
+        The schedule stability of the site: one row per ISO week (`week_start` is its Monday), the weeks of the days of the window,
+        ordered by week. A late change is an assignment added to, or removed from, a PUBLISHED roster inside the notice window of
+        the site's work rules (`publish_notice_days`), as the roster flagged it (`late`).
+
+        - `late_added` and `late_removed` count the events; `late_changes` is their sum. A change counts once per event, so an
+          assignment added, removed and added again inside the window is three.
+        - The week is the week of the shift's date, not of the change. A week cut by the window holds only the shift dates inside it.
+
+        These are counts, not a share: no head count is a denominator of stability. Figures are aggregates.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page of weeks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StabilityPage" }
+              example:
+                items:
+                  - { week_start: "2027-01-04", late_added: 5, late_removed: 2, late_changes: 7 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/adherence:
+    get:
+      operationId: getAdherenceReport
+      summary: No shows and late starts per shift date and shift
+      description: |
+        The adherence of the site's published rosters AGGREGATED per (`shift_date`, `shift_code`), ordered by the bytes of (date, code).
+        There is no per-associate series, ranking or filter, here or anywhere: a row says how many heads were scheduled and how many
+        of them missed, never which.
+
+        - `scheduled_heads`: the assignments that stand on shifts that have STARTED (a shift that has not begun, as of the clock of
+          the reports process, has no miss to count), cancelled shifts left out.
+        - `no_shows` and `late_starts`: of those, the ones whose last announced miss (`ScheduleAdherenceMissed`; the highest version
+          wins, so a no show that turned into a late start counts as a late start) is that outcome.
+        - `no_show_rate` = `no_shows / scheduled_heads`; `late_rate` = `late_starts / scheduled_heads`; `miss_rate` = `(no_shows +
+          late_starts) / scheduled_heads`. All in [0, 1], `null` where `scheduled_heads` is 0; the first two add up to the third.
+
+        A miss exists only where the attendance facts of the floor are collected (ADR 0016); elsewhere every row reads zero misses.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page of shift rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdherencePage" }
+              example:
+                items:
+                  - { shift_date: "2027-01-04", shift_code: NIGHT, scheduled_heads: 40, no_shows: 2, late_starts: 3, no_show_rate: 0.05, late_rate: 0.075, miss_rate: 0.125 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/flex:
+    get:
+      operationId: getFlexReport
+      summary: Flex offers per shift date
+      description: |
+        The flex offers (ADR 0019) of the site per `shift_date` of their shift, ordered by date. Every figure is a count over the
+        offers in their latest state (the highest version of each).
+
+        - `vet_offers_opened`: VET offers (voluntary extra time) opened; `vet_offers_filled`: of those, the ones that closed `FILLED`.
+          `vet_fill_rate` = `vet_offers_filled / vet_offers_opened`.
+        - `vet_ended_heads_offered` and `vet_ended_heads_accepted`: the heads offered and taken over the VET offers that have ENDED, for
+          whatever reason. `vet_head_fill_rate` = `vet_ended_heads_accepted / vet_ended_heads_offered` (the fill rate of ADR 0019).
+        - `vto_offers_opened`, `vto_heads_offered` and `vto_heads_accepted`: the VTO offers (voluntary time off) and their heads, open
+          or ended. `vto_uptake` = `vto_heads_accepted / vto_heads_offered`.
+
+        Rates are in [0, 1], `null` where the denominator is 0. The offers of a cancelled shift count (they ended `SHIFT_CANCELLED`).
+        Figures are aggregates; an offer event names no associate.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page of days.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FlexPage" }
+              example:
+                items:
+                  - shift_date: "2027-01-04"
+                    vet_offers_opened: 4
+                    vet_offers_filled: 3
+                    vet_fill_rate: 0.75
+                    vet_ended_heads_offered: 10
+                    vet_ended_heads_accepted: 8
+                    vet_head_fill_rate: 0.8
+                    vto_offers_opened: 1
+                    vto_heads_offered: 6
+                    vto_heads_accepted: 2
+                    vto_uptake: 0.3333333333333333
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/summary:
+    get:
+      operationId: getSummaryReport
+      summary: Every KPI of one site over a window, as sums
+      description: |
+        The five workforce KPIs of the site over the window, each the SUM of the rows of its report (the totals equal the sum of the
+        parts, and a rate is the ratio of the sums, never the mean of the rates). It takes no `limit` or `cursor`: it is one object.
+
+        - `coverage`, `stability`, `adherence` and `flex`: the totals of `GET /reports/coverage`, `/stability`, `/adherence` and
+          `/flex` over the same site and window, with the formulas of those routes.
+        - `as_of`: the instant the adherence took as now, to say which shifts had started.
+        - `overtime`: the overtime share of scheduled hours (scheduled minutes above the site's regular threshold over scheduled
+          minutes) is NOT AVAILABLE: the work rules of a site (`WorkRulePolicyChanged`) carry a weekly maximum that the roster never lets
+          a week pass and no regular threshold, so nothing in this service's events says where overtime begins. `available` is false
+          and `missing_field` names the field that would make it computable; no figure is invented from the maximum.
+
+        All figures are aggregates.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+      responses:
+        "200":
+          description: The KPIs of the site over the window.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Summary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/freshness:
+    get:
+      operationId: getReportFreshness
+      summary: How far the projection trails the event stream
+      description: |
+        The age of the newest event the projector applied: `last_event_at` is its CloudEvents `time` and `lag_seconds` is the clock of
+        the reports process minus that time, never negative. Both are `null` while the projection holds no event. A growing lag
+        means the projector is behind or stopped; an empty projection and a perfectly fresh one both look quiet, so read it with a
+        report. Takes no parameter.
+      tags: [Reports]
+      responses:
+        "200":
+          description: The lag.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Freshness" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  parameters:
+    Site:
+      name: site
+      in: query
+      required: true
+      description: The site, written exactly (no surrounding whitespace). Every report is one site.
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    From:
+      name: from
+      in: query
+      required: true
+      description: The first shift date of the window, `YYYY-MM-DD`, included.
+      schema: { type: string, format: date }
+    To:
+      name: to
+      in: query
+      required: true
+      description: The last shift date of the window, `YYYY-MM-DD`, included. At most 366 days from `from`, both ends counted.
+      schema: { type: string, format: date }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size, 1 to 500 (default 100).
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The `nextCursor` of the previous page; every filter must be repeated with it.
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: |
+        The request itself is malformed. Problem types: `unknown-query-parameter`, `invalid-query-parameter` (a missing `site`, `from` or
+        `to`, a date that is not `YYYY-MM-DD`, a site not written exactly, a parameter repeated, a `limit` that is not an integer),
+        `invalid-list-query` (a `limit` outside 1 to 500, or a `cursor` that is not one this service wrote for this report and window).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-query-parameter
+            title: Query parameter is invalid
+            status: 400
+            detail: "query parameter is invalid: site is required"
+            instance: /reports/coverage
+    Unprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-site-code`, `invalid-local-date`, `invalid-range` (`to` before
+        `from`, or more than 366 days). All FINAL.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-range
+            title: Date range is invalid
+            status: 422
+            detail: "kpi: the window must run from a day to a day on or after it, at most 366 days"
+            instance: /reports/coverage
+    InternalError:
+      description: The analytical database could not be read (`internal-error`). The detail never echoes the cause.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unavailable:
+      description: A transient database refusal (`temporarily-unavailable`, with `Retry-After`) or a dependency that is not up (`dependency-unavailable`). Send the same request again.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Problem:
+      type: object
+      description: An RFC 7807 problem document.
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, format: uri, description: "`https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`" }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, description: The request path. }
+    Rate:
+      type: [number, "null"]
+      minimum: 0
+      maximum: 1
+      description: A share in [0, 1]; null where its denominator is zero.
+    CoverageRow:
+      type: object
+      description: The coverage of one site-day on one path, summed over the shifts of the day. An aggregate of heads.
+      required: [shift_date, path_id, required_heads, scheduled_heads, counted_heads, gap_heads, surplus_heads, coverage]
+      properties:
+        shift_date: { type: string, format: date }
+        path_id: { type: string, description: The process path. }
+        required_heads: { type: integer, minimum: 0, description: The heads the labour plans require. }
+        scheduled_heads: { type: integer, minimum: 0, description: The heads of the published rosters on the path (all qualified). }
+        counted_heads: { type: integer, minimum: 0, description: "Per shift and path `min(scheduled, required)`, summed." }
+        gap_heads: { type: integer, minimum: 0, description: "`required_heads - counted_heads`." }
+        surplus_heads: { type: integer, minimum: 0, description: "`scheduled_heads - counted_heads`." }
+        coverage: { $ref: "#/components/schemas/Rate", description: "`counted_heads / required_heads`." }
+    CoveragePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/CoverageRow" } }
+        nextCursor: { type: string, description: Absent on the last page. }
+    StabilityRow:
+      type: object
+      description: The late changes of one site-week. Counts.
+      required: [week_start, late_added, late_removed, late_changes]
+      properties:
+        week_start: { type: string, format: date, description: The Monday of the ISO week. }
+        late_added: { type: integer, minimum: 0 }
+        late_removed: { type: integer, minimum: 0 }
+        late_changes: { type: integer, minimum: 0, description: "`late_added + late_removed`." }
+    StabilityPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/StabilityRow" } }
+        nextCursor: { type: string, description: Absent on the last page. }
+    AdherenceRow:
+      type: object
+      description: The misses of one shift of one site-day, as counts of heads. It never says which associate.
+      required: [shift_date, shift_code, scheduled_heads, no_shows, late_starts, no_show_rate, late_rate, miss_rate]
+      properties:
+        shift_date: { type: string, format: date }
+        shift_code: { type: string }
+        scheduled_heads: { type: integer, minimum: 0 }
+        no_shows: { type: integer, minimum: 0 }
+        late_starts: { type: integer, minimum: 0 }
+        no_show_rate: { $ref: "#/components/schemas/Rate", description: "`no_shows / scheduled_heads`." }
+        late_rate: { $ref: "#/components/schemas/Rate", description: "`late_starts / scheduled_heads`." }
+        miss_rate: { $ref: "#/components/schemas/Rate", description: "`(no_shows + late_starts) / scheduled_heads`." }
+    AdherencePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/AdherenceRow" } }
+        nextCursor: { type: string, description: Absent on the last page. }
+    FlexFigures:
+      type: object
+      description: The flex offers of a set of shifts, as counts and the rates over them.
+      required: [vet_offers_opened, vet_offers_filled, vet_fill_rate, vet_ended_heads_offered, vet_ended_heads_accepted, vet_head_fill_rate, vto_offers_opened, vto_heads_offered, vto_heads_accepted, vto_uptake]
+      properties:
+        vet_offers_opened: { type: integer, minimum: 0 }
+        vet_offers_filled: { type: integer, minimum: 0 }
+        vet_fill_rate: { $ref: "#/components/schemas/Rate", description: "`vet_offers_filled / vet_offers_opened`." }
+        vet_ended_heads_offered: { type: integer, minimum: 0 }
+        vet_ended_heads_accepted: { type: integer, minimum: 0 }
+        vet_head_fill_rate: { $ref: "#/components/schemas/Rate", description: "`vet_ended_heads_accepted / vet_ended_heads_offered`." }
+        vto_offers_opened: { type: integer, minimum: 0 }
+        vto_heads_offered: { type: integer, minimum: 0 }
+        vto_heads_accepted: { type: integer, minimum: 0 }
+        vto_uptake: { $ref: "#/components/schemas/Rate", description: "`vto_heads_accepted / vto_heads_offered`." }
+    FlexRow:
+      description: The flex offers of one site-day.
+      allOf:
+        - { $ref: "#/components/schemas/FlexFigures" }
+        - type: object
+          required: [shift_date]
+          properties:
+            shift_date: { type: string, format: date }
+    FlexPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/FlexRow" } }
+        nextCursor: { type: string, description: Absent on the last page. }
+    CoverageTotals:
+      type: object
+      description: The sum of the coverage rows of the window.
+      required: [required_heads, scheduled_heads, counted_heads, gap_heads, surplus_heads, coverage]
+      properties:
+        required_heads: { type: integer, minimum: 0 }
+        scheduled_heads: { type: integer, minimum: 0 }
+        counted_heads: { type: integer, minimum: 0 }
+        gap_heads: { type: integer, minimum: 0 }
+        surplus_heads: { type: integer, minimum: 0 }
+        coverage: { $ref: "#/components/schemas/Rate", description: "`counted_heads / required_heads` over the sums." }
+    StabilityTotals:
+      type: object
+      description: The sum of the stability rows of the window.
+      required: [late_added, late_removed, late_changes]
+      properties:
+        late_added: { type: integer, minimum: 0 }
+        late_removed: { type: integer, minimum: 0 }
+        late_changes: { type: integer, minimum: 0 }
+    AdherenceTotals:
+      type: object
+      description: The sum of the adherence rows of the window.
+      required: [scheduled_heads, no_shows, late_starts, no_show_rate, late_rate, miss_rate]
+      properties:
+        scheduled_heads: { type: integer, minimum: 0 }
+        no_shows: { type: integer, minimum: 0 }
+        late_starts: { type: integer, minimum: 0 }
+        no_show_rate: { $ref: "#/components/schemas/Rate" }
+        late_rate: { $ref: "#/components/schemas/Rate" }
+        miss_rate: { $ref: "#/components/schemas/Rate" }
+    Overtime:
+      type: object
+      description: The overtime share of scheduled hours, which this service cannot compute from its own events.
+      required: [available, reason, missing_field]
+      properties:
+        available: { type: boolean, description: Always false today. }
+        reason: { type: string }
+        missing_field: { type: string, description: The field of an event that would make the figure computable. }
+    Summary:
+      type: object
+      description: Every KPI of one site over a window, as the sums of the rows of the reports.
+      required: [site, from, to, as_of, coverage, stability, adherence, flex, overtime]
+      properties:
+        site: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        as_of: { type: string, format: date-time, description: The instant the adherence took as now. }
+        coverage: { $ref: "#/components/schemas/CoverageTotals" }
+        stability: { $ref: "#/components/schemas/StabilityTotals" }
+        adherence: { $ref: "#/components/schemas/AdherenceTotals" }
+        flex: { $ref: "#/components/schemas/FlexFigures" }
+        overtime: { $ref: "#/components/schemas/Overtime" }
+    Freshness:
+      type: object
+      required: [last_event_at, lag_seconds]
+      properties:
+        last_event_at: { type: [string, "null"], format: date-time, description: The CloudEvents time of the newest event applied. }
+        lag_seconds: { type: [number, "null"], minimum: 0, description: The clock of the reports process minus last_event_at. }
