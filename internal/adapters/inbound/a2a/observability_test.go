@@ -40,7 +40,7 @@ func skillSpans(rec *tracetest.SpanRecorder) []sdktrace.ReadOnlySpan {
 func attrs(kv []attribute.KeyValue) map[string]string {
 	out := map[string]string{}
 	for _, a := range kv {
-		out[string(a.Key)] = a.Value.Emit()
+		out[string(a.Key)] = a.Value.String()
 	}
 	return out
 }
