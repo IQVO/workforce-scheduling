@@ -156,3 +156,39 @@ func (r *ProposalReader) Candidates(ctx context.Context, q repository.CandidateQ
 	}
 	return pool, nil
 }
+
+// Minutes implements ports.ProposalReader: ONE statement over the ids, however many, served by the index of the assignments by
+// associate and day. The whole minutes of each assignment are summed, as the roster's own window reckons them.
+func (r *ProposalReader) Minutes(ctx context.Context, associates []shared.AssociateId, from, to shared.LocalDate) (map[shared.AssociateId]int, error) {
+	if len(associates) > repository.MaxMinutesAssociates || !from.Valid() || !to.Valid() || to.Before(from) {
+		return nil, repository.ErrInvalidProposalQuery
+	}
+	out := map[shared.AssociateId]int{}
+	if len(associates) == 0 {
+		return out, nil
+	}
+	ids := make([]string, len(associates))
+	for i, a := range associates {
+		ids[i] = a.String()
+	}
+	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT associate_id, sum(floor(extract(epoch FROM (shift_end - shift_start)) / 60))::bigint
+		FROM work_schedule_assignments
+		WHERE associate_id = ANY($1::text[]) AND shift_date BETWEEN $2::date AND $3::date
+		GROUP BY associate_id`, ids, from.String(), to.String())
+	if err != nil {
+		return nil, fmt.Errorf("read the minutes of the candidates of a proposal: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var minutes int64
+		if err := rows.Scan(&id, &minutes); err != nil {
+			return nil, fmt.Errorf("read the minutes of the candidates of a proposal: %w", err)
+		}
+		out[shared.AssociateId(id)] = int(minutes)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the minutes of the candidates of a proposal: %w", err)
+	}
+	return out, nil
+}

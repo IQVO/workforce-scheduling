@@ -90,6 +90,9 @@ func (c ProposalCounters) ScheduleProposed(ctx context.Context, outcome reposito
 		if errors.Is(err, ports.ErrNotFound) {
 			reason = "not-found"
 		}
+		if outcome.Unclassified { // the roster refused a candidate for a reason a proposal was not taught: a defect, counted
+			reason = "unclassified"
+		}
 	case outcome.Truncated:
 		reason = "truncated"
 	}

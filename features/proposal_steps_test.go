@@ -102,7 +102,19 @@ func (w *world) proposalLeavesGap(path, code, date string, missing int, reason s
 
 func registerProposal(sc *godog.ScenarioContext, w *world) {
 	sc.Step(`^a proposal is asked for \"([^\"]*)\" to \"([^\"]*)\"$`, func(from, to string) error {
-		w.send("POST", "/sites/WH1/schedule-proposals", "", jsonBody(map[string]string{"from": from, "to": to}))
+		w.send("GET", "/sites/WH1/schedule-proposals?from="+from+"&to="+to, "", "")
+		return nil
+	})
+	sc.Step(`^a proposal is asked for \"([^\"]*)\" to \"([^\"]*)\" over (\d+) paths$`, func(from, to string, n int) error {
+		q := "from=" + from + "&to=" + to
+		for i := 0; i < n; i++ {
+			q += fmt.Sprintf("&path=P%02d", i)
+		}
+		w.send("GET", "/sites/WH1/schedule-proposals?"+q, "", "")
+		return nil
+	})
+	sc.Step(`^a proposal is asked for \"([^\"]*)\" to \"([^\"]*)\" with the parameter \"([^\"]*)\"$`, func(from, to, extra string) error {
+		w.send("GET", "/sites/WH1/schedule-proposals?from="+from+"&to="+to+"&"+extra, "", "")
 		return nil
 	})
 	sc.Step(`^the proposed assignments are applied to the roster$`, w.applyProposal)

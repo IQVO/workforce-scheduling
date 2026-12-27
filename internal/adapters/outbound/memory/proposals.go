@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/application/repository"
@@ -126,4 +127,33 @@ func (p proposalReader) Candidates(ctx context.Context, q repository.CandidateQu
 		pool.Associates = append(pool.Associates, shared.AssociateId(id))
 	}
 	return pool, nil
+}
+
+func (p proposalReader) Minutes(ctx context.Context, associates []shared.AssociateId, from, to shared.LocalDate) (map[shared.AssociateId]int, error) {
+	if len(associates) > repository.MaxMinutesAssociates || !from.Valid() || !to.Valid() || to.Before(from) {
+		return nil, repository.ErrInvalidProposalQuery
+	}
+	want := make(map[string]bool, len(associates))
+	for _, a := range associates {
+		want[a.String()] = true
+	}
+	out := map[shared.AssociateId]int{}
+	var err error
+	p.s.locked(ctx, func() {
+		for _, row := range p.s.st.schedules {
+			for _, a := range row.snap.Assignments {
+				if !want[a.AssociateId] {
+					continue
+				}
+				var date shared.LocalDate
+				if date, err = shared.ParseLocalDate(a.Date); err != nil {
+					return
+				}
+				if !date.Before(from) && !date.After(to) {
+					out[shared.AssociateId(a.AssociateId)] += int(a.ShiftEnd.Sub(a.ShiftStart) / time.Minute)
+				}
+			}
+		}
+	})
+	return out, err
 }

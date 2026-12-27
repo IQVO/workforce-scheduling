@@ -404,3 +404,20 @@ func TestAServiceWithoutAPortRefusesToBuild(t *testing.T) {
 }
 
 var _ ports.ProposalStrategy = usecases.GreedyStrategy{}
+
+// The associate who is on the shift already and does not hold the path that day is not qualified: the reason is the qualification.
+func TestAnAssociateOnTheShiftWhoIsNotQualifiedThatDayIsNoQualifiedAssociate(t *testing.T) {
+	e := newSchedEnv(t)
+	e.open(ref)
+	shift := e.shift("WH1", "MON", "2026-12-28", "06:00", "14:00")
+	e.plan(shift, "PICK", 1)
+	e.person("X", "WH1")
+	e.qualify("X", "PICK", "2026-12-29", "") // holds PICK from the day AFTER the shift
+	if _, err := e.assign(ref, "X", shift, ""); err != nil {
+		t.Fatal(err)
+	}
+	v := e.propose(monTue)
+	if len(v.Unfilled) != 1 || v.Unfilled[0].Reason != "NO_QUALIFIED_ASSOCIATE" {
+		t.Fatalf("%+v", v.Unfilled)
+	}
+}

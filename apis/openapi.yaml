@@ -68,11 +68,11 @@ info:
     performance field and none of them decides who may accept. Opening, each head and the end raise `FlexOfferOpened`,
     `FlexOfferAccepted` and `FlexOfferClosed`.
 
-    The **schedule proposals** (ADR 0020): `POST /sites/{site}/schedule-proposals` answers which associates a deterministic greedy would put on
-    the open gaps of the coverage in a window, and the gaps it could not fill with the reason. It is a read-only computation: nothing is
+    The **schedule proposals** (ADR 0020): `GET /sites/{site}/schedule-proposals` answers which associates a deterministic greedy would put on
+    the open gaps of the coverage in a window, and the gaps it could not fill with the reason. It is a safe read: nothing is
     stored, nothing is published, no event is raised. The planner applies it through `assignments` and publishes as before.
 
-    Every `POST` and `PUT` but the schedule proposal (which stores nothing) is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
+    Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
     carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
     is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
     for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
@@ -1393,7 +1393,7 @@ paths:
           $ref: "#/components/responses/RouterProblem"
 
   /sites/{site}/schedule-proposals:
-    post:
+    get:
       operationId: proposeSchedule
       summary: Propose who to put on the open gaps of a window
       description: |
@@ -1403,56 +1403,89 @@ paths:
         what it wants through `POST .../assignments`, one call per entry of `proposed` in the order given (each entry has the body
         of that call), and publishes as before.
 
-        **Safe and idempotent, no `Idempotency-Key`.** The operation is a `POST` only because its input is a body. It reads one
-        read-only snapshot of the database, holds no lock and changes nothing, so a repeat is the same question asked again and no
-        key is read or stored. The answer is a function of the state it reads: the same state and the same request give the same
-        body, byte for byte (the generator reads no clock, no randomness and iterates no map).
+        **A safe GET.** It reads one read-only snapshot of the database, holds no lock and changes nothing, so a repeat is the same
+        question asked again; it takes no body and no `Idempotency-Key`. The answer is a function of the state it reads: the same
+        state and the same request give the same body, byte for byte (the generator reads no clock, no randomness and iterates no
+        map). It is not a collection and takes no `limit` or `cursor`: the window is mandatory and bounded (below).
 
         **The schedule.** The window must lie inside ONE work schedule of the site, `DRAFT` or `PUBLISHED`: none holds it is
-        `404 work-schedule-not-found`, more than one or a window that leaves the schedule is `422 proposal-window-spans-schedules`.
-        The answer's `schedule` names the schedule and the version it had when it was read: the proposal can be stale by the time it
-        is applied (an assignment, a time off request, a cancelled shift may have come in), and applying it is safe all the same,
-        because every `assignments` call judges the assignment again under its own locks and a refusal is that call's own.
+        `404 work-schedule-not-found`, more than one or a window that leaves the schedule is `422 proposal-window-spans-schedules`
+        (a window over a month boundary is asked for in two requests). The answer's `schedule` names the schedule and the version it
+        had when it was read: the proposal can be stale by the time it is applied (an assignment, a time off request, a cancelled
+        shift may have come in), and applying it is safe all the same, because every `assignments` call judges the assignment again
+        under its own locks and a refusal is that call's own.
 
         **Which gaps.** The gap of a shift and a path is what the plan requires less the heads already on a roster for that path
         (the published ones and the draft ones; the coverage read model shows both): never more heads than that are proposed for
-        it. Gaps of cancelled shifts, of shifts of another site and of plans of another site are not gaps. `paths`, when given,
-        narrows the proposal to those paths. Existing assignments are never moved or removed: a proposal only adds.
+        it. Gaps of cancelled shifts, of shifts of another site and of plans of another site are not gaps. `path`, when given
+        (repeated, at most 20), narrows the proposal to those paths. Existing assignments are never moved or removed: a proposal
+        only adds.
 
         **Which associates.** Every proposed assignment passes exactly the checks of `POST .../assignments`, because the generator
         asks the roster itself (the same rule functions, never a copy): the home site, the qualification of the path and its
         expiry, the windows the associate cannot work, approved time off at any site, double booking in any schedule, the rest
         between shifts, the minutes of the ISO week and the days in a row of the site's work rules, and the cap of 5000 assignments
-        of a schedule. The candidates are the associates based at the site who hold one of the paths on a day of the window.
+        of a schedule. The qualified associates are the ones based at the site who hold one of the paths of the gaps on a day of
+        the window.
 
-        **The order, and nothing else**: gaps are filled by the day of the shift, its start, its id and the path; for each gap the
-        candidates are taken by (1) the fewest minutes already scheduled in the window (this schedule, other schedules and what
-        the proposal has added), then (2) the fewest shifts already on the day of the shift, then (3) the associate id in byte
-        order. No performance, adherence, wage or cost is an input.
+        **The order, and nothing else.** Gaps are filled by the day of the shift, its start, its id and the path. For each gap the
+        associates are taken by (1) the fewest minutes already scheduled in the window (this schedule, other schedules and what the
+        proposal has added), then (2) the fewest shifts already on the day of the shift, then (3) the associate id in byte order.
+        No performance, adherence, wage or cost is an input. Only the first 1000 qualified associates by that order are tried (the
+        cut is made after ranking them by minutes, never by id, so an associate with fewer minutes is never left out for one with
+        more): see `truncated`.
 
-        **Bounds, each documented.** A window of at most 14 days (`422 proposal-window-too-long`); at most 20 `paths`
-        (`422 proposal-too-many-paths`); at most 500 open (shift, path) gaps in the window (`422 proposal-too-many-gaps`: narrow the
-        window or the paths); at most 1000 candidates (the first 1000 by id) and 50000 tries of an assignment against the rules.
-        When the proposal stopped before it had looked at everything (the tries ran out, or there were more candidates than are
-        read) `truncated` is `true` and the gaps it did not reach are `unfilled` with the reason `SEARCH_LIMIT_REACHED`.
+        **`truncated`** is `true` exactly when the answer could differ from the one the same greedy gives when it tries every
+        qualified associate with no limit of work: (a) the work ran out (see the bounds): the gaps it did not reach are `unfilled`
+        with `SEARCH_LIMIT_REACHED`; or (b) more than 1000 associates are qualified and, for some gap, the greedy tried an associate
+        whose minutes in the window were not fewer than those of the best associate left out, or tried every one of the 1000 and the
+        gap was still open. When more than 1000 qualify but every gap was filled from associates with fewer minutes than anyone left
+        out, `truncated` is `false` and the answer is the uncut one, exactly. (It can be `true` when the answer happens to be equal
+        too: the flag errs towards saying so.)
 
-        **`unfilled[].reason`** is a closed list: `NO_ASSOCIATE_AT_SITE`, `NO_QUALIFIED_ASSOCIATE`, `NOT_ENOUGH_QUALIFIED` (every
-        qualified associate is on the shift and the gap is larger), `ALL_QUALIFIED_ON_TIME_OFF`, `ALL_QUALIFIED_UNAVAILABLE`,
-        `ALL_QUALIFIED_BOOKED`, `ALL_QUALIFIED_BREAK_A_WORK_RULE` (with `rule`, the first of `rest-rule-broken`,
-        `weekly-minutes-exceeded`, `consecutive-days-exceeded` that any of them broke), `ALL_QUALIFIED_BLOCKED` (every one is refused,
-        for more than one kind of reason), `SCHEDULE_FULL`, `SHIFT_NOT_SCHEDULABLE` and `SEARCH_LIMIT_REACHED`. Each associate
-        counts by the first rule the roster refuses it for, in the order of `POST .../assignments`.
+        **Bounds, each documented, none silent.** A window of at most 14 days (`422 proposal-window-too-long`); at most 20 `path`
+        values (`422 proposal-too-many-paths`); at most 500 open (shift, path) gaps in the window (`422 proposal-too-many-gaps`:
+        narrow the window or the paths); at most 5000 qualified associates (`422 proposal-too-large`: narrow the window or the
+        paths; a proposal never looks at fewer associates than there are and calls it an answer without saying so). Over 1000
+        qualified, 1000 are tried (above). The work is bounded in time, not only in tries: at most 50000 tries of an assignment
+        against the rules and at most 5000000 entries of the schedule visited by all of them (each try walks the entries of the
+        schedule, so a proposal over a schedule of 5000 assignments gets about 1000 tries); when either runs out the proposal stops,
+        says `truncated` and leaves the rest `SEARCH_LIMIT_REACHED`. A request that is cancelled or runs out of time stops the
+        computation. The answer is at most 5000 `proposed` and 500 `unfilled` entries: under 2 MB (1.74 MB measured with every field at its longest).
+
+        **`unfilled[].reason`** is a closed list: `NO_ASSOCIATE_AT_SITE`, `NO_QUALIFIED_ASSOCIATE` (nobody holds the path on the day
+        of the shift), `NOT_ENOUGH_QUALIFIED` (every qualified associate is on the shift and the gap is larger),
+        `ALL_QUALIFIED_ON_TIME_OFF`, `ALL_QUALIFIED_UNAVAILABLE`, `ALL_QUALIFIED_BOOKED`, `ALL_QUALIFIED_BREAK_A_WORK_RULE` (with
+        `rule`, the first of `rest-rule-broken`, `weekly-minutes-exceeded`, `consecutive-days-exceeded` that any of them broke),
+        `ALL_QUALIFIED_BLOCKED` (every one is refused, for more than one kind of reason), `SCHEDULE_FULL`, `SHIFT_NOT_SCHEDULABLE`
+        and `SEARCH_LIMIT_REACHED`. Each associate counts by the first rule the roster refuses it for, in the order of
+        `POST .../assignments`. A refusal of the roster that a proposal was not taught is a `500` (and is counted), never a guessed
+        reason.
       tags: [Work schedules]
-      x-read-only-post: true
+      x-pagination-exempt: report
       parameters:
         - $ref: "#/components/parameters/Site"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ProposeRequest"
-            example: { from: "2026-12-21", to: "2026-12-27", paths: [PICK, PACK] }
+        - name: from
+          in: query
+          required: true
+          description: The first day of the window, a local day of the site written `YYYY-MM-DD`.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: The last day of the window, both included; at most 14 days from `from`.
+          schema: { type: string, format: date }
+        - name: path
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: Narrows the proposal to the gaps of this path; repeat it for more (`path=PICK&path=PACK`), at most 20. Absent means every path. Compared exactly, case included.
+          schema:
+            type: array
+            maxItems: 20
+            uniqueItems: true
+            items: { type: string, minLength: 1, maxLength: 64 }
       responses:
         "200":
           description: The proposal. `proposed` is in the order to apply; `unfilled` is in the order of the gaps.
@@ -1464,10 +1497,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/ScheduleNotFound"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "415":
-          $ref: "#/components/responses/UnsupportedMediaType"
         "422":
           $ref: "#/components/responses/ProposalUnprocessable"
         "500":
@@ -2769,8 +2798,9 @@ components:
       description: |
         A value or a bound the proposal refuses. Problem types: `proposal-window-too-long` (FINAL: over 14 days),
         `proposal-window-spans-schedules` (RETRYABLE: the window is not inside one work schedule of the site; a schedule may be
-        opened), `proposal-too-many-gaps` (RETRYABLE: more than 500 open gaps in the window), `proposal-too-many-paths` (FINAL: more
-        than 20), `invalid-range` (FINAL: `to` before `from`), `invalid-site-code`, `invalid-local-date`,
+        opened), `proposal-too-many-gaps` (RETRYABLE: more than 500 open gaps in the window), `proposal-too-large` (RETRYABLE: more
+        than 5000 associates are qualified for the paths of the window; the detail names the limit), `proposal-too-many-paths`
+        (FINAL: more than 20), `invalid-range` (FINAL: `to` before `from`), `invalid-site-code`, `invalid-local-date`,
         `invalid-qualification-name`. Nothing is stored under any of them: a proposal stores nothing.
       content:
         application/problem+json:
@@ -3148,19 +3178,6 @@ components:
       properties:
         associate_id: { type: string, minLength: 1, maxLength: 64 }
         scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
-    ProposeRequest:
-      type: object
-      additionalProperties: false
-      required: [from, to]
-      properties:
-        from: { type: string, format: date, description: "The first day of the window, a local day of the site written `YYYY-MM-DD`." }
-        to: { type: string, format: date, description: "The last day of the window, both included; at most 14 days from `from`." }
-        paths:
-          type: array
-          maxItems: 20
-          uniqueItems: true
-          description: Narrows the proposal to the gaps of these paths. Absent or empty means every path.
-          items: { type: string, minLength: 1, maxLength: 64 }
     Proposal:
       type: object
       required: [site, from, to, schedule, proposed, unfilled, truncated]
@@ -3185,7 +3202,7 @@ components:
           type: array
           description: What is left of each gap that could not be filled, in the order of the gaps.
           items: { $ref: "#/components/schemas/UnfilledGap" }
-        truncated: { type: boolean, description: "`true` when the proposal stopped before it had looked at everything; see the bounds in the description of the operation." }
+        truncated: { type: boolean, description: "`true` exactly when the answer could differ from the one the same greedy gives when it tries every qualified associate with no limit of work; see `truncated` in the description of the operation." }
     UnfilledGap:
       type: object
       required: [scheduled_shift_id, path_id, missing, reason]

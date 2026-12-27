@@ -21,7 +21,7 @@ func RunProposalContract(t *testing.T, f Factory) {
 		"proposal-schedules-overlapping": proposalSchedulesOverlapping, "proposal-open-gaps": proposalOpenGaps,
 		"proposal-open-gaps-order-and-limit": proposalOpenGapsOrderAndLimit, "proposal-candidates": proposalCandidates,
 		"proposal-candidates-order-and-cut": proposalCandidatesOrderAndCut, "proposal-invalid-queries": proposalInvalidQueries,
-		"proposal-snapshot-passes-the-error-and-joins": proposalSnapshot,
+		"proposal-snapshot-passes-the-error-and-joins": proposalSnapshot, "proposal-minutes": proposalMinutes,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, f(t)) })
 	}
@@ -273,4 +273,57 @@ func planFor(shift shared.ScheduledShiftId, path shared.QualificationName, heads
 	r := plan(shift, path, heads, version)
 	r.Key.ShiftId = "PLAN-" + shift.String()
 	return r
+}
+
+// Minutes sums, for the associates asked about, the whole minutes of the assignments in every schedule of every site whose shift
+// starts on a day of the range (both ends included): a shift before it, after it, or of another associate is not counted, a
+// shift that starts on the last day and ends on the next counts whole, an associate with none is missing, and the ids come in
+// any order, with repeats.
+func proposalMinutes(t *testing.T, e Env) {
+	ctx := context.Background()
+	s20 := seedShift(t, e, 1, "WH1", "S20", "2026-12-20T08:00:00Z", "2026-12-20T16:00:00Z")
+	s22 := seedShift(t, e, 2, "WH1", "S22", "2026-12-22T08:00:00Z", "2026-12-22T16:00:00Z")
+	s23 := seedShift(t, e, 3, "WH1", "S23", "2026-12-23T08:00:00Z", "2026-12-23T09:30:00Z")
+	night := seedShift(t, e, 4, "WH1", "NIGHT", "2026-12-24T22:00:00Z", "2026-12-25T06:00:00Z")
+	s30 := seedShift(t, e, 5, "WH1", "S30", "2026-12-30T08:00:00Z", "2026-12-30T16:00:00Z")
+	w23 := seedShift(t, e, 6, "WH2", "W23", "2026-12-23T14:00:00Z", "2026-12-23T20:00:00Z")
+	mine := openSched(t, "WH1", "2026-12-14", "2027-01-24")
+	for _, a := range []struct {
+		who string
+		f   schedule.ShiftFact
+	}{{"A1", s20}, {"A1", s22}, {"A1", night}, {"A1", s30}, {"A2", s22}, {"A2", s23}} {
+		assignTo(t, mine, a.who, a.f, "")
+	}
+	saveSched(t, e, mine)
+	other := openSched(t, "WH2", "2026-12-14", "2027-01-24")
+	assignTo(t, other, "A1", w23, "")
+	saveSched(t, e, other)
+	from, to := localDate(t, "2026-12-22"), localDate(t, "2026-12-24")
+	got, err := e.Proposals.Minutes(ctx, []shared.AssociateId{"A3", "A2", "A1", "A9", "A1"}, from, to)
+	want := map[shared.AssociateId]int{"A1": 480 + 360 + 480, "A2": 480 + 90}
+	if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("Minutes = %v (%v), want %v: A1 holds a shift of 8 h, one of 6 h at another site and a night shift that starts on the last day; the shifts of the 20th and the 30th are out, A3 and A9 hold none", got, err, want)
+	}
+	if got, err = e.Proposals.Minutes(ctx, []shared.AssociateId{"A1"}, from, from); err != nil || fmt.Sprint(got) != "map[A1:480]" {
+		t.Fatalf("one day: %v %v", got, err)
+	}
+	if got, err = e.Proposals.Minutes(ctx, nil, from, to); err != nil || len(got) != 0 {
+		t.Fatalf("nobody: %v %v", got, err)
+	}
+	many := make([]shared.AssociateId, repository.MaxMinutesAssociates+1)
+	for i := range many {
+		many[i] = shared.AssociateId(fmt.Sprintf("M%05d", i))
+	}
+	for name, err := range map[string]error{
+		"too many ids":     second(e.Proposals.Minutes(ctx, many, from, to)),
+		"a reversed range": second(e.Proposals.Minutes(ctx, many[:1], to, from)),
+		"a zero day":       second(e.Proposals.Minutes(ctx, many[:1], shared.LocalDate{}, to)),
+	} {
+		if !errors.Is(err, repository.ErrInvalidProposalQuery) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got, err = e.Proposals.Minutes(ctx, many[:repository.MaxMinutesAssociates], from, to); err != nil || len(got) != 0 {
+		t.Fatalf("the most ids it takes: %v %v", len(got), err)
+	}
 }

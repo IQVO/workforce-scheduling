@@ -100,7 +100,7 @@ var routes = []route{
 	{"assignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/assignments", func(s *Server) http.HandlerFunc { return s.handleAssignAssociate }, true},
 	{"unassignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/unassignments", func(s *Server) http.HandlerFunc { return s.handleUnassignAssociate }, true},
 	{"publishSchedule", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/publications", func(s *Server) http.HandlerFunc { return s.handlePublishSchedule }, true},
-	{"proposeSchedule", http.MethodPost, "/sites/{site}/schedule-proposals", func(s *Server) http.HandlerFunc { return s.handleProposeSchedule }, false},
+	{"proposeSchedule", http.MethodGet, "/sites/{site}/schedule-proposals", func(s *Server) http.HandlerFunc { return s.handleProposeSchedule }, false},
 	{"requestTimeOff", http.MethodPost, "/sites/{site}/time-off-requests", func(s *Server) http.HandlerFunc { return s.handleRequestTimeOff }, true},
 	{"listTimeOff", http.MethodGet, "/time-off-requests", func(s *Server) http.HandlerFunc { return s.handleListTimeOff }, false},
 	{"getTimeOff", http.MethodGet, "/time-off-requests/{id}", func(s *Server) http.HandlerFunc { return s.handleGetTimeOff }, false},

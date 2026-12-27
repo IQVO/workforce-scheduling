@@ -40,8 +40,12 @@ Feature: A proposal of the associates who would fill the open gaps of a window
     Then the proposal puts "A100, A200" on the "DAY" shift of "2026-12-28" for "PICK"
     And the proposal leaves the "PICK" gap of the "DAY" shift of "2026-12-28" unfilled by 1 for "NOT_ENOUGH_QUALIFIED"
 
-  Scenario: A window the roster does not hold is a 404, and a window too long is a 422
+  Scenario: A window the roster does not hold is a 404, and a bound that is passed is a 422 that names it
     When a proposal is asked for "2027-03-01" to "2027-03-02"
     Then the answer is 404 "work-schedule-not-found"
     When a proposal is asked for "2026-12-21" to "2027-01-10"
     Then the answer is 422 "proposal-window-too-long"
+    When a proposal is asked for "2026-12-28" to "2026-12-29" over 21 paths
+    Then the answer is 422 "proposal-too-many-paths"
+    When a proposal is asked for "2026-12-28" to "2026-12-29" with the parameter "limit=5"
+    Then the answer is 400 "unknown-query-parameter"

@@ -25,8 +25,8 @@ import (
 // eight: an offer made later, a window that opens or an offer that ends, an open offer that ends (flex-offer-exists), a gap
 // or a surplus that appears (no-coverage-gap, no-coverage-surplus) or grows (flex-heads-above-coverage), an associate who is
 // scheduled later (associate-not-scheduled) and a schedule published later (flex-schedule-not-published); the schedule proposal adds
-// two that no key ever holds (it takes none) but whose answer depends on state a later request changes: a window a schedule is
-// opened for, and gaps that are narrowed or closed.
+// three that no key ever holds (it is a GET) but whose answer depends on state a later request changes: a window a schedule is
+// opened for, gaps that are narrowed or closed, and associates who stop being qualified.
 var retryableSlugs = map[string]bool{
 	"not-found": true, "concurrent-update": true, "no-change": true, "pattern-does-not-run": true,
 	"profile-not-found": true, "qualification-not-held": true, "too-many-qualifications": true,
@@ -37,7 +37,7 @@ var retryableSlugs = map[string]bool{
 	"assignment-inside-time-off": true, "time-off-not-found": true, "time-off-overlaps-schedule": true,
 	"flex-offer-not-found": true, "flex-offer-outside-window": true, "flex-offer-exists": true, "no-coverage-gap": true, "no-coverage-surplus": true,
 	"flex-heads-above-coverage": true, "associate-not-scheduled": true, "flex-schedule-not-published": true,
-	"proposal-window-spans-schedules": true, "proposal-too-many-gaps": true,
+	"proposal-window-spans-schedules": true, "proposal-too-many-gaps": true, "proposal-too-large": true,
 }
 
 func TestOnlyTheRefusalsALaterRequestCanChangeAreRetryable(t *testing.T) {

@@ -1,6 +1,7 @@
 package proposal_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -23,7 +24,7 @@ func TestAnEmptySiteSaysSoAndASiteWithNoOneQualifiedSaysThat(t *testing.T) {
 	w.gap(w.shift(1, "2027-01-04", 8, 16), "PICK", 2)
 	in := w.input()
 	in.SiteHasAssociates = false
-	out, err := proposal.Generate(in)
+	out, err := proposal.Generate(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +32,7 @@ func TestAnEmptySiteSaysSoAndASiteWithNoOneQualifiedSaysThat(t *testing.T) {
 		t.Fatalf("%+v", u)
 	}
 	in.SiteHasAssociates = true
-	if out, err = proposal.Generate(in); err != nil {
+	if out, err = proposal.Generate(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
 	if u := one(t, out); u.Reason != proposal.ReasonNoQualifiedAssociate {
@@ -249,7 +250,7 @@ func TestAFullScheduleStopsEveryGap(t *testing.T) {
 	w.gap(w.shift(2, "2027-01-06", 8, 16), "PICK", 2)
 	in := w.input()
 	in.Schedule = snap
-	out, err := proposal.Generate(in)
+	out, err := proposal.Generate(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +277,7 @@ func TestTheSearchStopsAtTheLimitAndSaysSo(t *testing.T) {
 	}
 	in := w.input()
 	in.MaxEvaluations = 7
-	out, err := proposal.Generate(in)
+	out, err := proposal.Generate(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,19 +295,26 @@ func TestTheSearchStopsAtTheLimitAndSaysSo(t *testing.T) {
 	}
 	// the limit is the bound: a proposal with room for it is not truncated and never tries more than it needs
 	in.MaxEvaluations = 0
-	if out, err = proposal.Generate(in); err != nil || out.Truncated || out.Evaluations != 12 {
+	if out, err = proposal.Generate(context.Background(), in); err != nil || out.Truncated || out.Evaluations != 12 {
 		t.Fatalf("%v truncated %v evaluations %d", err, out.Truncated, out.Evaluations)
 	}
 }
 
-func TestCandidatesThatWereCutMakeTheProposalTruncated(t *testing.T) {
+// A proposal over candidates that were cut is truncated when it tried an associate who may rank behind one left out: here the one
+// kept has minutes in the window and the best left out has none.
+func TestCandidatesThatWereCutMakeTheProposalTruncatedWhenOneTriedMayRankBehindOneLeftOut(t *testing.T) {
 	w := newWorld(t)
-	w.person("A1", "PICK")
+	a := w.person("A1", "PICK")
+	w.existing(a, w.shift(2, "2027-01-05", 8, 16), "PICK")
 	w.gap(w.shift(1, "2027-01-04", 8, 16), "PICK", 1)
 	in := w.input()
-	in.CandidatesCut = true
-	out, err := proposal.Generate(in)
+	in.CandidatesCut = true // the floor is nothing: somebody with no minutes was left out
+	out, err := proposal.Generate(context.Background(), in)
 	if err != nil || !out.Truncated || len(out.Proposed) != 1 {
+		t.Fatalf("%v %v %v", err, out.Truncated, out.Proposed)
+	}
+	in.CutFloor = 481 // the best left out has more minutes than the one tried
+	if out, err = proposal.Generate(context.Background(), in); err != nil || out.Truncated || len(out.Proposed) != 1 {
 		t.Fatalf("%v %v %v", err, out.Truncated, out.Proposed)
 	}
 }

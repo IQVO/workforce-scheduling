@@ -26,6 +26,10 @@ type ProposalReader interface {
 	OpenGaps(ctx context.Context, q repository.GapQuery) ([]proposal.Gap, error)
 	// Candidates returns the associates of the query in byte order, at most q.Limit, and whether there were more.
 	Candidates(ctx context.Context, q repository.CandidateQuery) (repository.CandidatePool, error)
+	// Minutes returns, for each of the associates (at most repository.MaxMinutesAssociates, ids sorted by the caller), the
+	// minutes of the assignments they hold, in any schedule of any site, whose shift starts on a day from..to: each assignment
+	// counts its whole minutes. An associate with none is absent from the map. It is one statement whatever the number of ids.
+	Minutes(ctx context.Context, associates []shared.AssociateId, from, to shared.LocalDate) (map[shared.AssociateId]int, error)
 }
 
 // ReadSnapshot runs fn against ONE consistent, read-only view of the store: every read fn makes with the ctx it is handed sees

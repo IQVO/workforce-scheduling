@@ -1,6 +1,7 @@
 package proposal_test
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -134,7 +135,7 @@ func TestTheSameInputGivesTheSameOutputWhateverTheOrderOfTheCandidatesAndGaps(t 
 			in.Candidates[j], in.Candidates[k] = in.Candidates[k], in.Candidates[j]
 		}
 		slices.Reverse(in.Gaps)
-		got, err := proposal.Generate(in)
+		got, err := proposal.Generate(context.Background(), in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +185,7 @@ func TestTheProposalOnlyAddsAndNeverTouchesTheSchedule(t *testing.T) {
 	w.gap(w.shift(20, "2027-01-06", 8, 16), "PICK", 2)
 	before := w.sc.Snapshot()
 	in := w.input()
-	out, err := proposal.Generate(in)
+	out, err := proposal.Generate(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,12 +262,12 @@ func TestRefusedInputs(t *testing.T) {
 	w := newWorld(t)
 	in := w.input()
 	in.Now = zeroTime
-	if _, err := proposal.Generate(in); err == nil {
+	if _, err := proposal.Generate(context.Background(), in); err == nil {
 		t.Fatal("the zero instant is refused")
 	}
 	in = w.input()
 	in.Schedule.Status = "BROKEN"
-	if _, err := proposal.Generate(in); err == nil {
+	if _, err := proposal.Generate(context.Background(), in); err == nil {
 		t.Fatal("a snapshot that breaks the invariants is refused")
 	}
 }
@@ -278,7 +279,7 @@ func TestACandidateThatIsNotAnAssociateIsADefectNotAReason(t *testing.T) {
 	w.person("A1", "PICK")
 	w.cands = append(w.cands, "")
 	w.gap(w.shift(1, "2027-01-04", 8, 16), "PICK", 2)
-	if out, err := proposal.Generate(w.input()); err == nil {
+	if out, err := proposal.Generate(context.Background(), w.input()); err == nil {
 		t.Fatalf("a proposal over a candidate that is no id: %v", out)
 	}
 }
@@ -366,5 +367,31 @@ func TestAGapOfNothingIsNeverLeftOpenWhateverTheShift(t *testing.T) {
 	w.gap(w.shift(1, "2027-02-01", 8, 16), "PICK", 0)
 	if out := w.run(); len(out.Proposed) != 0 || len(out.Unfilled) != 0 {
 		t.Fatalf("%v %v", out.Proposed, out.Unfilled)
+	}
+}
+
+// An associate who is on the shift already and does not hold the path on that day is not a qualified one, whatever the order in
+// which the roster looks at the two.
+func TestAnAssociateOnTheShiftWhoIsNotQualifiedThatDayDoesNotMakeTheGapBooked(t *testing.T) {
+	w := newWorld(t)
+	x := w.person("X", "PICK")
+	w.edit(x, func(f *schedule.AssociateFact) { f.Qualifications[0].ValidFrom = day(t, "2027-01-05") })
+	shift := w.shift(1, "2027-01-04", 8, 16)
+	w.existing(x, shift, "")
+	w.gap(shift, "PICK", 1)
+	out := w.run()
+	if len(out.Unfilled) != 1 || out.Unfilled[0].Reason != proposal.ReasonNoQualifiedAssociate {
+		t.Fatalf("%+v", out.Unfilled)
+	}
+}
+
+func TestAQualifiedAssociateOnTheShiftAlreadyMakesTheGapBooked(t *testing.T) {
+	w := newWorld(t)
+	x := w.person("X", "PICK")
+	shift := w.shift(1, "2027-01-04", 8, 16)
+	w.existing(x, shift, "")
+	w.gap(shift, "PICK", 1)
+	if out := w.run(); len(out.Unfilled) != 1 || out.Unfilled[0].Reason != proposal.ReasonAllQualifiedBooked {
+		t.Fatalf("%+v", out.Unfilled)
 	}
 }

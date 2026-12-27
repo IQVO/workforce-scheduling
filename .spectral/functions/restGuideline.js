@@ -62,21 +62,18 @@ export default function restGuideline(doc) {
       if (!op || typeof op !== "object") continue;
       const at = ["paths", p, m];
 
-      // A POST that only reads (its input is a body, it stores nothing) says so with `x-read-only-post: true` and is exempt from
-      // the three rules about the key it never reads: R3, the 409 of R4 and R5. Everything else still applies to it.
-      const readOnlyPost = m === "post" && op["x-read-only-post"] === true;
       if (m === "post" || m === "patch") {
         // R3: Idempotency-Key header declared on every POST and PATCH.
-        if (!readOnlyPost && !hasParam(op, "Idempotency-Key", "header")) {
+        if (!hasParam(op, "Idempotency-Key", "header")) {
           out.push({ message: `[R3] ${m.toUpperCase()} ${p} does not declare the Idempotency-Key header parameter`, path: [...at, "parameters"] });
         }
         const responses = op.responses || {};
         // R4: key problems: 400 required/invalid, 409 reuse.
         if (!responses["400"]) out.push({ message: `[R4] ${m.toUpperCase()} ${p} lacks a 400 response (idempotency-key-required)`, path: [...at, "responses"] });
-        if (!readOnlyPost && !responses["409"]) out.push({ message: `[R4] ${m.toUpperCase()} ${p} lacks a 409 response (idempotency-key-reused)`, path: [...at, "responses"] });
+        if (!responses["409"]) out.push({ message: `[R4] ${m.toUpperCase()} ${p} lacks a 409 response (idempotency-key-reused)`, path: [...at, "responses"] });
         // R5: every 2xx documents Idempotency-Replayed.
         for (const [code, r] of Object.entries(responses)) {
-          if (readOnlyPost || !/^2/.test(code) || !r) continue;
+          if (!/^2/.test(code) || !r) continue;
           const hs = r.headers || {};
           if (!hs["Idempotency-Replayed"]) {
             out.push({ message: `[R5] ${m.toUpperCase()} ${p} ${code} does not document the Idempotency-Replayed response header`, path: [...at, "responses", code] });

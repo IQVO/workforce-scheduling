@@ -27,12 +27,15 @@ var (
 	ErrProposalTooManyGaps = errors.New("the window holds more open gaps than a proposal takes")
 	// ErrProposalTooManyPaths is returned for a request that names more paths than the limit.
 	ErrProposalTooManyPaths = errors.New("a proposal names more paths than the limit")
+	// ErrProposalTooLarge is returned when more associates of the site hold the wanted paths in the window than a proposal
+	// reads (proposal.MaxQualified): it never looks at fewer than there are and calls that an answer.
+	ErrProposalTooLarge = errors.New("more associates are qualified for the paths of the window than a proposal reads")
 )
 
 // ProposalLimits are the bounds of one proposal; a zero field is the default of the domain (proposal.MaxWindowDays and the
 // others). They exist as fields so a test can lower one, not as configuration.
 type ProposalLimits struct {
-	WindowDays, Paths, Gaps, Candidates, Evaluations int
+	WindowDays, Paths, Gaps, Qualified, Candidates, Evaluations, Work int
 }
 
 // maxProposalPaths is the most paths a request may name.
@@ -47,8 +50,10 @@ func (l ProposalLimits) filled() ProposalLimits {
 	def(&l.WindowDays, proposal.MaxWindowDays)
 	def(&l.Paths, maxProposalPaths)
 	def(&l.Gaps, proposal.MaxGaps)
+	def(&l.Qualified, proposal.MaxQualified)
 	def(&l.Candidates, proposal.MaxCandidates)
 	def(&l.Evaluations, proposal.MaxEvaluations)
+	def(&l.Work, proposal.MaxWork)
 	return l
 }
 
@@ -140,7 +145,7 @@ func (s *ProposalService) parse(c ProposalCmd) (proposalRequest, error) {
 func (s *ProposalService) Propose(ctx context.Context, cmd ProposalCmd) (out views.ProposalView, err error) {
 	defer func() {
 		if s.Observer != nil {
-			s.Observer.ScheduleProposed(ctx, repository.ProposalOutcome{Proposed: len(out.Proposed), Unfilled: len(out.Unfilled), Truncated: out.Truncated}, err)
+			s.Observer.ScheduleProposed(ctx, repository.ProposalOutcome{Proposed: len(out.Proposed), Unfilled: len(out.Unfilled), Truncated: out.Truncated, Unclassified: errors.Is(err, proposal.ErrUnclassifiedRefusal)}, err)
 		}
 	}()
 	req, err := s.parse(cmd)
@@ -187,18 +192,32 @@ func (s *ProposalService) read(ctx context.Context, req proposalRequest) (propos
 	if len(gaps) > s.d.Limits.Gaps {
 		return proposal.Input{}, nil, ErrProposalTooManyGaps
 	}
-	in := proposal.Input{Schedule: sc.Snapshot(), From: req.from, To: req.to, Gaps: gaps, Now: s.d.Clock.Now(), MaxEvaluations: s.d.Limits.Evaluations}
+	in := proposal.Input{Schedule: sc.Snapshot(), From: req.from, To: req.to, Gaps: gaps, Now: s.d.Clock.Now(), MaxEvaluations: s.d.Limits.Evaluations, MaxWork: s.d.Limits.Work}
 	if len(gaps) == 0 {
 		return in, sc, nil
 	}
-	if in.Facts, in.Candidates, in.SiteHasAssociates, in.CandidatesCut, err = s.facts(ctx, key, req, gaps); err != nil {
+	f, err := s.facts(ctx, key, req, gaps)
+	if err != nil {
 		return proposal.Input{}, nil, err
 	}
+	in.Facts, in.Candidates, in.SiteHasAssociates, in.CandidatesCut, in.CutFloor = f.facts, f.candidates, f.siteHasAssociates, f.cut, f.floor
 	return in, sc, nil
 }
 
-// facts reads the shifts of the gaps, the policy of the site and the candidates with what the roster judges them by.
-func (s *ProposalService) facts(ctx context.Context, key schedule.ScheduleKey, req proposalRequest, gaps []proposal.Gap) (schedule.Facts, []shared.AssociateId, bool, bool, error) {
+// proposalFacts is what read gathers about the shifts and the associates of the gaps.
+type proposalFacts struct {
+	facts             schedule.Facts
+	candidates        []shared.AssociateId
+	siteHasAssociates bool
+	cut               bool
+	floor             int
+}
+
+// facts reads the shifts of the gaps, the policy of the site and the candidates with what the roster judges them by. The
+// associates who hold the wanted paths are read as ids only (at most Limits.Qualified: above it the request is refused), their
+// minutes in the window in ONE statement, and the ones with the fewest minutes (at most Limits.Candidates) are the ones whose facts
+// are read: the cut is made after the ranking, never by id.
+func (s *ProposalService) facts(ctx context.Context, key schedule.ScheduleKey, req proposalRequest, gaps []proposal.Gap) (proposalFacts, error) {
 	var shiftIds []shared.ScheduledShiftId
 	var wanted []shared.QualificationName
 	for _, g := range gaps {
@@ -211,31 +230,39 @@ func (s *ProposalService) facts(ctx context.Context, key schedule.ScheduleKey, r
 	wanted = slices.Compact(wanted)
 	shifts, err := s.d.Roster.Shifts(ctx, shiftIds)
 	if err != nil {
-		return schedule.Facts{}, nil, false, false, err
+		return proposalFacts{}, err
 	}
 	policy, err := readPolicy(ctx, s.d.Rules, key.Site)
 	if err != nil {
-		return schedule.Facts{}, nil, false, false, err
+		return proposalFacts{}, err
 	}
-	pool, err := s.d.Reader.Candidates(ctx, repository.CandidateQuery{Site: req.site, From: req.from, To: req.to, Paths: wanted, Limit: s.d.Limits.Candidates})
+	pool, err := s.d.Reader.Candidates(ctx, repository.CandidateQuery{Site: req.site, From: req.from, To: req.to, Paths: wanted, Limit: s.d.Limits.Qualified})
 	if err != nil {
-		return schedule.Facts{}, nil, false, false, err
+		return proposalFacts{}, err
 	}
+	if pool.Cut {
+		return proposalFacts{}, fmt.Errorf("%w: the limit is %d associates, narrow the window or name fewer paths", ErrProposalTooLarge, s.d.Limits.Qualified)
+	}
+	minutes, err := s.d.Reader.Minutes(ctx, pool.Associates, req.from, req.to)
+	if err != nil {
+		return proposalFacts{}, err
+	}
+	kept, cut, floor := proposal.Select(minutes, pool.Associates, s.d.Limits.Candidates)
 	all := span{}
 	for _, id := range shiftIds { // every candidate may be put on any of the shifts: judge each over all of them
 		if f, ok := shifts[id]; ok {
 			all = all.widen(windowOf(f), f.Date)
 		}
 	}
-	spans := make(map[shared.AssociateId]span, len(pool.Associates))
-	for _, a := range pool.Associates {
+	spans := make(map[shared.AssociateId]span, len(kept))
+	for _, a := range kept {
 		spans[a] = all
 	}
 	assoc, err := factReaders{roster: s.d.Roster, profiles: s.d.Profiles, availability: s.d.Availability}.associateFacts(ctx, key, spans)
 	if err != nil {
-		return schedule.Facts{}, nil, false, false, err
+		return proposalFacts{}, err
 	}
-	return schedule.Facts{Shifts: shifts, Associates: assoc, Rules: policy}, pool.Associates, pool.SiteHasAssociates, pool.Cut, nil
+	return proposalFacts{facts: schedule.Facts{Shifts: shifts, Associates: assoc, Rules: policy}, candidates: kept, siteHasAssociates: pool.SiteHasAssociates, cut: cut, floor: floor}, nil
 }
 
 func toProposalView(req proposalRequest, sc *schedule.WorkSchedule, out proposal.Output) views.ProposalView {
@@ -263,6 +290,6 @@ func toProposalView(req proposalRequest, sc *schedule.WorkSchedule, out proposal
 type GreedyStrategy struct{}
 
 // Propose implements ports.ProposalStrategy.
-func (GreedyStrategy) Propose(_ context.Context, in proposal.Input) (proposal.Output, error) {
-	return proposal.Generate(in)
+func (GreedyStrategy) Propose(ctx context.Context, in proposal.Input) (proposal.Output, error) {
+	return proposal.Generate(ctx, in)
 }

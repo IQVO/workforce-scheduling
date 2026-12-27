@@ -38,9 +38,14 @@ type CandidatePool struct {
 	SiteHasAssociates bool
 }
 
-// ProposalOutcome is what a proposal ended with, counted: no id of an associate or of a shift is in it.
+// MaxMinutesAssociates is the most associates one Minutes read takes: the most a proposal reads (proposal.MaxQualified).
+const MaxMinutesAssociates = 5000
+
+// ProposalOutcome is what a proposal ended with, counted: no id of an associate or of a shift is in it. Unclassified is true when
+// the roster refused a candidate for a reason the proposal does not know (a defect, answered as a 500).
 type ProposalOutcome struct {
-	Proposed  int
-	Unfilled  int
-	Truncated bool
+	Proposed     int
+	Unfilled     int
+	Truncated    bool
+	Unclassified bool
 }

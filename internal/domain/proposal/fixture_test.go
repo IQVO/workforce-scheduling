@@ -1,6 +1,7 @@
 package proposal_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -103,7 +104,7 @@ func (w *world) input() proposal.Input {
 
 func (w *world) run() proposal.Output {
 	w.t.Helper()
-	out, err := proposal.Generate(w.input())
+	out, err := proposal.Generate(context.Background(), w.input())
 	if err != nil {
 		w.t.Fatal(err)
 	}

@@ -46,5 +46,6 @@ var scheduleCatalogue = []catalogueEntry{
 	{usecases.ErrProposalWindowTooLong, entry(422, "proposal-window-too-long", "The window of a proposal is longer than 14 days"), replayFinal},
 	{usecases.ErrProposalWindowSpansSchedules, entry(422, "proposal-window-spans-schedules", "The window must lie inside one work schedule of the site"), replayRetryable},
 	{usecases.ErrProposalTooManyGaps, entry(422, "proposal-too-many-gaps", "The window holds more open gaps than a proposal takes"), replayRetryable},
+	{usecases.ErrProposalTooLarge, entry(422, "proposal-too-large", "More associates are qualified than a proposal reads"), replayRetryable},
 	{usecases.ErrProposalTooManyPaths, entry(422, "proposal-too-many-paths", "A proposal names at most 20 paths"), replayFinal},
 }
