@@ -48,6 +48,8 @@ type UseCases struct {
 	Coverage *usecases.CoverageService
 	// Adherence answers the reads of the adherence read model.
 	Adherence *usecases.AdherenceService
+	// Proposals computes the proposed rosters (ADR 0020): a read-only computation, no event and no outbox row.
+	Proposals *usecases.ProposalService
 	// RecordLabour applies a consumed labour plan; only the process that runs the consumer calls it.
 	RecordLabour *usecases.RecordLabourRequirement
 	// RecordAttendance applies a consumed attendance fact and SweepAdherence judges the no shows nothing arrived for;
@@ -93,6 +95,11 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 		}),
 		Coverage:  usecases.NewCoverageService(postgres.NewCoverageReader(pool)),
 		Adherence: usecases.NewAdherenceService(postgres.NewAdherenceReader(pool)),
+		Proposals: proposed(usecases.NewProposalService(usecases.ProposalDeps{
+			Snapshot: postgres.NewSnapshotReader(pool), Reader: postgres.NewProposalReader(pool), Schedules: postgres.NewScheduleRepo(pool),
+			Roster: postgres.NewRosterRepo(pool), Profiles: postgres.NewProfileRepo(pool), Rules: postgres.NewRulePolicyRepo(pool),
+			Availability: availability.NoTimeOff{}, Strategy: usecases.GreedyStrategy{}, Clock: clock,
+		})),
 		RecordLabour: &usecases.RecordLabourRequirement{
 			Requirements: postgres.NewRequirementRepo(pool), Consumed: postgres.NewConsumedEventsRepo(pool), Coverage: postgres.NewCoverageProjector(pool),
 			UoW: uow, Clock: clock, Events: sink(), Flex: closer,
@@ -109,5 +116,11 @@ func NewUseCases(pool *pgxpool.Pool, adherenceCfg adherence.Config, clock ports.
 // observed attaches the business counters to the schedule service both binaries share.
 func observed(s *usecases.ScheduleService) *usecases.ScheduleService {
 	s.Observer = telemetry.NewScheduleCounters()
+	return s
+}
+
+// proposed attaches the business counter to the proposal service.
+func proposed(s *usecases.ProposalService) *usecases.ProposalService {
+	s.Observer = telemetry.NewProposalCounters()
 	return s
 }

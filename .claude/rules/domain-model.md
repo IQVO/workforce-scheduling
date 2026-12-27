@@ -145,3 +145,11 @@
   order. `schedule`, `coverage`, `adherence`, `rules`, `profile`, `calendar` and `timeoff` never import the package
   (`TestNoDomainPackageButTheFlexImportsTheFlexOffers`), and it imports only `shared`; no wage, cost, performance or adherence
   field exists in it (`TestNoWageCostOrPerformanceFieldExistsInTheFlexOffers`).
+- The schedule proposal (ADR 0020, package `internal/domain/proposal`) is not an aggregate: `Generate` is a pure function of its input
+  that puts associates on the open gaps of a window by asking the roster itself, calling `WorkSchedule.Assign` on a private copy
+  of the schedule, so every rule is the roster's and none is copied. It only adds, never more heads than the gap, in the one order
+  (gap: day, start, shift id, path; candidate: fewest minutes in the window, fewest shifts on the day, associate id) and leaves
+  each gap it cannot fill with a reason of a closed list. It reads no clock, draws no random number, iterates no map, stores
+  and raises nothing; it imports only `schedule` and `shared`, no other domain package imports it
+  (`TestNoDomainPackageImportsTheProposal`), and no wage, cost, score, performance or adherence is named in it
+  (`TestNoWageCostScorePerformanceOrAdherenceIsAnInputOfAProposal`).

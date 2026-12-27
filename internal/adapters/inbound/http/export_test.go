@@ -1,10 +1,12 @@
 package http
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
+	"github.com/claudioed/workforce-scheduling/internal/application/views"
 )
 
 // Operation is one operation of the router, as the drift test reads it.
@@ -67,4 +69,10 @@ func ReportOperations() []Operation {
 		out = append(out, Operation{r.operationID, http.MethodGet, r.pattern})
 	}
 	return out
+}
+
+// EncodeProposal is the body a proposal is answered with, as written on the wire.
+func EncodeProposal(v views.ProposalView) []byte {
+	b, _ := json.Marshal(toProposalBody(v))
+	return b
 }

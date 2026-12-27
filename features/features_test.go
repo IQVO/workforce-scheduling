@@ -93,7 +93,11 @@ func newWorld(collecting bool) *world {
 		Offers: store.FlexOffers(), Roster: store.Roster(), Finder: store.FlexSchedules(), Schedules: schedules, Closer: closer, UoW: store, Clock: clock, Ids: memory.NewSeqIds(),
 	})
 	timeOff := usecases.NewTimeOffService(usecases.TimeOffDeps{Requests: store.TimeOff(), Roster: store.Roster(), UoW: store, Clock: clock, Ids: memory.NewSeqIds(), Events: store})
-	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, TimeOff: timeOff, Flex: flexOffers, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
+	proposals := usecases.NewProposalService(usecases.ProposalDeps{
+		Snapshot: store, Reader: store.ProposalReader(), Schedules: store.Schedules(), Roster: store.Roster(), Profiles: store.Profiles(), Rules: store.RulePolicies(),
+		Availability: availability.NoTimeOff{}, Strategy: usecases.GreedyStrategy{}, Clock: clock,
+	})
+	srv := &inboundhttp.Server{Service: svc, Profiles: profiles, Rules: ruleSvc, Schedules: schedules, TimeOff: timeOff, Flex: flexOffers, Coverage: usecases.NewCoverageService(store.CoverageReader()), Adherence: usecases.NewAdherenceService(store.AdherenceReader()), Proposals: proposals, Idempotency: store.Idempotency(), UoW: store, Now: clock.Now}
 	return &world{closer: closer, clock: clock, store: store, profiles: profiles, handler: inboundhttp.NewRouter(srv), adherenceCfg: cfg}
 }
 
@@ -156,6 +160,7 @@ func InitializeScenario(sc *godog.ScenarioContext) {
 	registerAdherence(sc, w)
 	registerTimeOff(sc, w)
 	registerFlexOffers(sc, w)
+	registerProposal(sc, w)
 }
 
 func jsonBody(v any) string {

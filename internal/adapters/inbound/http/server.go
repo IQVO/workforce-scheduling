@@ -42,6 +42,8 @@ type Server struct {
 	Coverage *usecases.CoverageService
 	// Adherence answers the reads of the adherence read model. It must be set, like Coverage.
 	Adherence *usecases.AdherenceService
+	// Proposals computes the proposed rosters (ADR 0020). It must be set, like Coverage.
+	Proposals *usecases.ProposalService
 
 	// Idempotency and UoW back the Idempotency-Key middleware of every POST and PUT. Both must be
 	// set: a router without them refuses to build (NewRouter panics), because an unwrapped command
@@ -98,6 +100,7 @@ var routes = []route{
 	{"assignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/assignments", func(s *Server) http.HandlerFunc { return s.handleAssignAssociate }, true},
 	{"unassignAssociate", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/unassignments", func(s *Server) http.HandlerFunc { return s.handleUnassignAssociate }, true},
 	{"publishSchedule", http.MethodPost, "/sites/{site}/work-schedules/{from}/{to}/publications", func(s *Server) http.HandlerFunc { return s.handlePublishSchedule }, true},
+	{"proposeSchedule", http.MethodGet, "/sites/{site}/schedule-proposals", func(s *Server) http.HandlerFunc { return s.handleProposeSchedule }, false},
 	{"requestTimeOff", http.MethodPost, "/sites/{site}/time-off-requests", func(s *Server) http.HandlerFunc { return s.handleRequestTimeOff }, true},
 	{"listTimeOff", http.MethodGet, "/time-off-requests", func(s *Server) http.HandlerFunc { return s.handleListTimeOff }, false},
 	{"getTimeOff", http.MethodGet, "/time-off-requests/{id}", func(s *Server) http.HandlerFunc { return s.handleGetTimeOff }, false},
@@ -123,30 +126,26 @@ var routes = []route{
 	{"revokeQualification", http.MethodPost, "/work-profiles/{associate_id}/qualification-revocations", func(s *Server) http.HandlerFunc { return s.handleRevokeQualification }, true},
 }
 
+// requireServices panics, as a router does that has no store, when a service the routes call is missing: a nil service is a
+// wiring defect that would otherwise be a panic in the first request.
+func (s *Server) requireServices() {
+	for _, need := range []struct {
+		present bool
+		what    string
+	}{
+		{s.Profiles != nil, "work profile"}, {s.Rules != nil, "work rules"}, {s.Schedules != nil, "work schedule"}, {s.TimeOff != nil, "time off"},
+		{s.Flex != nil, "flex offer"}, {s.Coverage != nil, "coverage"}, {s.Adherence != nil, "adherence"}, {s.Proposals != nil, "proposal"},
+	} {
+		if !need.present {
+			panic("http: the router needs the " + need.what + " service")
+		}
+	}
+}
+
 // NewRouter builds the chi router for every route of apis/openapi.yaml.
 func NewRouter(s *Server) http.Handler {
 	keyed := s.keyed() // first: a router without a store refuses to build
-	if s.Profiles == nil {
-		panic("http: the router needs the work profile service")
-	}
-	if s.Rules == nil {
-		panic("http: the router needs the work rules service")
-	}
-	if s.Schedules == nil {
-		panic("http: the router needs the work schedule service")
-	}
-	if s.TimeOff == nil {
-		panic("http: the router needs the time off service")
-	}
-	if s.Flex == nil {
-		panic("http: the router needs the flex offer service")
-	}
-	if s.Coverage == nil {
-		panic("http: the router needs the coverage service")
-	}
-	if s.Adherence == nil {
-		panic("http: the router needs the adherence service")
-	}
+	s.requireServices()
 	r := chi.NewRouter()
 	name := s.ServiceName
 	if name == "" {
@@ -182,9 +181,12 @@ func NewRouter(s *Server) http.Handler {
 	}
 	for _, rt := range routes {
 		h := rt.handler(s)
-		if rt.keyed {
+		switch {
+		case rt.keyed:
 			r.With(bodyRules, keyed).Method(rt.method, rt.pattern, h)
-		} else {
+		case rt.method == http.MethodPost: // a POST that is a question, not a command: it has a body and no key
+			r.With(bodyRules).Method(rt.method, rt.pattern, h)
+		default:
 			r.Method(rt.method, rt.pattern, h)
 		}
 	}

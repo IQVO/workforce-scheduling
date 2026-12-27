@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
+	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
 )
 
@@ -56,6 +57,50 @@ func count(ctx context.Context, counter metric.Int64Counter, err error) {
 		}
 	}
 	counter.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome), attribute.String("reason", reason)))
+}
+
+// ProposalCounters counts the schedule proposals by outcome and the assignments they proposed and left unfilled, in numbers
+// only. No label carries an id: every value is one of a fixed set.
+type ProposalCounters struct{ proposals, proposed, unfilled metric.Int64Counter }
+
+var _ ports.ProposalObserver = ProposalCounters{}
+
+// NewProposalCounters builds the counters on the global MeterProvider.
+func NewProposalCounters() ProposalCounters {
+	meter := otel.Meter("github.com/claudioed/workforce-scheduling/internal/adapters/outbound/telemetry")
+	build := func(name string) metric.Int64Counter {
+		c, err := meter.Int64Counter(name)
+		if err != nil {
+			otel.Handle(err) // an instrument that cannot be built is a no-op one
+		}
+		return c
+	}
+	return ProposalCounters{
+		proposals: build("workforce_scheduling.schedule.proposals"), proposed: build("workforce_scheduling.schedule.proposed_assignments"),
+		unfilled: build("workforce_scheduling.schedule.unfilled_gaps"),
+	}
+}
+
+// ScheduleProposed implements ports.ProposalObserver.
+func (c ProposalCounters) ScheduleProposed(ctx context.Context, outcome repository.ProposalOutcome, err error) {
+	result, reason := "succeeded", "none"
+	switch {
+	case err != nil:
+		result, reason = "failed", "other"
+		if errors.Is(err, ports.ErrNotFound) {
+			reason = "not-found"
+		}
+		if outcome.Unclassified { // the roster refused a candidate for a reason a proposal was not taught: a defect, counted
+			reason = "unclassified"
+		}
+	case outcome.Truncated:
+		reason = "truncated"
+	}
+	c.proposals.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", result), attribute.String("reason", reason)))
+	if err == nil {
+		c.proposed.Add(ctx, int64(outcome.Proposed))
+		c.unfilled.Add(ctx, int64(outcome.Unfilled))
+	}
 }
 
 // FlexCounters counts the transitions of the flex offers by event, kind and close reason. No label carries an id: every value is
