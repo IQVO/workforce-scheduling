@@ -59,6 +59,10 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 	for _, ev := range adherenceEvents(t) {
 		out = append(out, ev)
 	}
+	for _, ev := range flexRaised(t) {
+		out = append(out, ev)
+	}
+	out = append(out, flexGapClosed(t))
 	return out
 }
 
@@ -67,9 +71,9 @@ func everyKindOfEvent(t *testing.T) []calendar.Event {
 func TestEncodedEventsSatisfyTheAsyncAPISchemas(t *testing.T) {
 	spec := loadAsyncSpec(t)
 	evs := everyKindOfEvent(t)
-	// changed because: the adherence adds two events (a late and a no show) to the fixtures
-	if len(evs) != 18 {
-		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke, five roster events, a publication by an agent, two coverage events and two adherence events", len(evs))
+	// changed because: the flex offers add five events (an opening, two heads, a fill and a closure by the gap) to the fixtures
+	if len(evs) != 23 {
+		t.Fatalf("fixtures raised %d events, want a schedule, a reschedule, a cancel, a one-off schedule, two grants, a renewal, a revoke, five roster events, a publication by an agent, two coverage events, two adherence events and five flex offer events", len(evs))
 	}
 	for _, ev := range evs {
 		m, err := events.Encoder{}.Encode(context.Background(), ev)
@@ -146,6 +150,7 @@ func TestAsyncAPIListsExactlyTheEventsTheDomainRaises(t *testing.T) {
 	entity := map[string]string{
 		"ShiftScheduled": "shift", "ShiftCancelled": "shift", "QualificationGranted": "associate", "QualificationRevoked": "associate",
 		"WorkRulePolicyChanged": "workrulepolicy", "SchedulePublished": "schedule", "AssociateScheduled": "schedule", "AssociateUnscheduled": "schedule", "CoverageGapDetected": "coverage", "ScheduleAdherenceMissed": "adherence", "TimeOffApproved": "timeoff",
+		"FlexOfferOpened": "flexoffer", "FlexOfferAccepted": "flexoffer", "FlexOfferClosed": "flexoffer",
 	}
 	for _, name := range events.EncodedEventNames() {
 		env, ok := spec.Components.Schemas[name+"Event"].(map[string]any)
@@ -179,6 +184,7 @@ func TestAsyncAPIExamplesAreTheGoldenEnvelopes(t *testing.T) {
 		"CoverageGapDetected/opened": "coverage_gap_opened", "CoverageGapDetected/closed": "coverage_gap_closed",
 		"ScheduleAdherenceMissed/late": "adherence_missed_late", "ScheduleAdherenceMissed/no-show": "adherence_missed_no_show",
 		"TimeOffApproved/annual-leave": "time_off_approved",
+		"FlexOfferOpened/vet-opened":   "flex_offer_opened", "FlexOfferAccepted/head-accepted": "flex_offer_accepted", "FlexOfferClosed/filled": "flex_offer_filled", "FlexOfferClosed/gap-closed": "flex_offer_gap_closed",
 	}
 	seen := 0
 	for name, msg := range spec.Components.Messages {
@@ -229,8 +235,8 @@ func TestEveryKeyTheEncoderEmitsIsDeclaredInTheSchemas(t *testing.T) {
 // pins the content type to the one the CloudEvents helper writes.
 func TestTheMessagesDeclareTheKafkaHeadersTheEncoderWrites(t *testing.T) {
 	spec := loadAsyncSpec(t)
-	// changed because: the time off requests add one message
-	if len(specMessages(spec)) != 11 {
+	// changed because: the flex offers add three messages
+	if len(specMessages(spec)) != 14 {
 		t.Fatalf("messages raised = %d", len(specMessages(spec)))
 	}
 	assertRaisedMessagesDeclareTheHeaders(t, spec)
@@ -298,8 +304,8 @@ func TestAsyncAPIExamplesCarryDistinctEventIds(t *testing.T) {
 		}
 	}
 	// changed because: the time off requests add one example (an approval)
-	if len(seen) != 19 {
-		t.Fatalf("checked %d example ids, want 19", len(seen))
+	if len(seen) != 23 {
+		t.Fatalf("checked %d example ids, want 23", len(seen))
 	}
 }
 

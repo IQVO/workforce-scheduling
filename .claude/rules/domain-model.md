@@ -133,3 +133,15 @@
   `AssociateFact.TimeOff`, and `check` refuses an assignment inside it (`ErrAssignmentInsideTimeOff`) on assign and on publish.
   `schedule`, `coverage`, `adherence`, `rules`, `profile` and `calendar` never import the package
   (`TestNoDomainPackageButTheTimeOffImportsTheTimeOff`).
+- The flex offer (ADR 0019, package `internal/domain/flex`) is the `FlexOffer` aggregate: a kind (`VET` voluntary extra time over a
+  coverage gap, `VTO` voluntary time off over a surplus), 1 to 100 heads, a window of two whole-minute UTC instants (at most 14
+  days; closing by the shift start for a VET and by its end for a VTO), a reason that is a code of the kind's closed list (no free
+  text), three states (`OPEN` to `FILLED` or `CLOSED`, no way back) and a `version` of one plus the heads plus the end. The
+  acceptances are facts, never more than the heads, one per associate; a second ask by the same associate is a replay. `Open` is
+  judged by the `Shift` and the `Coverage` it is handed (a VET needs a gap and is capped by it, a VTO a surplus), `CloseIfStale` by
+  the coverage after a change and `CloseIfOutsideShift` by a reschedule (`SHIFT_RESCHEDULED`); `CheckOpening` judges what a
+  request says by itself before anything is closed; `ExpiredAt` is derived at a read, never stored; the aggregate reads no clock and no repository. An acceptance moves the roster through the use
+  cases of the roster (`assignIn`, `changeIn`), so a refusal is the roster's own slug. The offer rows are the last rank of the lock
+  order. `schedule`, `coverage`, `adherence`, `rules`, `profile`, `calendar` and `timeoff` never import the package
+  (`TestNoDomainPackageButTheFlexImportsTheFlexOffers`), and it imports only `shared`; no wage, cost, performance or adherence
+  field exists in it (`TestNoWageCostOrPerformanceFieldExistsInTheFlexOffers`).

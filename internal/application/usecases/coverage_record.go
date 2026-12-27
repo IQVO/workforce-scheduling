@@ -8,6 +8,7 @@ import (
 	"github.com/claudioed/workforce-scheduling/internal/application/ports"
 	"github.com/claudioed/workforce-scheduling/internal/domain/calendar"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
+	"github.com/claudioed/workforce-scheduling/internal/domain/flex"
 )
 
 // LabourPlanConsumer names the claims of the labour plan consumer in the table of consumed event ids.
@@ -43,6 +44,9 @@ type RecordLabourRequirement struct {
 	UoW          ports.UnitOfWork
 	Clock        ports.Clock
 	Events       ports.EventSink
+	// Flex closes the open flex offers the new plan leaves without a gap or a surplus, in the same unit of work (ADR 0019).
+	// It is optional so that a consumer without flex offers stays what it was; the composition sets it.
+	Flex *FlexCloser
 }
 
 // Execute validates r, claims eventId and stores r when it supersedes the stored plan. A requirement that breaks the
@@ -92,6 +96,9 @@ func (uc *RecordLabourRequirement) apply(ctx context.Context, eventId string, r 
 	if err := refreshAndAppend(ctx, uc.Coverage, uc.Events, targets, now); err != nil {
 		return "", err
 	}
+	if err := uc.closeOffers(ctx, now, targets); err != nil {
+		return "", err
+	}
 	if !r.Matched() {
 		return OutcomeUnmatched, nil
 	}
@@ -129,4 +136,17 @@ func refreshAndAppend(ctx context.Context, projector ports.CoverageProjector, si
 		out = append(out, e)
 	}
 	return sink.Append(ctx, out...)
+}
+
+// closeOffers closes the open flex offers of the rows the plan moved that the new heads no longer support, after the coverage
+// rows are recomputed: the last rank of the lock order (ADR 0019).
+func (uc *RecordLabourRequirement) closeOffers(ctx context.Context, now time.Time, targets []coverage.Target) error {
+	if uc.Flex == nil {
+		return nil
+	}
+	keys := make([]flex.Key, 0, len(targets))
+	for _, t := range targets {
+		keys = append(keys, flex.Key{Shift: t.Key.Shift, Path: t.Key.Path})
+	}
+	return uc.Flex.AfterCoverage(ctx, now, keys)
 }

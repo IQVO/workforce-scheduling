@@ -2,9 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/schedule"
@@ -34,6 +36,20 @@ func keyFrom(site, from, to string) (schedule.ScheduleKey, error) {
 
 // Shifts implements ports.RosterFacts.
 func (r *RosterRepo) Shifts(ctx context.Context, ids []shared.ScheduledShiftId) (map[shared.ScheduledShiftId]schedule.ShiftFact, error) {
+	return r.shifts(ctx, ids, "")
+}
+
+// ShareShift implements ports.FlexSchedules: the shift, with its row held in SHARE mode until the end of the transaction.
+func (r *RosterRepo) ShareShift(ctx context.Context, id shared.ScheduledShiftId) (schedule.ShiftFact, bool, error) {
+	facts, err := r.shifts(ctx, []shared.ScheduledShiftId{id}, " FOR SHARE")
+	if err != nil {
+		return schedule.ShiftFact{}, false, err
+	}
+	fact, ok := facts[id]
+	return fact, ok, nil
+}
+
+func (r *RosterRepo) shifts(ctx context.Context, ids []shared.ScheduledShiftId, lock string) (map[shared.ScheduledShiftId]schedule.ShiftFact, error) {
 	out := make(map[shared.ScheduledShiftId]schedule.ShiftFact, len(ids))
 	text := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -45,7 +61,7 @@ func (r *RosterRepo) Shifts(ctx context.Context, ids []shared.ScheduledShiftId) 
 		return out, nil
 	}
 	rows, err := queryFor(ctx, r.pool).Query(ctx, `SELECT id::text, site, to_char(shift_date, 'YYYY-MM-DD'), start_at, end_at, status = 'CANCELLED'
-		FROM scheduled_shifts WHERE id = ANY($1::uuid[])`, text)
+		FROM scheduled_shifts WHERE id = ANY($1::uuid[])`+lock, text)
 	if err != nil {
 		return nil, fmt.Errorf("read the shifts of a roster: %w", err)
 	}
@@ -153,4 +169,23 @@ func (r *RosterRepo) CancelledAssignments(ctx context.Context, keys []schedule.S
 		return nil, fmt.Errorf("count the cancelled assignments of the schedules: %w", err)
 	}
 	return out, nil
+}
+
+// ScheduleCovering implements ports.FlexSchedules: the key of the schedule of the site whose period holds the day, read through the
+// index of the exclusion constraint of the periods (no two schedules of a site share a day, so there is at most one).
+func (r *RosterRepo) ScheduleCovering(ctx context.Context, site shared.SiteCode, day shared.LocalDate) (schedule.ScheduleKey, bool, error) {
+	if !site.Valid() || !day.Valid() {
+		return schedule.ScheduleKey{}, false, nil
+	}
+	var from, to string
+	err := queryFor(ctx, r.pool).QueryRow(ctx, `SELECT to_char(from_date, 'YYYY-MM-DD'), to_char(to_date, 'YYYY-MM-DD') FROM work_schedules
+		WHERE site = $1 AND daterange(from_date, to_date, '[]') @> $2::date`, site.String(), day.String()).Scan(&from, &to)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return schedule.ScheduleKey{}, false, nil
+	}
+	if err != nil {
+		return schedule.ScheduleKey{}, false, fmt.Errorf("find the schedule of a shift: %w", err)
+	}
+	key, err := keyFrom(site.String(), from, to)
+	return key, err == nil, err
 }
