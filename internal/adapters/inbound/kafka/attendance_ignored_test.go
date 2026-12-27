@@ -12,8 +12,9 @@ import (
 // A message the producer adds to that channel fails TestEveryOtherMessageOfThePinnedTopicIsNamedAsIgnored until it is read
 // or named here: ignoring one is a decision, not an accident of the dispatch.
 var attendanceIgnored = map[string]string{
-	pinnedShiftPlan:        "a committed plan: the labour-plan consumer reads it from this same topic, not this one",
-	"PathHeadcountSampled": "head counts per site and path (producer ADR 0049): planning's shift projection reads them; attendance is per associate",
+	pinnedShiftPlan:         "a committed plan: the labour-plan consumer reads it from this same topic, not this one",
+	"PathHeadcountSampled":  "head counts per site and path (producer ADR 0049): planning's shift projection reads them; attendance is per associate",
+	"LabourMoveRecommended": "a recommended move of heads between two paths (producer ADR 0049): a supervisor reads it over REST; attendance is per associate",
 }
 
 // The pinned topic documents the two attendance messages, the ignored ones and nothing else.

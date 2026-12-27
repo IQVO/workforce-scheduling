@@ -19,8 +19,8 @@ import (
 
 // attendancePinned is the part of workforce-management's own AsyncAPI (testdata/workforce-management.asyncapi.yaml, a byte
 // copy held equal to the producer's develop by the pinned-contracts gate) the attendance tests read. Last refreshed to the
-// develop that adds PathHeadcountSampled to the integration topic (the producer's ADR 0049, additive): the two consumed
-// messages are unchanged, and the new one is named as ignored in attendance_ignored_test.go.
+// develop that adds PathHeadcountSampled and LabourMoveRecommended to the integration topic (the producer's ADR 0049,
+// additive): the two consumed messages are unchanged, and the new ones are named as ignored in attendance_ignored_test.go.
 type attendancePinned struct {
 	Channels map[string]struct {
 		Subscribe *struct {
