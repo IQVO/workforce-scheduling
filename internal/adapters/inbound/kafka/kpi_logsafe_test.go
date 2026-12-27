@@ -43,7 +43,7 @@ func TestTheKPIConsumerLogsNoAssociateNoShiftAndNoDatabaseText(t *testing.T) {
 // FuzzDecodeKPI feeds the decoder what a broker could hold: a message is either refused with a reason that names the contract,
 // or ignored, or decoded into an id, a time and a fact the use case can judge; it never panics.
 func FuzzDecodeKPI(f *testing.F) {
-	for _, name := range []string{"shift_scheduled", "shift_cancelled", "associate_scheduled_late", "associate_unscheduled", "coverage_gap_opened",
+	for _, name := range []string{"shift_scheduled", "shift_cancelled", "associate_scheduled_late", "associate_unscheduled", "coverage_gap_opened", "coverage_evaluated_partial", "work_rules_regular_shift",
 		"adherence_missed_late", "flex_offer_opened", "flex_offer_filled", "schedule_published"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "outbound", "events", "testdata", name+".golden.json"))
 		if err != nil {

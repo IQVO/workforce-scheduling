@@ -26,6 +26,7 @@ const (
 	entityCoverage  = "coverage"
 	entityAdherence = "adherence"
 	entityFlexOffer = "flexoffer"
+	entityWorkRule  = "workrulepolicy"
 )
 
 // kpiMessage is what one consumed message is: the event the projection keeps a note of and the fact it says.
@@ -50,7 +51,9 @@ var kpiDecoders = func() map[string]kpiDecoder {
 		{"ShiftCancelled", entityShift, []string{"scheduled_shift_id", "site", "shift_date", "shift_code", "version"}, decodeShift(true)},
 		{"AssociateScheduled", entitySchedule, assignmentFields, decodeAssignment(true)},
 		{"AssociateUnscheduled", entitySchedule, assignmentFields, decodeAssignment(false)},
-		{"CoverageGapDetected", entityCoverage, []string{"site", "scheduled_shift_id", "path_id", "required_heads", "published_heads", "version"}, decodeCoverage},
+		{"CoverageEvaluated", entityCoverage, []string{"site", "scheduled_shift_id", "path_id", "required_heads", "scheduled_heads", "counted_heads", "version"}, decodeCoverage},
+		{"CoverageGapDetected", entityCoverage, []string{"site", "scheduled_shift_id", "path_id", "gap_heads", "version"}, decodeGap},
+		{"WorkRulePolicyChanged", entityWorkRule, []string{"site", "version"}, decodeWorkRule},
 		{"ScheduleAdherenceMissed", entityAdherence, []string{"site", "scheduled_shift_id", "associate_id", "outcome", "version"}, decodeMiss},
 		{"FlexOfferOpened", entityFlexOffer, offerFields, decodeOffer(false)},
 		{"FlexOfferAccepted", entityFlexOffer, offerFields, decodeOffer(false)},
@@ -62,7 +65,7 @@ var kpiDecoders = func() map[string]kpiDecoder {
 }()
 
 var (
-	assignmentFields = []string{"site", "associate_id", "scheduled_shift_id", "shift_start", "late", "version"}
+	assignmentFields = []string{"site", "associate_id", "scheduled_shift_id", "shift_start", "shift_end", "late", "version"}
 	offerFields      = []string{"site", "flex_offer_id", "scheduled_shift_id", "path", "kind", "heads_offered", "heads_accepted", "version"}
 )
 
@@ -174,18 +177,41 @@ func decodeAssignment(present bool) func(map[string]json.RawMessage, []byte) (kp
 		f := kpi.AssignmentFact{
 			Site: shared.SiteCode(r.text("site")), Shift: shared.ScheduledShiftId(r.text("scheduled_shift_id")),
 			Associate: shared.AssociateId(r.text("associate_id")), Present: present, Late: r.flag("late"),
-			Start: r.instant("shift_start"), Version: r.big("version"),
+			Start: r.instant("shift_start"), End: r.instant("shift_end"), Version: r.big("version"),
 		}
 		return f, r.err
 	}
 }
 
+// decodeCoverage reads CoverageEvaluated; its counted heads are the scheduled heads capped at the required ones, so a message
+// that says otherwise breaks the contract.
 func decodeCoverage(d map[string]json.RawMessage, _ []byte) (kpi.Fact, error) {
 	r := &fieldReader{d: d}
 	f := kpi.CoverageFact{
 		Site: shared.SiteCode(r.text("site")), Shift: shared.ScheduledShiftId(r.text("scheduled_shift_id")), Path: shared.QualificationName(r.text("path_id")),
-		Required: r.number("required_heads"), Published: r.number("published_heads"), Version: r.big("version"),
+		Required: r.number("required_heads"), Published: r.number("scheduled_heads"), Version: r.big("version"),
 	}
+	if counted := r.number("counted_heads"); r.err == nil && counted != kpi.Counted(f.Required, f.Published) {
+		return nil, fmt.Errorf("field %q is not the scheduled heads capped at the required heads", "counted_heads")
+	}
+	return f, r.err
+}
+
+// decodeGap reads CoverageGapDetected: only the width of the gap, and the version it was raised at.
+func decodeGap(d map[string]json.RawMessage, _ []byte) (kpi.Fact, error) {
+	r := &fieldReader{d: d}
+	f := kpi.GapFact{
+		Site: shared.SiteCode(r.text("site")), Shift: shared.ScheduledShiftId(r.text("scheduled_shift_id")), Path: shared.QualificationName(r.text("path_id")),
+		Gap: r.number("gap_heads"), Version: r.big("version"),
+	}
+	return f, r.err
+}
+
+// decodeWorkRule reads WorkRulePolicyChanged, of which the projection keeps the optional regular shift only: a key that is
+// absent (or null) is a site that defines none, and the other values of the policy are not read.
+func decodeWorkRule(d map[string]json.RawMessage, _ []byte) (kpi.Fact, error) {
+	r := &fieldReader{d: d}
+	f := kpi.WorkRuleFact{Site: shared.SiteCode(r.text("site")), Regular: r.number("regular_shift_minutes"), Version: r.big("version")}
 	return f, r.err
 }
 

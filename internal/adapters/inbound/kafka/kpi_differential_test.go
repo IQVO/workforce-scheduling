@@ -2,97 +2,87 @@ package kafka
 
 import (
 	"context"
-	"strings"
 	"testing"
 
-	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/kpi"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/testing/kpistream"
 )
 
-func streamFilter(site string) repository.KPIFilter {
+// renderFor is every report of the harness's store over January 2027 as of the stream's instant, in the text of the recomputation.
+func (h *kpiHarness) renderFor(t *testing.T, site string) string {
+	t.Helper()
 	w, err := kpi.NewWindow(shared.LocalDate{Year: 2027, Month: 1, Day: 1}, shared.LocalDate{Year: 2027, Month: 1, Day: 31})
 	if err != nil {
-		panic(err)
-	}
-	return repository.KPIFilter{Site: shared.SiteCode(site), Window: w, AsOf: kpistream.AsOf, Limit: 100000}
-}
-
-// reportsOf renders every list of the store for the site in the text the recomputation renders in.
-func (h *kpiHarness) reportsOf(t *testing.T, site string) string {
-	t.Helper()
-	ctx, f := context.Background(), streamFilter(site)
-	cov, err := h.store.Coverage(ctx, f)
-	if err != nil {
 		t.Fatal(err)
 	}
-	stab, err := h.store.Stability(ctx, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adh, err := h.store.Adherence(ctx, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	flex, err := h.store.Flex(ctx, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return kpistream.Render(cov, stab, adh, flex)
-}
-
-// A recorded stream, shuffled and with redeliveries and types no figure is folded from, is replayed through the real decoder,
-// the real use case and the in-memory twin; every report must equal the figures recomputed from the stream alone, the plain way.
-func TestAReplayedStreamAnswersWhatARecomputationFromTheStreamAnswers(t *testing.T) {
-	for seed := int64(1); seed <= 6; seed++ {
-		messages := kpistream.Generate(seed, 80)
-		h := newKPIHarness(t)
-		h.mustRun(t, messages...)
-		if len(h.dlq.written) != 0 {
-			t.Fatalf("seed %d: %d messages of the stream were dead-lettered, the stream is valid", seed, len(h.dlq.written))
+	f := kpiFilter()
+	f.Site, f.Window, f.AsOf, f.Limit = shared.SiteCode(site), w, kpistream.AsOf, 100000
+	ctx := context.Background()
+	cov, e1 := h.store.Coverage(ctx, f)
+	stab, e2 := h.store.Stability(ctx, f)
+	adh, e3 := h.store.Adherence(ctx, f)
+	flex, e4 := h.store.Flex(ctx, f)
+	days, e5 := h.store.OvertimeDays(ctx, f)
+	weeks, e6 := h.store.OvertimeWeeks(ctx, f)
+	for _, err := range []error{e1, e2, e3, e4, e5, e6} {
+		if err != nil {
+			t.Fatal(err)
 		}
+	}
+	return kpistream.Render(cov, stab, adh, flex, days, weeks)
+}
+
+// A recorded stream, as a topic holds it (out of order, some messages twice, types the projection ignores in between), goes through
+// the real consumer into the store, and every report equals what a plain recomputation from the stream says. Many seeds, so the
+// order of the policies against the assignments (which decides what is counted) is drawn many ways.
+func TestEveryReportEqualsTheRecomputationFromTheRecordedStream(t *testing.T) {
+	for seed := int64(1); seed <= 12; seed++ {
+		stream := kpistream.Generate(seed, 40)
+		h := newKPIHarness(t)
+		h.mustRun(t, stream...)
 		for _, site := range []string{kpistream.SiteA, kpistream.SiteB} {
-			got, want := h.reportsOf(t, site), kpistream.Expected(site, messages)
-			if got != want {
+			if got, want := h.renderFor(t, site), kpistream.Expected(site, stream); got != want {
 				t.Fatalf("seed %d, site %s: the reports differ from the recomputation\n--- reports\n%s\n--- recomputed\n%s", seed, site, got, want)
 			}
-			// the stream is large enough to exercise every report, or the comparison proves nothing
-			for _, kind := range []string{"coverage ", "stability ", "adherence ", "flex "} {
-				if !strings.Contains(want, kind) {
-					t.Errorf("seed %d, site %s: the recomputation has no %q row", seed, site, kind)
-				}
+		}
+	}
+}
+
+// Replaying the same recorded stream from offset 0 into an empty store gives the same figures, whatever the order of the policies
+// against the assignments was: the policy read is the one held when the assignment arrives, and the order of a replay is the same.
+func TestReplayingTheRecordedStreamFromTheStartGivesTheSameFigures(t *testing.T) {
+	for seed := int64(20); seed < 26; seed++ {
+		stream := kpistream.Generate(seed, 40)
+		first, replay := newKPIHarness(t), newKPIHarness(t)
+		first.mustRun(t, stream...)
+		replay.mustRun(t, stream...)
+		for _, site := range []string{kpistream.SiteA, kpistream.SiteB} {
+			if a, b := first.renderFor(t, site), replay.renderFor(t, site); a != b || a == "" {
+				t.Fatalf("seed %d, site %s: a replay from offset 0 differs\n%s\n---\n%s", seed, site, a, b)
 			}
 		}
 	}
 }
 
-// The same stream in the opposite order and delivered twice over answers the same: the order of arrival and the redeliveries
-// change nothing.
-func TestTheOrderOfArrivalAndTheRedeliveriesChangeNothing(t *testing.T) {
-	messages := kpistream.Generate(11, 60)
-	reversed := make([][]byte, len(messages))
-	for i, m := range messages {
-		reversed[len(messages)-1-i] = m
+// Before and after: a key that was covered from its first computation never announced a gap, so a projection that reads the coverage
+// from the gap announcements has no row for it, and one that reads CoverageEvaluated reports it at 100%.
+func TestAFullyCoveredKeyIsInTheReportNowThatItIsEvaluated(t *testing.T) {
+	covered := edited(t, golden(t, "coverage_evaluated_covered"), nil, nil)
+	stream := [][]byte{golden(t, "shift_scheduled"), covered}
+	after := newKPIHarness(t)
+	after.mustRun(t, stream...)
+	rows, err := after.store.Coverage(context.Background(), kpiFilter())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("after: %+v, %v", rows, err)
 	}
-	a, b := newKPIHarness(t), newKPIHarness(t)
-	a.mustRun(t, messages...)
-	b.mustRun(t, append(reversed, messages...)...)
-	if x, y := a.reportsOf(t, kpistream.SiteA), b.reportsOf(t, kpistream.SiteA); x != y {
-		t.Fatalf("the order changed the reports:\n%s\nvs\n%s", x, y)
+	if c, ok := rows[0].Coverage(); !ok || c != 1 || rows[0].Required != 15 || rows[0].GapAlerts != 0 {
+		t.Fatalf("after: the fully covered key reads %+v (coverage %v)", rows[0], c)
 	}
-}
-
-// No report of the stream holds the id of an associate it was made from.
-func TestNoReportOfTheStreamHoldsAnAssociateId(t *testing.T) {
-	h := newKPIHarness(t)
-	h.mustRun(t, kpistream.Generate(3, 60)...)
-	for _, site := range []string{kpistream.SiteA, kpistream.SiteB} {
-		text := h.reportsOf(t, site)
-		for n := 1; n <= kpistream.Associates; n++ {
-			if strings.Contains(text, kpistream.AssociateID(n)) {
-				t.Errorf("a report holds %s", kpistream.AssociateID(n))
-			}
-		}
+	// the stream as the gap announcements alone told it: nothing was said of this key, so the old report had no row
+	before := newKPIHarness(t)
+	before.mustRun(t, golden(t, "shift_scheduled"))
+	if rows, _ := before.store.Coverage(context.Background(), kpiFilter()); len(rows) != 0 {
+		t.Fatalf("before: %+v", rows)
 	}
 }

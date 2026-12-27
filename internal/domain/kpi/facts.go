@@ -78,8 +78,8 @@ func (f ShiftFact) Validate() error {
 	return nil
 }
 
-// CoverageFact is what CoverageGapDetected says of one (scheduled shift, path): the heads a plan requires and the heads of
-// the published rosters.
+// CoverageFact is what CoverageEvaluated says of one (scheduled shift, path): the heads a plan requires and the heads
+// scheduled by the published rosters (Published).
 type CoverageFact struct {
 	Site      shared.SiteCode
 	Shift     shared.ScheduledShiftId
@@ -105,6 +105,32 @@ func (f CoverageFact) Validate() error {
 	return nil
 }
 
+// GapFact is what CoverageGapDetected says of one (scheduled shift, path): whether a gap is open and how wide. It is kept
+// apart from the coverage itself, which CoverageEvaluated says whole: this is the count of gap announcements, the alert.
+type GapFact struct {
+	Site    shared.SiteCode
+	Shift   shared.ScheduledShiftId
+	Path    shared.QualificationName
+	Gap     int
+	Version int64
+}
+
+func (GapFact) isFact() {}
+
+// Validate implements Fact.
+func (f GapFact) Validate() error {
+	if err := checkKey(f.Site, f.Shift, f.Version); err != nil {
+		return err
+	}
+	if !f.Path.Valid() {
+		return invalid("path_id is not a path")
+	}
+	if f.Gap < 0 {
+		return invalid("gap_heads must not be negative")
+	}
+	return nil
+}
+
 // LateKind says which way a late change went.
 type LateKind string
 
@@ -123,6 +149,7 @@ type AssignmentFact struct {
 	Present   bool
 	Late      bool
 	Start     time.Time
+	End       time.Time
 	Version   int64
 }
 
@@ -139,8 +166,17 @@ func (f AssignmentFact) Validate() error {
 	if f.Start.IsZero() {
 		return invalid("shift_start is missing")
 	}
+	if !f.End.After(f.Start) || f.Minutes() > maxShiftMinutes {
+		return invalid("shift_end must be after shift_start and at most 16 hours later")
+	}
 	return nil
 }
+
+// maxShiftMinutes is the longest shift the calendar allows, 16 hours.
+const maxShiftMinutes = 960
+
+// Minutes is the length of the shift the assignment is on, the whole window (breaks included) as the work rules measure it.
+func (f AssignmentFact) Minutes() int { return int(f.End.Sub(f.Start) / time.Minute) }
 
 // LateChange says whether the event that carried the fact was a late change, and which way. A late change is an event, not
 // a state: it counts once per event id, whatever version the assignment ends at.

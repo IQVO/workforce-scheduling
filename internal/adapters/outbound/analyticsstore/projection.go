@@ -54,9 +54,19 @@ const (
 	upsertCoverageSQL = `INSERT INTO kpi_coverage (scheduled_shift_id, path_id, site, required_heads, published_heads, version) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (scheduled_shift_id, path_id) DO UPDATE SET site = EXCLUDED.site, required_heads = EXCLUDED.required_heads,
 			published_heads = EXCLUDED.published_heads, version = EXCLUDED.version WHERE kpi_coverage.version < EXCLUDED.version`
-	upsertAssignmentSQL = `INSERT INTO kpi_assignments (scheduled_shift_id, associate_ref, present, shift_start, assign_version) VALUES ($1, $2, $3, $4, $5)
+	// upsertAssignmentSQL reads the regular shift of the site in the statement that writes the row: the policy in effect when the
+	// assignment is projected, never the one a report is asked under.
+	upsertAssignmentSQL = `INSERT INTO kpi_assignments (scheduled_shift_id, associate_ref, present, shift_start, assign_version, shift_minutes, regular_minutes)
+		VALUES ($1, $2, $3, $4, $5, $6, (SELECT regular_shift_minutes FROM kpi_work_rules WHERE site = $7))
 		ON CONFLICT (scheduled_shift_id, associate_ref) DO UPDATE SET present = EXCLUDED.present, shift_start = EXCLUDED.shift_start,
-			assign_version = EXCLUDED.assign_version WHERE kpi_assignments.assign_version < EXCLUDED.assign_version`
+			assign_version = EXCLUDED.assign_version, shift_minutes = EXCLUDED.shift_minutes, regular_minutes = EXCLUDED.regular_minutes
+		WHERE kpi_assignments.assign_version < EXCLUDED.assign_version`
+	upsertWorkRuleSQL = `INSERT INTO kpi_work_rules (site, regular_shift_minutes, version) VALUES ($1, NULLIF($2::int, 0), $3)
+		ON CONFLICT (site) DO UPDATE SET regular_shift_minutes = EXCLUDED.regular_shift_minutes, version = EXCLUDED.version
+		WHERE kpi_work_rules.version < EXCLUDED.version`
+	upsertGapSQL = `INSERT INTO kpi_coverage_gaps (scheduled_shift_id, path_id, site, gap_heads, version) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (scheduled_shift_id, path_id) DO UPDATE SET site = EXCLUDED.site, gap_heads = EXCLUDED.gap_heads, version = EXCLUDED.version
+		WHERE kpi_coverage_gaps.version < EXCLUDED.version`
 	upsertMissSQL = `INSERT INTO kpi_assignments (scheduled_shift_id, associate_ref, miss_outcome, miss_version) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (scheduled_shift_id, associate_ref) DO UPDATE SET miss_outcome = EXCLUDED.miss_outcome,
 			miss_version = EXCLUDED.miss_version WHERE kpi_assignments.miss_version < EXCLUDED.miss_version`
@@ -75,6 +85,10 @@ func applyFact(ctx context.Context, tx pgx.Tx, ev repository.KPIEvent, fact kpi.
 		_, err = tx.Exec(ctx, upsertShiftSQL, f.Shift.String(), f.Site.String(), f.Date.String(), f.Code.String(), f.Cancelled, f.Version)
 	case kpi.CoverageFact:
 		_, err = tx.Exec(ctx, upsertCoverageSQL, f.Shift.String(), f.Path.String(), f.Site.String(), f.Required, f.Published, f.Version)
+	case kpi.GapFact:
+		_, err = tx.Exec(ctx, upsertGapSQL, f.Shift.String(), f.Path.String(), f.Site.String(), f.Gap, f.Version)
+	case kpi.WorkRuleFact:
+		_, err = tx.Exec(ctx, upsertWorkRuleSQL, f.Site.String(), f.Regular, f.Version)
 	case kpi.AssignmentFact:
 		err = applyAssignment(ctx, tx, ev, f)
 	case kpi.MissFact:
@@ -88,7 +102,7 @@ func applyFact(ctx context.Context, tx pgx.Tx, ev repository.KPIEvent, fact kpi.
 }
 
 func applyAssignment(ctx context.Context, tx pgx.Tx, ev repository.KPIEvent, f kpi.AssignmentFact) error {
-	if _, err := tx.Exec(ctx, upsertAssignmentSQL, f.Shift.String(), kpi.AssociateRef(f.Associate), f.Present, f.Start, f.Version); err != nil {
+	if _, err := tx.Exec(ctx, upsertAssignmentSQL, f.Shift.String(), kpi.AssociateRef(f.Associate), f.Present, f.Start, f.Version, f.Minutes(), f.Site.String()); err != nil {
 		return err
 	}
 	if kind, late := f.LateChange(); late {

@@ -161,12 +161,14 @@ func reports(t *testing.T, dsn, site string) string {
 	stab, e2 := r.Stability(ctx, f)
 	adh, e3 := r.Adherence(ctx, f)
 	flex, e4 := r.Flex(ctx, f)
-	for _, err := range []error{e1, e2, e3, e4} {
+	days, e5 := r.OvertimeDays(ctx, f)
+	weeks, e6 := r.OvertimeWeeks(ctx, f)
+	for _, err := range []error{e1, e2, e3, e4, e5, e6} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	return kpistream.Render(cov, stab, adh, flex)
+	return kpistream.Render(cov, stab, adh, flex, days, weeks)
 }
 
 func count(t *testing.T, pool *pgxpool.Pool, sql string) int {

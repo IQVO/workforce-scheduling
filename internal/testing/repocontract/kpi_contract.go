@@ -40,7 +40,7 @@ func RunKPIContract(t *testing.T, f KPIFactory) {
 
 func kpiCases() []kpiCase {
 	var all []kpiCase
-	for _, group := range [][]kpiCase{kpiClaimCases(), kpiCoverageCases(), kpiStabilityCases(), kpiAdherenceCases(), kpiFlexCases(), kpiPagingCases()} {
+	for _, group := range [][]kpiCase{kpiClaimCases(), kpiCoverageCases(), kpiStabilityCases(), kpiAdherenceCases(), kpiFlexCases(), kpiPagingCases(), kpiOvertimeCases(), kpiGapCases()} {
 		all = append(all, group...)
 	}
 	return all

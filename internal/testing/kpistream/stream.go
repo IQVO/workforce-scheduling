@@ -72,6 +72,9 @@ func shiftID(seed int64, n int) string {
 // delivered twice, and events of types the projection ignores in between. The same seed gives the same stream.
 func Generate(seed int64, n int) [][]byte {
 	b := &builder{rng: rand.New(rand.NewSource(seed)), seed: seed} //nolint:gosec // a seeded generator of test streams: the same seed must give the same stream, and nothing here is secret
+	for _, site := range []string{SiteA, SiteB} {
+		b.policies(site)
+	}
 	for i := 1; i <= n; i++ {
 		b.shift(i)
 	}
@@ -121,8 +124,12 @@ func (b *builder) shift(i int) {
 		}
 		for v := 1; v <= 1+b.rng.Intn(3); v++ {
 			req, pub := b.rng.Intn(12), b.rng.Intn(14)
-			b.emit("coverage", "CoverageGapDetected", site+"/"+id+"/"+path, at, map[string]any{"site": site, "scheduled_shift_id": id, "path_id": path,
-				"required_heads": req, "published_heads": pub, "gap_heads": max(0, req-pub), "required_version": v, "version": v, "occurred_at": at.Format(time.RFC3339)})
+			b.emit("coverage", "CoverageEvaluated", site+"/"+id+"/"+path, at, map[string]any{"site": site, "scheduled_shift_id": id, "path_id": path,
+				"required_heads": req, "scheduled_heads": pub, "counted_heads": min(req, pub), "version": v, "occurred_at": at.Format(time.RFC3339)})
+			if b.rng.Intn(2) == 0 { // the alert is raised when the gap changes, so not at every version
+				b.emit("coverage", "CoverageGapDetected", site+"/"+id+"/"+path, at, map[string]any{"site": site, "scheduled_shift_id": id, "path_id": path,
+					"required_heads": req, "published_heads": pub, "gap_heads": max(0, req-pub), "required_version": v, "version": v, "occurred_at": at.Format(time.RFC3339)})
+			}
 		}
 	}
 	for a := 1; a <= b.rng.Intn(5); a++ {
@@ -141,8 +148,10 @@ func (b *builder) assignment(site, shift, associate string, at time.Time) {
 		if !present {
 			name = "AssociateUnscheduled"
 		}
+		// the length of the shift moves with the version: only the highest one is the assignment
+		length := time.Duration(6+b.rng.Intn(7)) * time.Hour
 		b.emit("schedule", name, site+"/2027-01-01/2027-01-31/"+associate, at, map[string]any{"site": site, "from": "2027-01-01", "to": "2027-01-31", "associate_id": associate,
-			"scheduled_shift_id": shift, "shift_start": start.Format(time.RFC3339), "shift_end": start.Add(8 * time.Hour).Format(time.RFC3339), "late": b.rng.Intn(3) == 0, "version": v, "occurred_at": at.Format(time.RFC3339)})
+			"scheduled_shift_id": shift, "shift_start": start.Format(time.RFC3339), "shift_end": start.Add(length).Format(time.RFC3339), "late": b.rng.Intn(3) == 0, "version": v, "occurred_at": at.Format(time.RFC3339)})
 	}
 	if b.rng.Intn(3) == 0 {
 		for v := 1; v <= 1+b.rng.Intn(2); v++ {
@@ -173,5 +182,18 @@ func (b *builder) offer(site, shift, offer string, at time.Time) {
 		emit("FlexOfferClosed", accepted+2, accepted, "FILLED")
 	case b.rng.Intn(2) == 0:
 		emit("FlexOfferClosed", accepted+2, accepted, "GAP_CLOSED")
+	}
+}
+
+// policies emits the versions of the work rules of a site, each with or without a regular shift: an assignment is read under the
+// policy the projection held when the assignment arrived, so the order of the stream decides which assignments are counted.
+func (b *builder) policies(site string) {
+	for v := 1; v <= 1+b.rng.Intn(3); v++ {
+		data := map[string]any{"site": site, "max_shift_minutes": 720, "min_rest_minutes": 660, "max_weekly_minutes": 2880, "max_consecutive_days": 6,
+			"publish_notice_days": 7, "version": v, "occurred_at": From.Format(time.RFC3339)}
+		if regular := []int{0, 360, 420, 480, 600}[b.rng.Intn(5)]; regular > 0 {
+			data["regular_shift_minutes"] = regular
+		}
+		b.emit("workrulepolicy", "WorkRulePolicyChanged", site, From, data)
 	}
 }

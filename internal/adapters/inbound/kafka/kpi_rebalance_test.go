@@ -23,7 +23,7 @@ func TestAConsumerGroupRebalanceOnAFetchIsRiddenOut(t *testing.T) {
 		fetchStep{err: segmentio.RebalanceInProgress},
 		fetchStep{msg: kpiMsg(golden(t, "shift_scheduled"))},
 		fetchStep{err: segmentio.RebalanceInProgress},
-		fetchStep{msg: kpiMsg(golden(t, "coverage_gap_opened"))},
+		fetchStep{msg: kpiMsg(golden(t, "coverage_evaluated_partial"))},
 	)
 	if err != nil {
 		t.Fatalf("Run = %v: a rebalance ended the consumer", err)

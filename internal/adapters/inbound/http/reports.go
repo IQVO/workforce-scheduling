@@ -43,6 +43,8 @@ var reportRoutes = []reportRoute{
 	{"getStabilityReport", "/reports/stability", func(s *ReportsServer) http.HandlerFunc { return s.handleStability }},
 	{"getAdherenceReport", "/reports/adherence", func(s *ReportsServer) http.HandlerFunc { return s.handleAdherence }},
 	{"getFlexReport", "/reports/flex", func(s *ReportsServer) http.HandlerFunc { return s.handleFlex }},
+	{"getOvertimeDaysReport", "/reports/overtime/days", func(s *ReportsServer) http.HandlerFunc { return s.handleOvertimeDays }},
+	{"getOvertimeWeeksReport", "/reports/overtime/weeks", func(s *ReportsServer) http.HandlerFunc { return s.handleOvertimeWeeks }},
 	{"getSummaryReport", "/reports/summary", func(s *ReportsServer) http.HandlerFunc { return s.handleSummary }},
 	{"getReportFreshness", "/reports/freshness", func(s *ReportsServer) http.HandlerFunc { return s.handleFreshness }},
 }
@@ -168,6 +170,14 @@ func (s *ReportsServer) handleAdherence(w http.ResponseWriter, r *http.Request) 
 
 func (s *ReportsServer) handleFlex(w http.ResponseWriter, r *http.Request) {
 	serveList(s.Reports.Flex, toFlexRowBody)(w, r)
+}
+
+func (s *ReportsServer) handleOvertimeDays(w http.ResponseWriter, r *http.Request) {
+	serveList(s.Reports.OvertimeDays, toOvertimeDayBody)(w, r)
+}
+
+func (s *ReportsServer) handleOvertimeWeeks(w http.ResponseWriter, r *http.Request) {
+	serveList(s.Reports.OvertimeWeeks, toOvertimeWeekBody)(w, r)
 }
 
 func (s *ReportsServer) handleSummary(w http.ResponseWriter, r *http.Request) {

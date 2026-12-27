@@ -39,9 +39,9 @@ func TestTheAnalyticalMigrationsGoUpDownAndUp(t *testing.T) {
 		}
 		return n
 	}
-	// six tables of the projection and the one that records the migrations
-	if got := count(); got != 7 {
-		t.Fatalf("the up migration made %d kpi_ tables, want 7", got)
+	// eight tables of the projection and the one that records the migrations
+	if got := count(); got != 9 {
+		t.Fatalf("the up migration made %d kpi_ tables, want 9", got)
 	}
 	m, err := analyticsstore.Migrator(db.dsn)
 	if err != nil {
@@ -57,8 +57,8 @@ func TestTheAnalyticalMigrationsGoUpDownAndUp(t *testing.T) {
 	if err := m.Up(); err != nil {
 		t.Fatal(err)
 	}
-	if got := count(); got != 7 {
-		t.Fatalf("after up again %d tables, want 7", got)
+	if got := count(); got != 9 {
+		t.Fatalf("after up again %d tables, want 9", got)
 	}
 }
 
@@ -88,7 +88,7 @@ func TestNoTableHoldsAnAssociateId(t *testing.T) {
 	}
 	mustApply("s", kpi.ShiftFact{Shift: shiftA, Site: "WH1", Date: day, Code: "S1", Version: 1})
 	for i, a := range secrets {
-		mustApply(fmt.Sprintf("a%d", i), kpi.AssignmentFact{Site: "WH1", Shift: shiftA, Associate: a, Present: true, Late: true, Start: late, Version: 2})
+		mustApply(fmt.Sprintf("a%d", i), kpi.AssignmentFact{Site: "WH1", Shift: shiftA, Associate: a, Present: true, Late: true, Start: late, End: late.Add(8 * time.Hour), Version: 2})
 		mustApply(fmt.Sprintf("m%d", i), kpi.MissFact{Site: "WH1", Shift: shiftA, Associate: a, Outcome: kpi.OutcomeNoShow, Version: 3})
 	}
 	seen := 0

@@ -54,28 +54,28 @@ type KPISummary struct {
 
 // Coverage serves the coverage of the site's roster per shift date and path.
 func (s *KPIReports) Coverage(ctx context.Context, q KPIQuery) (KPIPage[kpi.CoverageRow], error) {
-	return listKPI(ctx, s, q, kpiCoverageKey, s.Reader.Coverage, func(r kpi.CoverageRow) repository.KPICursor {
+	return listKPI(ctx, s, q, kpiCoverageKey, false, s.Reader.Coverage, func(r kpi.CoverageRow) repository.KPICursor {
 		return repository.KPICursor{Date: r.Date, Key: r.Path.String()}
 	})
 }
 
 // Stability serves the late changes of the site per ISO week.
 func (s *KPIReports) Stability(ctx context.Context, q KPIQuery) (KPIPage[kpi.StabilityRow], error) {
-	return listKPI(ctx, s, q, kpiNoKey, s.Reader.Stability, func(r kpi.StabilityRow) repository.KPICursor {
+	return listKPI(ctx, s, q, kpiNoKey, true, s.Reader.Stability, func(r kpi.StabilityRow) repository.KPICursor {
 		return repository.KPICursor{Date: r.Week}
 	})
 }
 
 // Adherence serves the aggregated misses of the site per shift date and shift.
 func (s *KPIReports) Adherence(ctx context.Context, q KPIQuery) (KPIPage[kpi.AdherenceRow], error) {
-	return listKPI(ctx, s, q, kpiShiftKey, s.Reader.Adherence, func(r kpi.AdherenceRow) repository.KPICursor {
+	return listKPI(ctx, s, q, kpiShiftKey, false, s.Reader.Adherence, func(r kpi.AdherenceRow) repository.KPICursor {
 		return repository.KPICursor{Date: r.Date, Key: r.Shift.String()}
 	})
 }
 
 // Flex serves the flex offers of the site per shift date.
 func (s *KPIReports) Flex(ctx context.Context, q KPIQuery) (KPIPage[kpi.FlexRow], error) {
-	return listKPI(ctx, s, q, kpiNoKey, s.Reader.Flex, func(r kpi.FlexRow) repository.KPICursor {
+	return listKPI(ctx, s, q, kpiNoKey, false, s.Reader.Flex, func(r kpi.FlexRow) repository.KPICursor {
 		return repository.KPICursor{Date: r.Date}
 	})
 }
@@ -144,9 +144,9 @@ func kpiShiftKey(k string) bool {
 	return err == nil && shared.ShiftCode(k).Valid()
 }
 
-// listKPI is the paging every list shares: it asks the store for one row more than the page to know whether another follows
+// listKPI is the paging every list shares (weeks: its rows are ISO weeks, named by their Monday, which may lie before the window): it asks the store for one row more than the page to know whether another follows
 // and cuts the cursor at the last row of the page.
-func listKPI[T any](ctx context.Context, s *KPIReports, q KPIQuery, keyOK kpiKeyRule,
+func listKPI[T any](ctx context.Context, s *KPIReports, q KPIQuery, keyOK kpiKeyRule, weeks bool,
 	fetch func(context.Context, repository.KPIFilter) ([]T, error), position func(T) repository.KPICursor) (KPIPage[T], error) {
 	f, err := s.filter(q)
 	if err != nil {
@@ -155,7 +155,7 @@ func listKPI[T any](ctx context.Context, s *KPIReports, q KPIQuery, keyOK kpiKey
 	if f.Limit, err = listLimit(q.Limit); err != nil {
 		return KPIPage[T]{}, err
 	}
-	if f.After, err = decodeKPICursor(q.Cursor, f.Window, keyOK); err != nil {
+	if f.After, err = decodeKPICursor(q.Cursor, f.Window, keyOK, weeks); err != nil {
 		return KPIPage[T]{}, err
 	}
 	n := f.Limit
@@ -185,7 +185,7 @@ func encodeKPICursor(c repository.KPICursor) string {
 
 // decodeKPICursor reads a page token. A token that is not one this service wrote, or that points outside the window, is an
 // invalid list query: a cursor is only ever the place after a row of the same report.
-func decodeKPICursor(cursor string, w kpi.Window, keyOK kpiKeyRule) (repository.KPICursor, error) {
+func decodeKPICursor(cursor string, w kpi.Window, keyOK kpiKeyRule, weeks bool) (repository.KPICursor, error) {
 	if cursor == "" {
 		return repository.KPICursor{}, nil
 	}
@@ -199,7 +199,11 @@ func decodeKPICursor(cursor string, w kpi.Window, keyOK kpiKeyRule) (repository.
 		return repository.KPICursor{}, bad
 	}
 	d, err := shared.ParseLocalDate(tok.Date)
-	if err != nil || d.Before(w.From) || d.After(w.To) || !keyOK(tok.Key) {
+	from := w.From
+	if weeks {
+		from = kpi.WeekStart(from)
+	}
+	if err != nil || d.Before(from) || d.After(w.To) || !keyOK(tok.Key) {
 		return repository.KPICursor{}, bad
 	}
 	return repository.KPICursor{Date: d, Key: tok.Key}, nil

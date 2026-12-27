@@ -241,7 +241,7 @@ func TestTheAdherenceReadsHeadsAsOfTheClockOfTheService(t *testing.T) {
 		}
 	}
 	apply("a", kpi.ShiftFact{Shift: kpiShiftID, Site: "WH1", Date: date, Code: "S1", Version: 1})
-	apply("b", kpi.AssignmentFact{Site: "WH1", Shift: kpiShiftID, Associate: "A-1", Present: true, Start: kpiNow, Version: 1})
+	apply("b", kpi.AssignmentFact{Site: "WH1", Shift: kpiShiftID, Associate: "A-1", Present: true, Start: kpiNow, End: kpiNow.Add(8 * time.Hour), Version: 1})
 	got, err := reports(store).Adherence(context.Background(), q("WH1", "2027-01-20", "2027-01-20"))
 	if err != nil || len(got.Items) != 1 || got.Items[0].Heads != 1 {
 		t.Fatalf("a shift that starts at the clock has started: %+v, %v", got, err)
