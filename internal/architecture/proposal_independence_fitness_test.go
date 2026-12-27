@@ -197,9 +197,9 @@ func TestTheSQLOfTheProposalOnlyReads(t *testing.T) {
 	}
 }
 
-// proposalBanned names a word no field, statement, identifier or property of the proposal may hold: the roster is proposed on
-// the coverage and the rules, never on what an associate earns, costs or has done.
-var proposalBanned = []string{"wage", "wages", "salary", "pay", "payroll", "cost", "costs", "rate", "score", "scores", "performance", "adherence", "attendance", "productivity", "rank", "ranking", "rating", "bonus", "hourly"}
+// proposalBanned is the list the flex offers hold (flexBanned), extended: the roster is proposed on the coverage and the rules,
+// never on what an associate earns, costs or has done, so the plural and the other words that name the same inputs are banned too.
+var proposalBanned = append(slices.Clone(flexBanned), "wages", "scores", "costs", "payroll", "attendance", "ranking", "rating", "bonus", "hourly")
 
 var wordsOf = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
 
