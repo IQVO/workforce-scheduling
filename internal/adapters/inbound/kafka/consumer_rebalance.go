@@ -29,8 +29,8 @@ func isRebalanceInProgress(err error) bool {
 // For any other error it returns false and logs nothing, and the loop ends as it did before. A failed commit leaves its
 // message uncommitted, so it is redelivered and the claim on its id absorbs the replay. A nil logger is silent.
 //
-// It is the same helper wes-work-planning's consumers use; this repository has no other consumer that rides out a rebalance
-// yet (the labour plan and attendance consumers end on one), so it lives beside the projector's.
+// It is the same helper wes-work-planning's consumers use, and the three consumers of this service (the labour plan, the
+// attendance and the projector) carry on through a rebalance with it.
 func rideOutRebalance(ctx context.Context, logger *slog.Logger, topic, operation string, err error) bool {
 	if !isRebalanceInProgress(err) {
 		return false

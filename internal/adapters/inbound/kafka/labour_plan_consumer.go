@@ -140,6 +140,9 @@ func (c *LabourPlanConsumer) Run(ctx context.Context) error {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return nil
 			}
+			if rideOutRebalance(ctx, c.logger, c.topic, opFetch, err) {
+				continue
+			}
 			return err
 		}
 		if err := c.handleFetched(ctx, msg); err != nil {
@@ -190,7 +193,7 @@ func (c *LabourPlanConsumer) handleFetched(ctx context.Context, msg segmentio.Me
 	}
 	if !m.relevant {
 		c.observe(ctx, usecases.OutcomeUnknown)
-		return c.current().CommitMessages(ctx, msg)
+		return c.commit(ctx, msg)
 	}
 	outcome, err := c.applyWithRetry(ctx, m)
 	if err != nil {
@@ -204,7 +207,7 @@ func (c *LabourPlanConsumer) handleFetched(ctx context.Context, msg segmentio.Me
 		c.observeApplied(ctx)
 	}
 	c.logger.DebugContext(ctx, "labour plan: message handled", "outcome", outcome, "partition", msg.Partition, "offset", msg.Offset, "version", m.req.Version)
-	return c.current().CommitMessages(ctx, msg)
+	return c.commit(ctx, msg)
 }
 
 func (c *LabourPlanConsumer) observe(ctx context.Context, outcome string) {
@@ -270,7 +273,7 @@ func (c *LabourPlanConsumer) deadLetterLabourPlan(ctx context.Context, span trac
 		return fmt.Errorf("labour plan: publish to dead-letter topic: %w", err)
 	}
 	c.observe(ctx, usecases.OutcomePoison)
-	return c.current().CommitMessages(ctx, msg)
+	return c.commit(ctx, msg)
 }
 
 // headerCarrier adapts a kafka-go header slice to OTel's propagation.TextMapCarrier so the producer's trace context
@@ -309,4 +312,14 @@ func startLabourPlanSpan(ctx context.Context, msg segmentio.Message) (context.Co
 			semconv.MessagingOperationName("process"),
 		),
 	)
+}
+
+// commit commits the offset of msg. A rebalance that refuses it is not a failure: the message stays uncommitted, is redelivered, and
+// the claim on its event id makes the second application a no-op.
+func (c *LabourPlanConsumer) commit(ctx context.Context, msg segmentio.Message) error {
+	err := c.current().CommitMessages(ctx, msg)
+	if err != nil && rideOutRebalance(ctx, c.logger, c.topic, opCommit, err) {
+		return nil
+	}
+	return err
 }
