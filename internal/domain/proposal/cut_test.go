@@ -307,3 +307,15 @@ func TestATieAtTheSmallestFloorAboveNothingIsTruncated(t *testing.T) {
 		t.Fatalf("%v %v", err, out.Truncated)
 	}
 }
+
+// A cut of nothing leaves everybody out and a negative one cuts nobody.
+func TestACutOfNothingLeavesEverybodyOutAndANegativeOneNobody(t *testing.T) {
+	minutes := map[shared.AssociateId]int{"A": 300, "B": 120}
+	all := []shared.AssociateId{"A", "B"}
+	if kept, cut, floor := proposal.Select(minutes, all, 0); len(kept) != 0 || !cut || floor != 120 {
+		t.Fatalf("a cut of nothing: %v %v %d", kept, cut, floor)
+	}
+	if kept, cut, floor := proposal.Select(minutes, all, -1); len(kept) != 2 || cut || floor != 0 {
+		t.Fatalf("a negative cut: %v %v %d", kept, cut, floor)
+	}
+}
