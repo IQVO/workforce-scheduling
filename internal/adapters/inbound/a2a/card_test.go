@@ -87,38 +87,50 @@ func TestCardSkillIDsAreStableAndCurated(t *testing.T) {
 // No skill of the card can change anything: each is tagged read, none write, none carries a verb of a command in its id or
 // name, and every example is valid under the strict decoder the executor uses and names its own skill.
 func TestCardCarriesNoWriteSkillAndItsExamplesAreTruthful(t *testing.T) {
-	writeVerbs := []string{
-		"publish", "assign", "unassign", "approve", "decline", "accept", "close", "open", "cancel", "request", "define", "register", "grant", "revoke",
-		"declare", "create", "update", "delete", "set", "put", "post", "propose", "reschedule", "schedule",
-	}
 	for _, s := range testCard().Skills {
 		if !containsTag(s.Tags, "read") || containsTag(s.Tags, "write") {
 			t.Errorf("skill %q must be tagged read and never write, tags = %v", s.ID, s.Tags)
 		}
-		for _, word := range strings.FieldsFunc(strings.ToLower(s.ID+"_"+s.Name), func(r rune) bool { return r == '_' || r == ' ' || r == '-' }) {
-			if slices.Contains(writeVerbs, word) {
-				t.Errorf("skill %q carries the verb %q of a command", s.ID, word)
-			}
-		}
-		if publishVerb.MatchString(s.Description) {
-			t.Errorf("skill %q describes a publication: %s", s.ID, s.Description)
-		}
+		checkNoCommandVerb(t, s)
 		if s.Name == "" || s.Description == "" || len(s.Examples) == 0 {
 			t.Errorf("skill %q lacks a name, description or example", s.ID)
 		}
 		for _, ex := range s.Examples {
-			var req skillRequest
-			if err := decodeStrict([]byte(ex), &req); err != nil {
-				t.Errorf("skill %q example is not valid under the strict decoder: %v", s.ID, err)
-				continue
-			}
-			if req.Skill != s.ID {
-				t.Errorf("skill %q example names skill %q", s.ID, req.Skill)
-			}
-			if err := decodeArgsFor(s.ID, req.Arguments); err != nil {
-				t.Errorf("skill %q example arguments are rejected by its own decoder: %v", s.ID, err)
-			}
+			checkExample(t, s.ID, ex)
 		}
+	}
+}
+
+// checkNoCommandVerb fails when the id or the name of a skill holds the verb of a command, or its description says it publishes.
+func checkNoCommandVerb(t *testing.T, s a2a.AgentSkill) {
+	t.Helper()
+	writeVerbs := []string{
+		"publish", "assign", "unassign", "approve", "decline", "accept", "close", "open", "cancel", "request", "define", "register", "grant", "revoke",
+		"declare", "create", "update", "delete", "set", "put", "post", "propose", "reschedule", "schedule",
+	}
+	for _, word := range strings.FieldsFunc(strings.ToLower(s.ID+"_"+s.Name), func(r rune) bool { return r == '_' || r == ' ' || r == '-' }) {
+		if slices.Contains(writeVerbs, word) {
+			t.Errorf("skill %q carries the verb %q of a command", s.ID, word)
+		}
+	}
+	if publishVerb.MatchString(s.Description) {
+		t.Errorf("skill %q describes a publication: %s", s.ID, s.Description)
+	}
+}
+
+// checkExample fails when an example is not valid under the strict decoder, names another skill or carries arguments the skill refuses.
+func checkExample(t *testing.T, id, example string) {
+	t.Helper()
+	var req skillRequest
+	if err := decodeStrict([]byte(example), &req); err != nil {
+		t.Errorf("skill %q example is not valid under the strict decoder: %v", id, err)
+		return
+	}
+	if req.Skill != id {
+		t.Errorf("skill %q example names skill %q", id, req.Skill)
+	}
+	if err := decodeArgsFor(id, req.Arguments); err != nil {
+		t.Errorf("skill %q example arguments are rejected by its own decoder: %v", id, err)
 	}
 }
 

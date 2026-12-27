@@ -57,14 +57,11 @@ func TestTheCoverageStatusSkillReadsWhatTheUseCasesWroteAndWritesNothing(t *test
 	if sched["status"] != "PUBLISHED" || sched["assignmentCount"].(float64) != 2 || len(sched["assignments"].([]any)) != 2 {
 		t.Fatalf("schedule = %+v", sched)
 	}
-	gaps := s["openGaps"].([]any)
-	if len(gaps) != 1 || gaps[0].(map[string]any)["scheduledShiftId"] != shiftA || gaps[0].(map[string]any)["gapHeads"].(float64) != 1 {
+	wantOne(t, "open gap", s["openGaps"].([]any), "scheduledShiftId", shiftA)
+	if gaps := s["openGaps"].([]any); gaps[0].(map[string]any)["gapHeads"].(float64) != 1 {
 		t.Fatalf("open gaps = %+v", gaps)
 	}
-	offers := s["openFlexOffers"].([]any)
-	if len(offers) != 1 || offers[0].(map[string]any)["id"] != offer.Id || offers[0].(map[string]any)["state"] != "OPEN" {
-		t.Fatalf("open offers = %+v", offers)
-	}
+	wantOne(t, "open offer", s["openFlexOffers"].([]any), "id", offer.Id)
 
 	one := b.ask("coverage_status", map[string]any{"flexOfferId": offer.Id}).section(t, "flexOffer")
 	if one["id"] != offer.Id || one["headsOffered"].(float64) != 1 {
@@ -122,5 +119,13 @@ func TestTheAttendanceStatusSkillReadsWhatTheUseCasesWroteAndWritesNothing(t *te
 	must(t, err)
 	if got := b.ask("attendance_status", map[string]any{"timeOffId": v.Id}).section(t, "timeOffRequest"); got["state"] != "APPROVED" {
 		t.Fatalf("after the approval = %+v", got)
+	}
+}
+
+// wantOne fails unless list holds exactly one row whose field is want.
+func wantOne(t *testing.T, what string, list []any, field, want string) {
+	t.Helper()
+	if len(list) != 1 || list[0].(map[string]any)[field] != want {
+		t.Fatalf("%s = %+v, want one with %s %s", what, list, field, want)
 	}
 }

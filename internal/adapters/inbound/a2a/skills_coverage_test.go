@@ -2,6 +2,7 @@ package a2a_test
 
 import (
 	"fmt"
+	"sort"
 	"testing"
 )
 
@@ -17,8 +18,20 @@ func TestCoverageStatusAnswersTheRosterTheOpenGapsAndTheOpenOffers(t *testing.T)
 	if got.Skill != "coverage_status" || text(s, "site") != "WH1" {
 		t.Fatalf("answer = %+v", got)
 	}
+	checkRoster(t, s["schedule"].(map[string]any))
+	checkGaps(t, list(t, s, "openGaps"), s["openGapsHasMore"])
+	offers := list(t, s, "openFlexOffers")
+	if len(offers) != 1 || text(offers[0].(map[string]any), "id") != offer || text(offers[0].(map[string]any), "kind") != "VET" {
+		t.Fatalf("open offers = %+v", offers)
+	}
+	want := "WH1: PUBLISHED roster of 2 assignments (" + periodFrom + " to " + periodTo + "); 2 open gaps; 1 open flex offer"
+	if got.text != want {
+		t.Fatalf("summary = %q, want %q", got.text, want)
+	}
+}
 
-	sched := s["schedule"].(map[string]any)
+func checkRoster(t *testing.T, sched map[string]any) {
+	t.Helper()
 	if text(sched, "status") != "PUBLISHED" || sched["assignmentCount"].(float64) != 2 || text(sched, "from") != periodFrom || text(sched, "to") != periodTo {
 		t.Fatalf("schedule = %+v", sched)
 	}
@@ -27,15 +40,18 @@ func TestCoverageStatusAnswersTheRosterTheOpenGapsAndTheOpenOffers(t *testing.T)
 		m := a.(map[string]any)
 		seen = append(seen, fmt.Sprintf("%s/%s/%s", text(m, "associateId"), text(m, "intendedPath"), text(m, "shiftDate")))
 	}
-	if fmt.Sprint(seen) != "[EMP-1042/PICK/2026-12-28 EMP-2001/PACK/2026-12-29]" && fmt.Sprint(seen) != "[EMP-2001/PACK/2026-12-29 EMP-1042/PICK/2026-12-28]" {
+	sort.Strings(seen)
+	if fmt.Sprint(seen) != "[EMP-1042/PICK/2026-12-28 EMP-2001/PACK/2026-12-29]" {
 		t.Fatalf("assignments = %v", seen)
 	}
 	if sched["assignmentsTruncated"] != false {
 		t.Fatalf("a roster of two is not truncated: %+v", sched)
 	}
+}
 
-	gaps := list(t, s, "openGaps")
-	if len(gaps) != 2 || s["openGapsHasMore"] != false {
+func checkGaps(t *testing.T, gaps []any, hasMore any) {
+	t.Helper()
+	if len(gaps) != 2 || hasMore != false {
 		t.Fatalf("open gaps = %+v", gaps)
 	}
 	for _, g := range gaps {
@@ -43,15 +59,6 @@ func TestCoverageStatusAnswersTheRosterTheOpenGapsAndTheOpenOffers(t *testing.T)
 		if row["gapHeads"].(float64) != 1 || row["requiredHeads"].(float64) != 2 || row["publishedHeads"].(float64) != 1 {
 			t.Fatalf("gap row = %+v", row)
 		}
-	}
-
-	offers := list(t, s, "openFlexOffers")
-	if len(offers) != 1 || text(offers[0].(map[string]any), "id") != offer || text(offers[0].(map[string]any), "kind") != "VET" {
-		t.Fatalf("open offers = %+v", offers)
-	}
-	want := "WH1: PUBLISHED roster of 2 assignments (" + periodFrom + " to " + periodTo + "); 2 open gaps; 1 open flex offer"
-	if got.text != want {
-		t.Fatalf("summary = %q, want %q", got.text, want)
 	}
 }
 
