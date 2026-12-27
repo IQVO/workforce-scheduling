@@ -240,8 +240,9 @@ func domainPackages(t *testing.T) []string {
 	}
 	// The directories are named, not counted: a lost directory fails, and so does a new one, whose events
 	// then need an encoder (encoder.go), an AsyncAPI message and the count in TestEveryDomainEventHasAnEncoder.
-	// The proposal package declares no event, it is a read-only computation (ADR 0020).
-	if want := []string{"adherence", "calendar", "coverage", "flex", "profile", "proposal", "rules", "schedule", "shared", "timeoff"}; !reflect.DeepEqual(out, want) {
+	// The proposal package declares no event, it is a read-only computation (ADR 0020); neither does the kpi package, whose facts
+	// are read from the events of the others (ADR 0021).
+	if want := []string{"adherence", "calendar", "coverage", "flex", "kpi", "profile", "proposal", "rules", "schedule", "shared", "timeoff"}; !reflect.DeepEqual(out, want) {
 		t.Fatalf("the domain packages read from disk are %v, want %v: a new aggregate package needs its events encoded and named here", out, want)
 	}
 	return out
