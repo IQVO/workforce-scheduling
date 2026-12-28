@@ -116,7 +116,7 @@ func TestTheStabilityAndFreshnessReportsAnswerTheWeekAndTheLag(t *testing.T) {
 func TestTheSummaryAnswersTheOvertimeShareOfTheSiteAndHowManySitesItCovers(t *testing.T) {
 	_, body := getReport(t, seededReports(t), "/reports/summary?"+window)
 	o := body["overtime"].(map[string]any)
-	want := map[string]any{"available": true, "sites_included": 1.0, "reason": nil, "missing_field": nil, "scheduled_heads": 2.0,
+	want := map[string]any{"available": true, "sites_included": 1.0, "reason": "", "missing_field": "", "scheduled_heads": 2.0,
 		"scheduled_minutes": 960.0, "overtime_minutes": 120.0, "heads_without_threshold": 0.0, "overtime_share": 0.125}
 	if !reflect.DeepEqual(o, want) {
 		t.Errorf("overtime = %v, want %v", o, want)

@@ -50,7 +50,7 @@ of this service and a matching change in the projector, so no figure is invented
    defined no regular shift are counted apart (`heads_without_threshold`) and are in neither minutes figure.
 6. **Availability is per site.** A site that has no head counted under a regular shift in the window and defines none now answers
    `overtime.available: false`, `reason: no-regular-threshold`, `sites_included: 0` and the field it is missing, with a `null`
-   share; it is never a global flag and the figure is never invented from the maximum shift. The summary says how many sites the
+   share; it is never a global flag and the figure is never invented from the maximum shift. `reason` and `missing_field` are strings in every answer (the empty string when the figure is available), as they were when the figure was never available: a null would be a breaking change of the summary for a consumer that pinned it. The summary says how many sites the
    figure covers: it is a report of one site, so 1 or 0.
 7. **Two lists** carry it: `GET /reports/overtime/days` and `GET /reports/overtime/weeks` (the Monday), keyset paged and bounded
    like every report, the summary being the sum of the days. The weekly list is the sum of the overtime of the days of a week, not

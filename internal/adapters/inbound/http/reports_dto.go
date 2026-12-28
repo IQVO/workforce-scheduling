@@ -168,21 +168,20 @@ func toOvertimeWeekBody(r kpi.OvertimeRow) overtimeWeekBody {
 // overtimeBody is the overtime of the summary: its figures, whether it is available for the site, how many sites it covers (the
 // summary is of one site: 1, or 0 when the site defines no regular shift) and, when it is not, why and which field is missing.
 type overtimeBody struct {
-	Available     bool    `json:"available"`
-	SitesIncluded int     `json:"sites_included"`
-	Reason        *string `json:"reason"`
-	MissingField  *string `json:"missing_field"`
+	Available     bool   `json:"available"`
+	SitesIncluded int    `json:"sites_included"`
+	Reason        string `json:"reason"`
+	MissingField  string `json:"missing_field"`
 	overtimeFigures
 }
 
 func toOvertimeBody(t kpi.OvertimeTotals, definedNow bool) overtimeBody {
 	a := t.Availability(definedNow)
 	v, ok := t.Share()
-	body := overtimeBody{Available: a.Available, SitesIncluded: a.SitesIncluded, overtimeFigures: toOvertimeFigures(t.Heads, t.ScheduledMinutes, t.OvertimeMinutes, t.UncountedHeads, v, ok)}
-	if !a.Available {
-		body.Reason, body.MissingField = &a.Reason, &a.MissingField
+	return overtimeBody{
+		Available: a.Available, SitesIncluded: a.SitesIncluded, Reason: a.Reason, MissingField: a.MissingField,
+		overtimeFigures: toOvertimeFigures(t.Heads, t.ScheduledMinutes, t.OvertimeMinutes, t.UncountedHeads, v, ok),
 	}
-	return body
 }
 
 type summaryBody struct {

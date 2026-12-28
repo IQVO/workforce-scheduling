@@ -617,16 +617,19 @@ components:
         items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/OvertimeWeekRow" } }
         nextCursor: { type: string, description: Absent on the last page. }
     Overtime:
-      description: The overtime of one site over the window, and whether it is available for the site.
-      allOf:
-        - { $ref: "#/components/schemas/OvertimeFigures" }
-        - type: object
-          required: [available, sites_included, reason, missing_field]
-          properties:
-            available: { type: boolean, description: False for a site that has no heads counted under a regular shift and defines none. }
-            sites_included: { type: integer, minimum: 0, maximum: 1, description: How many sites the figure covers; this report is of one site, so 1 or 0. }
-            reason: { type: [string, "null"], description: "`no-regular-threshold` when the figure is not available; null otherwise." }
-            missing_field: { type: [string, "null"], description: The field of the work rules that would make the figure computable; null when it is available. }
+      type: object
+      description: The overtime of one site over the window, and whether it is available for the site. The figures are those of `OvertimeFigures`, spelled out here so that a consumer that pinned the summary reads the same properties as before.
+      required: [available, sites_included, reason, missing_field, scheduled_heads, scheduled_minutes, overtime_minutes, heads_without_threshold, overtime_share]
+      properties:
+        available: { type: boolean, description: False for a site that has no heads counted under a regular shift and defines none. }
+        sites_included: { type: integer, minimum: 0, maximum: 1, description: How many sites the figure covers; this report is of one site, so 1 or 0. }
+        reason: { type: string, description: "`no-regular-threshold` when the figure is not available; the empty string otherwise (a string in every answer, as it always was)." }
+        missing_field: { type: string, description: The field of the work rules that would make the figure computable; the empty string when it is available. }
+        scheduled_heads: { type: integer, minimum: 0, description: The standing assignments counted under a regular shift. }
+        scheduled_minutes: { type: integer, minimum: 0, description: The length of the shifts of those heads, summed. }
+        overtime_minutes: { type: integer, minimum: 0, description: "Per head `max(0, shift minutes - regular shift)`, summed." }
+        heads_without_threshold: { type: integer, minimum: 0, description: The assignments projected while the site defined no regular shift; in neither minutes figure. }
+        overtime_share: { $ref: "#/components/schemas/Rate", description: "`overtime_minutes / scheduled_minutes`." }
     Summary:
       type: object
       description: Every KPI of one site over a window, as the sums of the rows of the reports.
