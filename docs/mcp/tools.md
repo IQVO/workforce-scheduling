@@ -57,4 +57,4 @@ and a roster that breaks a rule is refused whole. Call it only for a roster a hu
 
 ## Not here
 
-No A2A agent exists yet. No tool assigns, unassigns, opens a schedule, defines rules or writes a profile: those are REST.
+The A2A agent (ADR 0022) has two read skills of its own, which are not tools and do not count against the ceiling, and no write. No tool assigns, unassigns, opens a schedule, defines rules or writes a profile: those are REST.

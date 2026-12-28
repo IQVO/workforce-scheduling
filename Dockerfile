@@ -40,8 +40,10 @@ WORKDIR /app
 # filesystem read-only. Logs go to stdout.
 COPY --from=build --chown=app:app /out/ ./
 USER 1000
-EXPOSE 8080 8090
+EXPOSE 8080 8090 8093
 # cmd/api is the service's main binary (HTTP on :8080). cmd/mcp (MCP over
-# Streamable HTTP on :8090) is built into the same image and run by the chart
-# with `command: ["/app/mcp"]`; any further cmd/* binary the same way.
+# Streamable HTTP on :8090) and cmd/a2a (the Agent2Agent JSON-RPC endpoint on
+# :8093, read-only) are built into the same image by the loop above and run by
+# the chart with `command: ["/app/mcp"]` and `command: ["/app/a2a"]`; any
+# further cmd/* binary the same way.
 ENTRYPOINT ["./api"]
