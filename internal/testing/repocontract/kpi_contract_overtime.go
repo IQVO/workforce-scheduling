@@ -105,6 +105,16 @@ func kpiOvertimeMeaningCases() []kpiCase {
 func kpiOvertimeWindowCases() []kpiCase {
 	start := kpiOvertimeStart
 	return []kpiCase{
+		{"kpi-overtime-follows-the-newest-version-of-an-assignment-and-ignores-an-older-one-that-arrives-late", func(t *testing.T, h *kpiHarness) {
+			h.shift(1, 0, "S1", 1, false)
+			h.rule(480, 1)
+			h.work(1, "A-1", start, 480, 1)
+			h.rule(360, 2)
+			h.work(1, "A-1", start, 600, 2) // the shift was re-timed: its minutes and the policy now in effect are read again
+			kpiFail(t, "newest", h.overtimeDays(h.filter(0, 0)), []kpi.OvertimeRow{{Date: KPIDay, Heads: 1, ScheduledMinutes: 600, OvertimeMinutes: 240}})
+			h.work(1, "A-1", start, 300, 1) // late and older
+			kpiFail(t, "late older", h.overtimeDays(h.filter(0, 0)), []kpi.OvertimeRow{{Date: KPIDay, Heads: 1, ScheduledMinutes: 600, OvertimeMinutes: 240}})
+		}},
 		{"kpi-overtime-counts-standing-heads-of-shifts-that-stand-in-the-window-only", func(t *testing.T, h *kpiHarness) {
 			h.shift(1, 0, "S1", 1, false)
 			h.shift(2, 0, "S2", 1, true) // cancelled
