@@ -39,31 +39,32 @@ func TestTheWeeksOfAWindowThatStartsMidWeekArePagedWithoutLosingTheFirst(t *test
 	store := memory.NewKPIStore()
 	seedWeeks(t, store, 20) // Wed 2027-01-06 .. Mon 2027-01-25: four ISO weeks
 	r := reports(store)
-	ctx := context.Background()
-	for name, walk := range map[string]func(usecases.KPIQuery) (usecases.KPIPage[kpi.OvertimeRow], error){
-		"overtime": func(q usecases.KPIQuery) (usecases.KPIPage[kpi.OvertimeRow], error) { return r.OvertimeWeeks(ctx, q) },
-	} {
-		query := q("WH1", "2027-01-06", "2027-01-25")
-		query.Limit = 1
-		var weeks []string
-		for {
-			page, err := walk(query)
-			if err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			for _, it := range page.Items {
-				weeks = append(weeks, it.Date.String())
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			query.Cursor = page.NextCursor
+	query := q("WH1", "2027-01-06", "2027-01-25")
+	query.Limit = 1
+	var weeks []string
+	for {
+		page, err := r.OvertimeWeeks(context.Background(), query)
+		if err != nil {
+			t.Fatalf("overtime: %v", err)
 		}
-		if len(weeks) != 4 || weeks[0] != "2027-01-04" || weeks[3] != "2027-01-25" {
-			t.Fatalf("%s: weeks = %v", name, weeks)
+		for _, it := range page.Items {
+			weeks = append(weeks, it.Date.String())
 		}
+		if page.NextCursor == "" {
+			break
+		}
+		query.Cursor = page.NextCursor
 	}
-	// the stability report cuts weeks the same way: a late change in each of two weeks, the first of which starts before the window
+	if len(weeks) != 4 || weeks[0] != "2027-01-04" || weeks[3] != "2027-01-25" {
+		t.Fatalf("overtime: weeks = %v", weeks)
+	}
+	stabilityWeeksArePagedAcrossTheFirstPartialWeek(t, store, r)
+}
+
+// the stability report cuts weeks the same way: a late change in each of two weeks, the first of which starts before the window
+func stabilityWeeksArePagedAcrossTheFirstPartialWeek(t *testing.T, store *memory.KPIStore, r *usecases.KPIReports) {
+	t.Helper()
+	ctx := context.Background()
 	for i, n := range []int{1, 6} {
 		id := shared.ScheduledShiftId(fmt.Sprintf("0194f3c2-7b1a-7c3e-8a5d-%012x", n))
 		if _, err := (&usecases.ProjectKPI{Store: store}).Execute(ctx, kpiEvent(fmt.Sprintf("late%d", i)), kpi.AssignmentFact{Site: "WH1", Shift: id, Associate: "A-2", Present: true, Late: true,

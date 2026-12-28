@@ -9,6 +9,7 @@ import (
 	"pgregory.net/rapid"
 
 	"github.com/claudioed/workforce-scheduling/internal/domain/kpi"
+	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 )
 
 // The overtime of one head on one shift is the minutes of the shift beyond the regular shift; a site with none has none.
@@ -124,19 +125,7 @@ func TestPropOvertimeIsWithinTheScheduledMinutesAndTheShareIsInZeroToOne(t *test
 		var tot kpi.OvertimeTotals
 		var wantSched, wantOT int
 		for i := range rapid.IntRange(0, 20).Draw(t, "rows") {
-			var r kpi.OvertimeRow
-			r.Date = day.AddDays(i)
-			for range rapid.IntRange(0, 8).Draw(t, "heads") {
-				minutes := rapid.IntRange(0, 960).Draw(t, "minutes")
-				regular := rapid.SampledFrom([]int{60, 240, 480, 600, 960}).Draw(t, "regular")
-				ot := kpi.OvertimeOf(minutes, regular)
-				if ot < 0 || ot > minutes {
-					t.Fatalf("overtime %d of a shift of %d minutes over %d", ot, minutes, regular)
-				}
-				r.Heads++
-				r.ScheduledMinutes += minutes
-				r.OvertimeMinutes += ot
-			}
+			r := drawOvertimeRow(t, day.AddDays(i))
 			wantSched, wantOT = wantSched+r.ScheduledMinutes, wantOT+r.OvertimeMinutes
 			tot.Add(r)
 		}
@@ -154,4 +143,22 @@ func TestPropOvertimeIsWithinTheScheduledMinutesAndTheShareIsInZeroToOne(t *test
 			t.Fatalf("share %v, %v of %d over %d", got, ok, wantOT, wantSched)
 		}
 	})
+}
+
+// drawOvertimeRow draws a day of up to eight heads, each on a shift of its own length and regular shift, and checks that the
+// overtime of every head is within the minutes of its shift.
+func drawOvertimeRow(t *rapid.T, date shared.LocalDate) kpi.OvertimeRow {
+	r := kpi.OvertimeRow{Date: date}
+	for range rapid.IntRange(0, 8).Draw(t, "heads") {
+		minutes := rapid.IntRange(0, 960).Draw(t, "minutes")
+		regular := rapid.SampledFrom([]int{60, 240, 480, 600, 960}).Draw(t, "regular")
+		ot := kpi.OvertimeOf(minutes, regular)
+		if ot < 0 || ot > minutes {
+			t.Fatalf("overtime %d of a shift of %d minutes over %d", ot, minutes, regular)
+		}
+		r.Heads++
+		r.ScheduledMinutes += minutes
+		r.OvertimeMinutes += ot
+	}
+	return r
 }

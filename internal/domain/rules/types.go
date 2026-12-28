@@ -122,16 +122,23 @@ func (r Rules) Validate() error {
 	if r.PublishNoticeDays < PublishNoticeDaysMin || r.PublishNoticeDays > PublishNoticeDaysMax {
 		errs = append(errs, ErrInvalidPublishNoticeDays)
 	}
+	errs = append(errs, r.crossFieldErrors(shiftOK, weeklyOK)...)
+	if len(errs) == 0 {
+		return nil
+	}
+	return Violations(errs)
+}
+
+// crossFieldErrors are the violations that compare one value with another: the weekly cap below the shift, and the regular shift.
+func (r Rules) crossFieldErrors(shiftOK, weeklyOK bool) []error {
+	var errs []error
 	if shiftOK && weeklyOK && r.MaxWeeklyMinutes < r.MaxShiftMinutes {
 		errs = append(errs, ErrWeeklyBelowShift)
 	}
 	if !r.regularShiftOK(shiftOK) {
 		errs = append(errs, ErrInvalidRegularShiftMinutes)
 	}
-	if len(errs) == 0 {
-		return nil
-	}
-	return Violations(errs)
+	return errs
 }
 
 // regularShiftOK judges the optional regular shift: absent, or from 60 up to the longest shift. When the longest shift is

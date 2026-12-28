@@ -75,21 +75,21 @@ func (s *KPIStore) Apply(_ context.Context, ev repository.KPIEvent, fact kpi.Fac
 		return false, nil
 	}
 	s.claims[ev.ID] = ev.Time
+	s.keep(ev, fact)
+	return true, nil
+}
+
+// keep folds one fact into the table of its kind: for every kind but the assignment the highest version wins.
+func (s *KPIStore) keep(ev repository.KPIEvent, fact kpi.Fact) {
 	switch f := fact.(type) {
 	case kpi.ShiftFact:
 		if held, ok := s.shifts[f.Shift]; !ok || kpi.Newer(held.Version, f.Version) {
 			s.shifts[f.Shift] = f
 		}
 	case kpi.CoverageFact:
-		k := coverageKey{f.Shift, f.Path}
-		if held, ok := s.coverage[k]; !ok || kpi.Newer(held.Version, f.Version) {
-			s.coverage[k] = f
-		}
+		s.keepCoverage(f)
 	case kpi.GapFact:
-		k := coverageKey{f.Shift, f.Path}
-		if held, ok := s.gaps[k]; !ok || kpi.Newer(held.Version, f.Version) {
-			s.gaps[k] = f
-		}
+		s.keepGap(f)
 	case kpi.WorkRuleFact:
 		if held, ok := s.rules[f.Site]; !ok || kpi.Newer(held.Version, f.Version) {
 			s.rules[f.Site] = f
@@ -106,7 +106,20 @@ func (s *KPIStore) Apply(_ context.Context, ev repository.KPIEvent, fact kpi.Fac
 			s.offers[f.Offer] = f
 		}
 	}
-	return true, nil
+}
+
+func (s *KPIStore) keepCoverage(f kpi.CoverageFact) {
+	k := coverageKey{f.Shift, f.Path}
+	if held, ok := s.coverage[k]; !ok || kpi.Newer(held.Version, f.Version) {
+		s.coverage[k] = f
+	}
+}
+
+func (s *KPIStore) keepGap(f kpi.GapFact) {
+	k := coverageKey{f.Shift, f.Path}
+	if held, ok := s.gaps[k]; !ok || kpi.Newer(held.Version, f.Version) {
+		s.gaps[k] = f
+	}
 }
 
 func (s *KPIStore) row(shift shared.ScheduledShiftId, a shared.AssociateId) *assignmentRow {

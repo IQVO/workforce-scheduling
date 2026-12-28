@@ -41,7 +41,13 @@ func (h *kpiHarness) overtimeWeeks(f repository.KPIFilter) []kpi.OvertimeRow {
 }
 
 func kpiOvertimeCases() []kpiCase {
-	start := time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC)
+	return append(kpiOvertimeMeaningCases(), kpiOvertimeWindowCases()...)
+}
+
+var kpiOvertimeStart = time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC)
+
+func kpiOvertimeMeaningCases() []kpiCase {
+	start := kpiOvertimeStart
 	return []kpiCase{
 		{"kpi-overtime-is-the-minutes-of-each-head-beyond-the-regular-shift", func(t *testing.T, h *kpiHarness) {
 			h.shift(1, 0, "S1", 1, false)
@@ -93,6 +99,12 @@ func kpiOvertimeCases() []kpiCase {
 				t.Fatalf("a site that defines one now is available: %+v", s)
 			}
 		}},
+	}
+}
+
+func kpiOvertimeWindowCases() []kpiCase {
+	start := kpiOvertimeStart
+	return []kpiCase{
 		{"kpi-overtime-counts-standing-heads-of-shifts-that-stand-in-the-window-only", func(t *testing.T, h *kpiHarness) {
 			h.shift(1, 0, "S1", 1, false)
 			h.shift(2, 0, "S2", 1, true) // cancelled
