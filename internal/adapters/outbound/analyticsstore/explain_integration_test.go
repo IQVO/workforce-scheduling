@@ -187,8 +187,33 @@ func TestEveryReportIsOneStatementPlannedWithoutASeqScanAtAMillionEvents(t *test
 			t.Fatalf("%s sent %d statements, want exactly 1", name, len(sqls))
 		}
 		plan := planOf(t, db.writer, sqls[0], args[0])
-		if strings.Contains(plan, "Seq Scan") {
-			t.Errorf("%s reads a table whole:\n%s\n%s", name, sqls[0], plan)
+		if scans := wholeTableScans(plan); len(scans) > 0 {
+			t.Errorf("%s reads a table whole (%v):\n%s\n%s", name, scans, sqls[0], plan)
+		}
+	}
+}
+
+// wholeTableScans are the lines of a plan that read a table whole. The one table that may be read whole is the work rules of the
+// sites: one row per site, a handful in all, which no index can beat (the planner is right to scan it). Every other table is
+// big, and a scan of it is the plan the sensor exists to catch.
+func wholeTableScans(plan string) []string {
+	var out []string
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.Contains(line, "Seq Scan") && !strings.Contains(line, "Seq Scan on kpi_work_rules ") {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return out
+}
+
+func TestOnlyTheWorkRulesOfTheSitesMayBeReadWhole(t *testing.T) {
+	plan := "Nested Loop\n  InitPlan 2\n    ->  Seq Scan on kpi_work_rules  (cost=0.00..1.25 rows=1 width=0)\n      Filter: (site = 'S07'::text)\n"
+	if got := wholeTableScans(plan); len(got) != 0 {
+		t.Errorf("the work rules of the sites were reported: %v", got)
+	}
+	for _, big := range []string{"kpi_assignments", "kpi_shifts", "kpi_consumed_events", "kpi_work_rules_archive"} {
+		if got := wholeTableScans(plan + "    ->  Seq Scan on " + big + "  (cost=0.00..9.00 rows=1 width=0)\n"); len(got) != 1 {
+			t.Errorf("a scan of %s was not reported: %v", big, got)
 		}
 	}
 }

@@ -27,6 +27,8 @@ func TestOvertimeOfOneHeadIsTheMinutesBeyondTheRegularShift(t *testing.T) {
 		{"a night shift of twelve hours", 720, 420, 300},
 		{"the real length, not a nominal eight hours", 540, 480, 60},
 		{"a short shift against a nominal eight hours", 300, 480, 0},
+		{"the shortest regular shift the work rules accept", 480, 60, 420},
+		{"a regular shift below the shortest one is still a threshold, not none", 480, 1, 479},
 	} {
 		if got := kpi.OvertimeOf(c.minutes, c.normal); got != c.want {
 			t.Errorf("%s: OvertimeOf(%d, %d) = %d, want %d", c.name, c.minutes, c.normal, got, c.want)
