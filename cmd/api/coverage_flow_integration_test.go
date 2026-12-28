@@ -217,19 +217,34 @@ func assertGapEvents(t *testing.T, got []wireEvent, shift string) {
 			t.Errorf("change %d: %s then %s, want the evaluation then the gap", i, ev.Type, gap.Type)
 			continue
 		}
-		if ev.Subject != key || ev.Data["version"] != w.ver || ev.Data["site"] != "WH1" || ev.Data["scheduled_shift_id"] != shift || ev.Data["path_id"] != "PICK" ||
-			ev.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageEvaluated:v1" || ev.Data["occurred_at"] != ev.Time ||
-			ev.Data["counted_heads"] != min(ev.Data["scheduled_heads"].(float64), ev.Data["required_heads"].(float64)) {
-			t.Errorf("change %d: evaluation %+v, want version %v keyed %s counting min(scheduled, required)", i, ev, w.ver, key)
-		}
-		if gap.Subject != key || gap.Data["gap_heads"] != w.gap || gap.Data["version"] != w.ver || gap.Data["scheduled_shift_id"] != shift ||
-			gap.Data["path_id"] != "PICK" || gap.Data["site"] != "WH1" || gap.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageGapDetected:v1" || gap.Data["occurred_at"] != gap.Time {
-			t.Errorf("change %d: gap %+v, want gap %v at version %v keyed %s", i, gap, w.gap, w.ver, key)
-		}
+		assertEvaluation(t, i, ev, key, shift, w.ver)
+		assertGap(t, i, gap, key, shift, w.gap, w.ver)
 		if gap.Data["gap_heads"] != max(0, ev.Data["required_heads"].(float64)-ev.Data["scheduled_heads"].(float64)) {
 			t.Errorf("change %d: the gap %v is not the required heads less the scheduled ones in %v", i, gap.Data["gap_heads"], ev.Data)
 		}
 	}
+}
+
+func assertEvaluation(t *testing.T, i int, ev wireEvent, key, shift string, version float64) {
+	t.Helper()
+	counted := min(ev.Data["scheduled_heads"].(float64), ev.Data["required_heads"].(float64))
+	if ev.Subject != key || ev.Data["version"] != version || ev.Data["counted_heads"] != counted || ev.Data["occurred_at"] != ev.Time ||
+		ev.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageEvaluated:v1" || !sameCoverageKey(ev, shift) {
+		t.Errorf("change %d: evaluation %+v, want version %v keyed %s counting min(scheduled, required)", i, ev, version, key)
+	}
+}
+
+func assertGap(t *testing.T, i int, gap wireEvent, key, shift string, heads, version float64) {
+	t.Helper()
+	if gap.Subject != key || gap.Data["gap_heads"] != heads || gap.Data["version"] != version || gap.Data["occurred_at"] != gap.Time ||
+		gap.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageGapDetected:v1" || !sameCoverageKey(gap, shift) {
+		t.Errorf("change %d: gap %+v, want gap %v at version %v keyed %s", i, gap, heads, version, key)
+	}
+}
+
+// sameCoverageKey: the data of a coverage event names the site, the shift and the path its key is made of.
+func sameCoverageKey(e wireEvent, shift string) bool {
+	return e.Data["site"] == "WH1" && e.Data["scheduled_shift_id"] == shift && e.Data["path_id"] == "PICK"
 }
 
 // counters are the baselines of the outcome counters taken before the flow.
