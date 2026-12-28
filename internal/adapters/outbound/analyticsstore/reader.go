@@ -70,7 +70,7 @@ const (
 				coalesce(sum(o.heads_accepted) FILTER (WHERE o.kind = 'VET' AND o.close_reason IS NOT NULL), 0)::int AS vet_accepted,
 				count(*) FILTER (WHERE o.kind = 'VTO')::int AS vto_opened,
 				coalesce(sum(o.heads_offered) FILTER (WHERE o.kind = 'VTO'), 0)::int AS vto_offered, coalesce(sum(o.heads_accepted) FILTER (WHERE o.kind = 'VTO'), 0)::int AS vto_accepted
-			FROM shifts s JOIN kpi_flex_offers o ON o.scheduled_shift_id = s.scheduled_shift_id AND o.site = s.site)
+			FROM shifts s JOIN kpi_flex_offers o ON o.scheduled_shift_id = s.scheduled_shift_id AND o.site = s.site),
 		ot AS (SELECT count(*) FILTER (WHERE a.regular_minutes IS NOT NULL)::int AS heads,
 				coalesce(sum(a.shift_minutes) FILTER (WHERE a.regular_minutes IS NOT NULL), 0)::int AS scheduled,
 				coalesce(sum(greatest(0, a.shift_minutes - a.regular_minutes)) FILTER (WHERE a.regular_minutes IS NOT NULL), 0)::int AS overtime,

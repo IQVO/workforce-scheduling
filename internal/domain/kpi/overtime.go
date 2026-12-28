@@ -17,10 +17,10 @@ const MissingRegularShift = "regular_shift_minutes on the work rules of the site
 // A regular shift of 0 is none (a site that defines no threshold): nothing is overtime, and the caller does not count the
 // head's minutes at all.
 func OvertimeOf(shiftMinutes, regularShiftMinutes int) int {
-	if regularShiftMinutes <= 0 || shiftMinutes <= regularShiftMinutes {
+	if regularShiftMinutes <= 0 {
 		return 0
 	}
-	return shiftMinutes - regularShiftMinutes
+	return max(0, shiftMinutes-regularShiftMinutes)
 }
 
 // WorkRuleFact is what WorkRulePolicyChanged says that the projection keeps: the regular shift of a site, 0 when the policy
