@@ -44,7 +44,7 @@ func TestStorageFailuresOfTheWorkRulesAreReturnedAsThemselves(t *testing.T) {
 	// a column the reader cannot scan: the list and the read fail, whatever the rows are (the checks that name the
 	// column go first, a text column cannot be compared with a number)
 	if _, err := pool.Exec(ctx, `ALTER TABLE work_rule_policies DROP CONSTRAINT work_rule_policies_max_shift_check,
-		DROP CONSTRAINT work_rule_policies_weekly_holds_shift_check`); err != nil {
+		DROP CONSTRAINT work_rule_policies_weekly_holds_shift_check, DROP CONSTRAINT work_rule_policies_regular_shift_check`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `ALTER TABLE work_rule_policies ALTER COLUMN max_shift_minutes TYPE TEXT USING max_shift_minutes::text`); err != nil {

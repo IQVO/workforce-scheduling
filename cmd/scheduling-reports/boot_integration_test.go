@@ -84,8 +84,8 @@ func seed(t *testing.T, dsn string) {
 	for i, f := range []kpi.Fact{
 		kpi.ShiftFact{Shift: shift, Site: "WH1", Date: shared.LocalDate{Year: 2027, Month: 1, Day: 4}, Code: "DAY", Version: 1},
 		kpi.CoverageFact{Site: "WH1", Shift: shift, Path: "PICK", Required: 10, Published: 8, Version: 1},
-		kpi.AssignmentFact{Site: "WH1", Shift: shift, Associate: "EMP-1", Present: true, Late: true, Start: start, Version: 1},
-		kpi.AssignmentFact{Site: "WH1", Shift: shift, Associate: "EMP-2", Present: true, Start: start, Version: 1},
+		kpi.AssignmentFact{Site: "WH1", Shift: shift, Associate: "EMP-1", Present: true, Late: true, Start: start, End: start.Add(8 * time.Hour), Version: 1},
+		kpi.AssignmentFact{Site: "WH1", Shift: shift, Associate: "EMP-2", Present: true, Start: start, End: start.Add(8 * time.Hour), Version: 1},
 		kpi.MissFact{Site: "WH1", Shift: shift, Associate: "EMP-2", Outcome: kpi.OutcomeNoShow, Version: 1},
 		kpi.OfferFact{Site: "WH1", Offer: "o1", Shift: shift, Path: "PICK", Kind: kpi.KindVET, Offered: 2, Accepted: 2, Closed: true, Reason: "FILLED", Version: 3},
 	} {

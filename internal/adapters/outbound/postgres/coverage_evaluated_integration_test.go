@@ -11,6 +11,7 @@ import (
 
 	"github.com/claudioed/workforce-scheduling/internal/adapters/kafka/cloudevents"
 	"github.com/claudioed/workforce-scheduling/internal/adapters/outbound/postgres"
+	"github.com/claudioed/workforce-scheduling/internal/application/repository"
 	"github.com/claudioed/workforce-scheduling/internal/domain/coverage"
 	"github.com/claudioed/workforce-scheduling/internal/domain/shared"
 	"github.com/claudioed/workforce-scheduling/internal/testing/pgtest"
@@ -74,27 +75,33 @@ func TestConcurrentRecomputesEvaluateEachChangeOfHeadsOnceAndInVersionOrder(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := w.evaluatedEvents(t)
-		if len(got) == 0 {
-			t.Fatalf("round %d: no evaluation was raised", round)
+		checkEvaluations(t, round, w.evaluatedEvents(t), row)
+	}
+}
+
+// checkEvaluations: the evaluations of a round are never empty, every one counts min(scheduled, required), they follow the version
+// of the row, none repeats the heads of the one before, and the last one says the final row.
+func checkEvaluations(t *testing.T, round int, got []evaluatedEvent, row repository.CoverageEntry) {
+	t.Helper()
+	if len(got) == 0 {
+		t.Fatalf("round %d: no evaluation was raised", round)
+	}
+	for i, ev := range got {
+		if ev.counted != min(ev.scheduled, ev.required) {
+			t.Fatalf("round %d: event %d counts %d of %d scheduled and %d required", round, i, ev.counted, ev.scheduled, ev.required)
 		}
-		for i, ev := range got {
-			if ev.counted != min(ev.scheduled, ev.required) {
-				t.Fatalf("round %d: event %d counts %d of %d scheduled and %d required", round, i, ev.counted, ev.scheduled, ev.required)
-			}
-			if i == 0 {
-				continue
-			}
-			if ev.version <= got[i-1].version {
-				t.Fatalf("round %d: event %d is at version %d after version %d: %v", round, i, ev.version, got[i-1].version, got)
-			}
-			if ev.required == got[i-1].required && ev.scheduled == got[i-1].scheduled {
-				t.Fatalf("round %d: event %d announces the same heads again: %v", round, i, got)
-			}
+		if i == 0 {
+			continue
 		}
-		if last := got[len(got)-1]; last.required != int64(row.Required) || last.scheduled != int64(row.Published) || last.version > row.Version {
-			t.Fatalf("round %d: the last evaluation %+v does not say the final row %+v: %v", round, last, row.Row, got)
+		if ev.version <= got[i-1].version {
+			t.Fatalf("round %d: event %d is at version %d after version %d: %v", round, i, ev.version, got[i-1].version, got)
 		}
+		if ev.required == got[i-1].required && ev.scheduled == got[i-1].scheduled {
+			t.Fatalf("round %d: event %d announces the same heads again: %v", round, i, got)
+		}
+	}
+	if last := got[len(got)-1]; last.required != int64(row.Required) || last.scheduled != int64(row.Published) || last.version > row.Version {
+		t.Fatalf("round %d: the last evaluation %+v does not say the final row %+v: %v", round, last, row.Row, got)
 	}
 }
 

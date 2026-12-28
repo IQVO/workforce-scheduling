@@ -47,3 +47,24 @@ func renderOvertime(out *strings.Builder, label string, rows []kpi.OvertimeRow) 
 		fmt.Fprintf(out, "%s %s heads=%d minutes=%d over=%d uncounted=%d\n", label, r.Date, r.Heads, r.ScheduledMinutes, r.OvertimeMinutes, r.UncountedHeads)
 	}
 }
+
+// Render renders the rows a store answers in the text Expected renders the recomputation in.
+func Render(cov []kpi.CoverageRow, stab []kpi.StabilityRow, adh []kpi.AdherenceRow, flex []kpi.FlexRow, days, weeks []kpi.OvertimeRow) string {
+	var out strings.Builder
+	for _, r := range cov {
+		fmt.Fprintf(&out, "coverage %s %s required=%d published=%d counted=%d gap_alerts=%d\n", r.Date, r.Path, r.Required, r.Published, r.Counted, r.GapAlerts)
+	}
+	for _, r := range stab {
+		fmt.Fprintf(&out, "stability %s added=%d removed=%d\n", r.Week, r.Added, r.Removed)
+	}
+	for _, r := range adh {
+		fmt.Fprintf(&out, "adherence %s %s heads=%d no_shows=%d late=%d\n", r.Date, r.Shift, r.Heads, r.NoShows, r.Late)
+	}
+	for _, r := range flex {
+		fmt.Fprintf(&out, "flex %s vet=%d filled=%d ended_offered=%d ended_accepted=%d vto=%d vto_offered=%d vto_accepted=%d\n", r.Date, r.VetOpened, r.VetFilled,
+			r.VetEndedHeadsOffered, r.VetEndedHeadsAccepted, r.VtoOpened, r.VtoHeadsOffered, r.VtoHeadsAccepted)
+	}
+	renderOvertime(&out, "overtime", days)
+	renderOvertime(&out, "overtime_week", weeks)
+	return out.String()
+}

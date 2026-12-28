@@ -122,33 +122,7 @@ func TestAssignmentsProjectedWhilePoliciesChangeNeverHoldAThresholdNoPolicyHad(t
 	db := newAnalyticalDB(t)
 	p := analyticsstore.NewProjection(db.writer)
 	ctx := context.Background()
-	start := time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC)
-	var wg sync.WaitGroup
-	errs := make(chan error, 64)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for v := 1; v <= 6; v++ {
-			if _, err := p.Apply(ctx, ev(fmt.Sprintf("rule-%d", v)), kpi.WorkRuleFact{Site: "WH1", Regular: 360 + 60*v, Version: int64(v)}); err != nil {
-				errs <- err
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := range 40 {
-			f := kpi.AssignmentFact{Site: "WH1", Shift: shiftA, Associate: "A-1", Present: true, Start: start, End: start.Add(10 * time.Hour), Version: int64(i + 1)}
-			f.Associate = shared.AssociateId(fmt.Sprintf("A-%d", i%4))
-			if _, err := p.Apply(ctx, ev(fmt.Sprintf("asg-%d", i)), f); err != nil {
-				errs <- err
-			}
-		}
-	}()
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
+	projectPoliciesAndAssignmentsAtOnce(t, p)
 	rows, err := db.writer.Query(ctx, `SELECT DISTINCT regular_minutes FROM kpi_assignments`)
 	if err != nil {
 		t.Fatal(err)
@@ -166,5 +140,37 @@ func TestAssignmentsProjectedWhilePoliciesChangeNeverHoldAThresholdNoPolicyHad(t
 	var version int64
 	if err := db.writer.QueryRow(ctx, `SELECT version FROM kpi_work_rules WHERE site = 'WH1'`).Scan(&version); err != nil || version != 6 {
 		t.Fatalf("the policy ends at version %d, %v", version, err)
+	}
+}
+
+// projectPoliciesAndAssignmentsAtOnce applies six versions of a policy and forty assignments of one shift from two goroutines.
+func projectPoliciesAndAssignmentsAtOnce(t *testing.T, p *analyticsstore.Projection) {
+	t.Helper()
+	ctx := context.Background()
+	start := time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC)
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for v := 1; v <= 6; v++ {
+			if _, err := p.Apply(ctx, ev(fmt.Sprintf("rule-%d", v)), kpi.WorkRuleFact{Site: "WH1", Regular: 360 + 60*v, Version: int64(v)}); err != nil {
+				errs <- err
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 40 {
+			f := kpi.AssignmentFact{Site: "WH1", Shift: shiftA, Associate: shared.AssociateId(fmt.Sprintf("A-%d", i%4)), Present: true, Start: start, End: start.Add(10 * time.Hour), Version: int64(i + 1)}
+			if _, err := p.Apply(ctx, ev(fmt.Sprintf("asg-%d", i)), f); err != nil {
+				errs <- err
+			}
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
 	}
 }

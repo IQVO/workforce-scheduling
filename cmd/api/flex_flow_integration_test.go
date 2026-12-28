@@ -115,15 +115,21 @@ func assertFlexTopic(t *testing.T, r *roster, pool *pgxpool.Pool, mark int64, id
 	t.Helper()
 	// the key of the coverage row shares one partition, so its events are in the order things happened
 	want := []string{gapType, gapType, flexOpenedType, gapType, flexAcceptedType, gapType, flexClosedType}
-	all := decodeMessages(t, kafkatest.ReadFrom(t, events.TopicEvents, mark, 10, 90*time.Second))
+	const evaluations = 4 // one CoverageEvaluated for each change of the heads, kept apart from the gap and flex events below
+	all := decodeMessages(t, kafkatest.ReadFrom(t, events.TopicEvents, mark, 10+evaluations, 90*time.Second))
 	eventually(t, "the outbox to drain", 30*time.Second, func() bool { return unpublished(t, pool) == 0 })
-	if end := kafkatest.EndOffset(t, events.TopicEvents); end != mark+10 {
-		t.Fatalf("the topic grew by %d messages, want 10: a refusal, a replay and a read announce nothing", end-mark)
+	if end := kafkatest.EndOffset(t, events.TopicEvents); end != mark+10+evaluations {
+		t.Fatalf("the topic grew by %d messages, want 14: a refusal, a replay and a read announce nothing", end-mark)
 	}
 	key := "WH1/" + r.a + "/PICK"
 	var types []string
+	evaluated := 0
 	for _, e := range all {
 		if e.Key != key {
+			continue
+		}
+		if e.Type == evaluatedType {
+			evaluated++
 			continue
 		}
 		types = append(types, e.Type)
@@ -133,6 +139,9 @@ func assertFlexTopic(t *testing.T, r *roster, pool *pgxpool.Pool, mark int64, id
 	}
 	if strings.Join(types, ",") != strings.Join(want, ",") {
 		t.Fatalf("events of %s = %v, want %v", key, types, want)
+	}
+	if evaluated != evaluations {
+		t.Fatalf("%s carries %d CoverageEvaluated, want %d", key, evaluated, evaluations)
 	}
 }
 
