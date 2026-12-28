@@ -24,7 +24,7 @@ func NewRulePolicyRepo(pool *pgxpool.Pool) *RulePolicyRepo { return &RulePolicyR
 
 // rulePolicyColumns is the column list every read selects, in the order scanRulePolicy reads it.
 const rulePolicyColumns = `site, max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days,
-	version, defined_at, updated_at`
+	regular_shift_minutes, version, defined_at, updated_at`
 
 // Save implements ports.RulePolicyRepo: an insert when expectedVersion is 0, else an update of the row
 // still holding that version. A stored site on insert is rules.ErrPolicyExists; a version that moved, or a
@@ -39,10 +39,10 @@ func (r *RulePolicyRepo) Save(ctx context.Context, p *rules.WorkRulePolicy, expe
 	snap := p.Snapshot()
 	q := queryFor(ctx, r.pool)
 	if expectedVersion == 0 {
-		tag, err := q.Exec(ctx, `INSERT INTO work_rule_policies (`+rulePolicyColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		tag, err := q.Exec(ctx, `INSERT INTO work_rule_policies (`+rulePolicyColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (site) DO NOTHING`,
 			snap.Site, snap.MaxShiftMinutes, snap.MinRestMinutes, snap.MaxWeeklyMinutes, snap.MaxConsecutiveDays, snap.PublishNoticeDays,
-			snap.Version, snap.DefinedAt, snap.UpdatedAt)
+			nullIfZero(snap.RegularShiftMinutes), snap.Version, snap.DefinedAt, snap.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("insert work rule policy %s: %w", snap.Site, err)
 		}
@@ -52,10 +52,10 @@ func (r *RulePolicyRepo) Save(ctx context.Context, p *rules.WorkRulePolicy, expe
 		return nil
 	}
 	tag, err := q.Exec(ctx, `UPDATE work_rule_policies SET max_shift_minutes = $2, min_rest_minutes = $3, max_weekly_minutes = $4,
-			max_consecutive_days = $5, publish_notice_days = $6, version = $7, updated_at = $8
+			max_consecutive_days = $5, publish_notice_days = $6, regular_shift_minutes = $10, version = $7, updated_at = $8
 		WHERE site = $1 AND version = $9`,
 		snap.Site, snap.MaxShiftMinutes, snap.MinRestMinutes, snap.MaxWeeklyMinutes, snap.MaxConsecutiveDays, snap.PublishNoticeDays,
-		snap.Version, snap.UpdatedAt, expectedVersion)
+		snap.Version, snap.UpdatedAt, expectedVersion, nullIfZero(snap.RegularShiftMinutes))
 	if err != nil {
 		return fmt.Errorf("update work rule policy %s: %w", snap.Site, err)
 	}
@@ -123,9 +123,13 @@ func (r *RulePolicyRepo) List(ctx context.Context, f repository.RulePolicyFilter
 
 func scanRulePolicy(row pgx.Row) (rules.Snapshot, error) {
 	var snap rules.Snapshot
+	var regular *int
 	if err := row.Scan(&snap.Site, &snap.MaxShiftMinutes, &snap.MinRestMinutes, &snap.MaxWeeklyMinutes, &snap.MaxConsecutiveDays,
-		&snap.PublishNoticeDays, &snap.Version, &snap.DefinedAt, &snap.UpdatedAt); err != nil {
+		&snap.PublishNoticeDays, &regular, &snap.Version, &snap.DefinedAt, &snap.UpdatedAt); err != nil {
 		return rules.Snapshot{}, err
+	}
+	if regular != nil {
+		snap.RegularShiftMinutes = *regular
 	}
 	snap.DefinedAt, snap.UpdatedAt = snap.DefinedAt.UTC(), snap.UpdatedAt.UTC()
 	return snap, nil
@@ -139,4 +143,12 @@ func restoreRulePolicy(snap rules.Snapshot) (*rules.WorkRulePolicy, error) {
 		return nil, fmt.Errorf("restore work rule policy %s: %w", snap.Site, err)
 	}
 	return p, nil
+}
+
+// nullIfZero stores a value the policy may not define as NULL: the aggregate's zero is "none".
+func nullIfZero(v int) *int {
+	if v == 0 {
+		return nil
+	}
+	return &v
 }

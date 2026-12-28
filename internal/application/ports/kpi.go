@@ -24,6 +24,10 @@ type KPIReader interface {
 	Stability(ctx context.Context, f repository.KPIFilter) ([]kpi.StabilityRow, error)
 	Adherence(ctx context.Context, f repository.KPIFilter) ([]kpi.AdherenceRow, error)
 	Flex(ctx context.Context, f repository.KPIFilter) ([]kpi.FlexRow, error)
+	// OvertimeDays and OvertimeWeeks are the scheduled heads of the standing assignments of shifts that stand, per day and per ISO
+	// week (the Monday), with the minutes of each head beyond the regular shift that was in effect when the assignment was projected.
+	OvertimeDays(ctx context.Context, f repository.KPIFilter) ([]kpi.OvertimeRow, error)
+	OvertimeWeeks(ctx context.Context, f repository.KPIFilter) ([]kpi.OvertimeRow, error)
 	// Summary sums every KPI of f.Site over f.Window (f.After and f.Limit are not read).
 	Summary(ctx context.Context, f repository.KPIFilter) (kpi.Summary, error)
 	// LastEvent is the time of the most recent event applied; false while none was.

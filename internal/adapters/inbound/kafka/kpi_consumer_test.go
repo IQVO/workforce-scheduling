@@ -46,13 +46,18 @@ func TestEveryGoldenMessageOfThisServiceIsReadIntoItsFact(t *testing.T) {
 		"shift_scheduled": kpi.ShiftFact{Shift: goldenShift, Site: "WH1", Date: d, Code: "NIGHT", Version: 1},
 		"shift_cancelled": kpi.ShiftFact{Shift: goldenShift, Site: "WH1", Date: d, Code: "NIGHT", Cancelled: true, Version: 3},
 		"associate_scheduled_late": kpi.AssignmentFact{Site: "WH1", Shift: "0194f3c2-7b1a-7c3e-8a5d-1234567890ad", Associate: "EMP-2001", Present: true, Late: true,
-			Start: at("2026-12-23T11:00:00Z"), Version: 5},
-		"associate_unscheduled":    kpi.AssignmentFact{Site: "WH1", Shift: otherShift, Associate: "EMP-2001", Present: false, Start: at("2027-01-13T11:00:00Z"), Version: 6},
-		"coverage_gap_opened":      kpi.CoverageFact{Site: "WH1", Shift: goldenShift, Path: "PICK", Required: 15, Published: 12, Version: 2},
-		"coverage_gap_closed":      kpi.CoverageFact{Site: "WH1", Shift: goldenShift, Path: "PICK", Required: 15, Published: 15, Version: 3},
-		"adherence_missed_late":    kpi.MissFact{Site: "WH1", Shift: goldenShift, Associate: "A-1001", Outcome: kpi.OutcomeLate, Version: 3},
-		"adherence_missed_no_show": kpi.MissFact{Site: "WH1", Shift: goldenShift, Associate: "A-1001", Outcome: kpi.OutcomeNoShow, Version: 2},
-		"flex_offer_opened":        kpi.OfferFact{Site: "WH1", Offer: "0194f3c2-7b1a-7c3e-8a5f-1234567890ab", Shift: goldenShift, Path: "PICK", Kind: kpi.KindVET, Offered: 2, Version: 1},
+			Start: at("2026-12-23T11:00:00Z"), End: at("2026-12-23T19:00:00Z"), Version: 5},
+		"associate_unscheduled":      kpi.AssignmentFact{Site: "WH1", Shift: otherShift, Associate: "EMP-2001", Present: false, Start: at("2027-01-13T11:00:00Z"), End: at("2027-01-13T11:00:00Z").Add(8 * time.Hour), Version: 6},
+		"coverage_gap_opened":        kpi.GapFact{Site: "WH1", Shift: goldenShift, Path: "PICK", Gap: 3, Version: 2},
+		"coverage_gap_closed":        kpi.GapFact{Site: "WH1", Shift: goldenShift, Path: "PICK", Gap: 0, Version: 3},
+		"coverage_evaluated_partial": kpi.CoverageFact{Site: "WH1", Shift: goldenShift, Path: "PICK", Required: 15, Published: 12, Version: 2},
+		"coverage_evaluated_covered": kpi.CoverageFact{Site: "WH1", Shift: goldenShift, Path: "PICK", Required: 15, Published: 15, Version: 3},
+		"work_rules_defined":         kpi.WorkRuleFact{Site: "WH1", Version: 1},
+		"work_rules_changed":         kpi.WorkRuleFact{Site: "WH1", Version: 2},
+		"work_rules_regular_shift":   kpi.WorkRuleFact{Site: "WH1", Regular: 420, Version: 3},
+		"adherence_missed_late":      kpi.MissFact{Site: "WH1", Shift: goldenShift, Associate: "A-1001", Outcome: kpi.OutcomeLate, Version: 3},
+		"adherence_missed_no_show":   kpi.MissFact{Site: "WH1", Shift: goldenShift, Associate: "A-1001", Outcome: kpi.OutcomeNoShow, Version: 2},
+		"flex_offer_opened":          kpi.OfferFact{Site: "WH1", Offer: "0194f3c2-7b1a-7c3e-8a5f-1234567890ab", Shift: goldenShift, Path: "PICK", Kind: kpi.KindVET, Offered: 2, Version: 1},
 		"flex_offer_accepted": kpi.OfferFact{Site: "WH1", Offer: "0194f3c2-7b1a-7c3e-8a5f-1234567890ab", Shift: goldenShift, Path: "PICK", Kind: kpi.KindVET,
 			Offered: 2, Accepted: 1, Version: 2},
 		"flex_offer_filled": kpi.OfferFact{Site: "WH1", Offer: "0194f3c2-7b1a-7c3e-8a5f-1234567890ab", Shift: goldenShift, Path: "PICK", Kind: kpi.KindVET,
@@ -85,7 +90,7 @@ func TestATypeNoFigureIsFoldedFromIsCommittedPastAndForgotten(t *testing.T) {
 		m["type"] = "com.warehouse.wms.workforce-scheduling.shift.ShiftScheduled.v2"
 		m["dataschema"] = "urn:warehouse:workforce-scheduling:events:ShiftScheduled:v2"
 	}, nil)
-	h.mustRun(t, golden(t, "schedule_published"), golden(t, "qualification_granted"), golden(t, "work_rules_defined"), golden(t, "time_off_approved"), future)
+	h.mustRun(t, golden(t, "schedule_published"), golden(t, "qualification_granted"), golden(t, "qualification_revoked"), golden(t, "time_off_approved"), future)
 	if h.committed() != 5 || len(h.dlq.written) != 0 || h.store.Statements != 0 || h.observer.count(usecases.OutcomeUnknown) != 5 {
 		t.Fatalf("committed %d, dead letters %d, store statements %d, unknown %d; want 5, 0, 0, 5", h.committed(), len(h.dlq.written), h.store.Statements, h.observer.count(usecases.OutcomeUnknown))
 	}
@@ -93,7 +98,7 @@ func TestATypeNoFigureIsFoldedFromIsCommittedPastAndForgotten(t *testing.T) {
 
 func TestADuplicateIsAppliedOnceAndCountedAsOne(t *testing.T) {
 	h := newKPIHarness(t)
-	h.mustRun(t, golden(t, "shift_scheduled"), golden(t, "coverage_gap_opened"), golden(t, "coverage_gap_opened"), golden(t, "coverage_gap_opened"))
+	h.mustRun(t, golden(t, "shift_scheduled"), golden(t, "coverage_evaluated_partial"), golden(t, "coverage_evaluated_partial"), golden(t, "coverage_evaluated_partial"))
 	if h.observer.count(usecases.OutcomeApplied) != 2 || h.observer.count(usecases.OutcomeDuplicate) != 2 || h.committed() != 4 {
 		t.Fatalf("outcomes = %v, committed %d; want 2 applied, 2 duplicate, 4 committed", h.observer.outcomes, h.committed())
 	}
@@ -107,7 +112,7 @@ func TestADuplicateIsAppliedOnceAndCountedAsOne(t *testing.T) {
 // close before the acceptances, a gap that closes before the one that opened it.
 func TestTheHighestVersionStandsWhateverTheOrderOfArrival(t *testing.T) {
 	inOrder := [][]byte{
-		golden(t, "shift_scheduled"), golden(t, "coverage_gap_opened"), golden(t, "coverage_gap_closed"),
+		golden(t, "shift_scheduled"), golden(t, "coverage_evaluated_partial"), golden(t, "coverage_evaluated_covered"),
 		golden(t, "flex_offer_opened"), golden(t, "flex_offer_accepted"), golden(t, "flex_offer_filled"),
 	}
 	h := newKPIHarness(t)
@@ -153,7 +158,7 @@ func (h *kpiHarness) report(t *testing.T) string {
 // Replaying the whole stream into the same store, as a rebuild or a rewound group does, changes nothing.
 func TestReplayingTheStreamChangesNothing(t *testing.T) {
 	stream := [][]byte{
-		golden(t, "shift_scheduled"), golden(t, "associate_scheduled_late"), golden(t, "coverage_gap_opened"), golden(t, "adherence_missed_no_show"),
+		golden(t, "shift_scheduled"), golden(t, "associate_scheduled_late"), golden(t, "coverage_evaluated_partial"), golden(t, "adherence_missed_no_show"),
 		golden(t, "flex_offer_opened"), golden(t, "flex_offer_filled"), golden(t, "shift_cancelled"),
 	}
 	h := newKPIHarness(t)

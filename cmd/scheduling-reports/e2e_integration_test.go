@@ -33,19 +33,25 @@ func n(m map[string]any, k string) int { return int(m[k].(float64)) }
 
 // The four lists over HTTP, each line the way the recomputation writes it.
 var reportLines = []struct {
-	path string
-	line func(map[string]any) string
+	path, label string
+	line        func(map[string]any) string
 }{
-	{"coverage", func(m map[string]any) string {
-		return fmt.Sprintf("coverage %s %s required=%d published=%d counted=%d", m["shift_date"], m["path_id"], n(m, "required_heads"), n(m, "scheduled_heads"), n(m, "counted_heads"))
+	{"coverage", "coverage", func(m map[string]any) string {
+		return fmt.Sprintf("coverage %s %s required=%d published=%d counted=%d gap_alerts=%d", m["shift_date"], m["path_id"], n(m, "required_heads"), n(m, "scheduled_heads"), n(m, "counted_heads"), n(m, "gap_alerts"))
 	}},
-	{"stability", func(m map[string]any) string {
+	{"overtime/days", "overtime", func(m map[string]any) string {
+		return fmt.Sprintf("overtime %s heads=%d minutes=%d over=%d uncounted=%d", m["shift_date"], n(m, "scheduled_heads"), n(m, "scheduled_minutes"), n(m, "overtime_minutes"), n(m, "heads_without_threshold"))
+	}},
+	{"overtime/weeks", "overtime_week", func(m map[string]any) string {
+		return fmt.Sprintf("overtime_week %s heads=%d minutes=%d over=%d uncounted=%d", m["week_start"], n(m, "scheduled_heads"), n(m, "scheduled_minutes"), n(m, "overtime_minutes"), n(m, "heads_without_threshold"))
+	}},
+	{"stability", "stability", func(m map[string]any) string {
 		return fmt.Sprintf("stability %s added=%d removed=%d", m["week_start"], n(m, "late_added"), n(m, "late_removed"))
 	}},
-	{"adherence", func(m map[string]any) string {
+	{"adherence", "adherence", func(m map[string]any) string {
 		return fmt.Sprintf("adherence %s %s heads=%d no_shows=%d late=%d", m["shift_date"], m["shift_code"], n(m, "scheduled_heads"), n(m, "no_shows"), n(m, "late_starts"))
 	}},
-	{"flex", func(m map[string]any) string {
+	{"flex", "flex", func(m map[string]any) string {
 		return fmt.Sprintf("flex %s vet=%d filled=%d ended_offered=%d ended_accepted=%d vto=%d vto_offered=%d vto_accepted=%d", m["shift_date"], n(m, "vet_offers_opened"),
 			n(m, "vet_offers_filled"), n(m, "vet_ended_heads_offered"), n(m, "vet_ended_heads_accepted"), n(m, "vto_offers_opened"), n(m, "vto_heads_offered"), n(m, "vto_heads_accepted"))
 	}},
@@ -172,7 +178,7 @@ func TestEventsInReportsOutThroughTheTwoProcesses(t *testing.T) {
 	}
 	want := kpistream.Expected(kpistream.SiteA, messages)
 	for _, r := range reportLines {
-		g, w := linesOf(got.String(), r.path+" "), linesOf(want, r.path+" ")
+		g, w := linesOf(got.String(), r.label+" "), linesOf(want, r.label+" ")
 		if g != w || w == "" {
 			t.Errorf("%s over HTTP differs from the recomputation\n--- http\n%s\n--- recomputed\n%s", r.path, g, w)
 		}

@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/claudioed/workforce-scheduling/internal/domain/kpi"
 )
 
 type shiftState struct {
@@ -24,6 +22,8 @@ type assignState struct {
 	start   time.Time
 	missVer int
 	outcome string
+	// minutes is the length of the shift of the assignment and regular the regular shift the site had when it arrived (0: none)
+	minutes, regular int
 }
 
 type offerState struct {
@@ -38,6 +38,10 @@ type covState struct {
 	version        int
 	required, held int
 }
+
+type gapState struct{ version, gap int }
+
+type ruleState struct{ version, regular int }
 
 type event struct {
 	ID, Type string
@@ -71,6 +75,8 @@ func date(s string) time.Time {
 type model struct {
 	shifts  map[string]*shiftState
 	covs    map[[2]string]*covState
+	gaps    map[[2]string]*gapState
+	rules   map[string]*ruleState
 	assigns map[[2]string]*assignState
 	offers  map[string]*offerState
 	late    map[string][2]string // event id -> shift, kind
@@ -78,7 +84,7 @@ type model struct {
 }
 
 func newModel() *model {
-	return &model{shifts: map[string]*shiftState{}, covs: map[[2]string]*covState{}, assigns: map[[2]string]*assignState{},
+	return &model{shifts: map[string]*shiftState{}, covs: map[[2]string]*covState{}, gaps: map[[2]string]*gapState{}, rules: map[string]*ruleState{}, assigns: map[[2]string]*assignState{},
 		offers: map[string]*offerState{}, late: map[string][2]string{}, seen: map[string]bool{}}
 }
 
@@ -92,8 +98,12 @@ func (m *model) fold(raw []byte) {
 	switch e.Type {
 	case "ShiftScheduled", "ShiftCancelled":
 		m.foldShift(e)
-	case "CoverageGapDetected":
+	case "CoverageEvaluated":
 		m.foldCoverage(e)
+	case "CoverageGapDetected":
+		m.foldGap(e)
+	case "WorkRulePolicyChanged":
+		m.foldRule(e)
 	case "AssociateScheduled", "AssociateUnscheduled":
 		m.foldAssignment(e)
 	case "ScheduleAdherenceMissed":
@@ -115,7 +125,22 @@ func (m *model) foldCoverage(e event) {
 	d := e.Data
 	k, v := [2]string{str(d, "scheduled_shift_id"), str(d, "path_id")}, num(d, "version")
 	if c := m.covs[k]; c == nil || v > c.version {
-		m.covs[k] = &covState{version: v, required: num(d, "required_heads"), held: num(d, "published_heads")}
+		m.covs[k] = &covState{version: v, required: num(d, "required_heads"), held: num(d, "scheduled_heads")}
+	}
+}
+
+func (m *model) foldGap(e event) {
+	d := e.Data
+	k, v := [2]string{str(d, "scheduled_shift_id"), str(d, "path_id")}, num(d, "version")
+	if g := m.gaps[k]; g == nil || v > g.version {
+		m.gaps[k] = &gapState{version: v, gap: num(d, "gap_heads")}
+	}
+}
+
+func (m *model) foldRule(e event) {
+	d := e.Data
+	if r := m.rules[str(d, "site")]; r == nil || num(d, "version") > r.version {
+		m.rules[str(d, "site")] = &ruleState{version: num(d, "version"), regular: num(d, "regular_shift_minutes")}
 	}
 }
 
@@ -132,7 +157,13 @@ func (m *model) foldAssignment(e event) {
 	a := m.assignment(str(d, "scheduled_shift_id"), str(d, "associate_id"))
 	if v := num(d, "version"); v > a.version {
 		start, _ := time.Parse(time.RFC3339, str(d, "shift_start"))
+		end, _ := time.Parse(time.RFC3339, str(d, "shift_end"))
 		a.version, a.present, a.start = v, e.Type == "AssociateScheduled", start
+		// the policy held NOW, as the stream is read in the order it arrived in: not the one a report is read under
+		a.minutes, a.regular = int(end.Sub(start)/time.Minute), 0
+		if r := m.rules[str(d, "site")]; r != nil {
+			a.regular = r.regular
+		}
 	}
 	if late, _ := d["late"].(bool); late {
 		kind := "removed"
@@ -177,22 +208,26 @@ func Expected(site string, messages [][]byte) string {
 	for _, raw := range messages {
 		m.fold(raw)
 	}
-	return m.coverage(site) + m.stability(site) + m.adherence(site) + m.flex(site)
+	return m.coverage(site) + m.stability(site) + m.adherence(site) + m.flex(site) + m.overtime(site)
 }
 
 // coverage: per day and path, over the shifts not cancelled.
 func (m *model) coverage(site string) string {
-	cov := map[string][3]int{}
+	cov := map[string][4]int{}
 	for k, c := range m.covs {
 		if s, ok := m.inWindow(k[0], site); ok && !s.cancelled {
 			key := s.date.Format("2006-01-02") + " " + k[1]
 			t := cov[key]
-			cov[key] = [3]int{t[0] + c.required, t[1] + c.held, t[2] + min(c.required, c.held)}
+			alert := 0
+			if g := m.gaps[k]; g != nil && g.gap > 0 {
+				alert = 1
+			}
+			cov[key] = [4]int{t[0] + c.required, t[1] + c.held, t[2] + min(c.required, c.held), t[3] + alert}
 		}
 	}
 	var out strings.Builder
 	for _, k := range sortedKeys(cov) {
-		fmt.Fprintf(&out, "coverage %s required=%d published=%d counted=%d\n", k, cov[k][0], cov[k][1], cov[k][2])
+		fmt.Fprintf(&out, "coverage %s required=%d published=%d counted=%d gap_alerts=%d\n", k, cov[k][0], cov[k][1], cov[k][2], cov[k][3])
 	}
 	return out.String()
 }
@@ -287,23 +322,4 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// Render renders the rows a store answers in the text Expected renders the recomputation in.
-func Render(cov []kpi.CoverageRow, stab []kpi.StabilityRow, adh []kpi.AdherenceRow, flex []kpi.FlexRow) string {
-	var out strings.Builder
-	for _, r := range cov {
-		fmt.Fprintf(&out, "coverage %s %s required=%d published=%d counted=%d\n", r.Date, r.Path, r.Required, r.Published, r.Counted)
-	}
-	for _, r := range stab {
-		fmt.Fprintf(&out, "stability %s added=%d removed=%d\n", r.Week, r.Added, r.Removed)
-	}
-	for _, r := range adh {
-		fmt.Fprintf(&out, "adherence %s %s heads=%d no_shows=%d late=%d\n", r.Date, r.Shift, r.Heads, r.NoShows, r.Late)
-	}
-	for _, r := range flex {
-		fmt.Fprintf(&out, "flex %s vet=%d filled=%d ended_offered=%d ended_accepted=%d vto=%d vto_offered=%d vto_accepted=%d\n", r.Date, r.VetOpened, r.VetFilled,
-			r.VetEndedHeadsOffered, r.VetEndedHeadsAccepted, r.VtoOpened, r.VtoHeadsOffered, r.VtoHeadsAccepted)
-	}
-	return out.String()
 }

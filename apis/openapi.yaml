@@ -668,7 +668,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/SetWorkRulesRequest"
-            example: { max_shift_minutes: 600, min_rest_minutes: 660, max_weekly_minutes: 2880, max_consecutive_days: 6, publish_notice_days: 14 }
+            example: { max_shift_minutes: 600, min_rest_minutes: 660, max_weekly_minutes: 2880, max_consecutive_days: 6, publish_notice_days: 14, regular_shift_minutes: 480 }
       responses:
         "201":
           description: The site had no policy; it is defined at version 1.
@@ -766,6 +766,7 @@ paths:
                     max_weekly_minutes: 2880
                     max_consecutive_days: 6
                     publish_notice_days: 14
+                    regular_shift_minutes: 480
                     version: 1
                     defined_at: "2026-12-01T12:00:00Z"
                     updated_at: "2026-12-01T12:00:00Z"
@@ -3135,6 +3136,7 @@ components:
         max_weekly_minutes: { type: integer, minimum: 60, maximum: 10080, description: "The most minutes one associate works in a week. Never below `max_shift_minutes`. Enforced by the work schedules." }
         max_consecutive_days: { type: integer, minimum: 1, maximum: 31, description: "The most days in a row one associate works. Enforced by the work schedules." }
         publish_notice_days: { type: integer, minimum: 0, maximum: 60, description: "How many days before a shift an amendment of a published schedule counts as late. Used by the work schedules." }
+        regular_shift_minutes: { type: [integer, "null"], minimum: 60, maximum: 960, description: "OPTIONAL. The length of ONE shift, in minutes, up to which its minutes are regular; the minutes of a shift beyond it are overtime in the KPI reports (`GET /reports/summary` of the reports API). Absent or null: the site defines none, and no overtime is computed for it. At least 60 and never above `max_shift_minutes`. An explicit 0 is refused. It is a threshold of a shift, not of a week or a person, and no component enforces it: it only decides what the reports call overtime. The body is a full replace, so a body without it clears it." }
     WorkRules:
       type: object
       required: [site, max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days, version, defined_at, updated_at]
@@ -3145,6 +3147,7 @@ components:
         max_weekly_minutes: { type: integer, description: "Enforced by the work schedules." }
         max_consecutive_days: { type: integer, description: "Enforced by the work schedules." }
         publish_notice_days: { type: integer, description: "Used by the work schedules to flag late amendments." }
+        regular_shift_minutes: { type: [integer, "null"], description: "The length of one shift up to which its minutes are regular, or null when the site defines none. Read by the KPI reports to compute overtime; enforced by nothing." }
         version: { type: integer, format: int64, description: Starts at 1 and grows by one with every effective change. }
         defined_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

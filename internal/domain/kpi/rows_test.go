@@ -77,9 +77,9 @@ func TestCoverageRowFormulas(t *testing.T) {
 func TestCoverageTotalsAreTheSumOfTheRowsAndTheirRatioIsTheRatioOfTheSums(t *testing.T) {
 	d := shared.LocalDate{Year: 2027, Month: 1, Day: 4}
 	var tot kpi.CoverageTotals
-	tot.Add(kpi.CoverageRow{Date: d, Path: "A", Required: 10, Published: 5, Counted: 5})
-	tot.Add(kpi.CoverageRow{Date: d, Path: "B", Required: 10, Published: 20, Counted: 10})
-	if tot.Required != 20 || tot.Published != 25 || tot.Counted != 15 {
+	tot.Add(kpi.CoverageRow{Date: d, Path: "A", Required: 10, Published: 5, Counted: 5, GapAlerts: 1})
+	tot.Add(kpi.CoverageRow{Date: d, Path: "B", Required: 10, Published: 20, Counted: 10, GapAlerts: 2})
+	if tot.Required != 20 || tot.Published != 25 || tot.Counted != 15 || tot.GapAlerts != 3 {
 		t.Fatalf("totals = %+v, want 20 required, 25 published, 15 counted", tot)
 	}
 	// 15 of 20: the surplus of B does not pay for the gap of A.
@@ -189,12 +189,5 @@ func TestWeekStartIsTheMondayOfTheIsoWeek(t *testing.T) {
 	}
 	if got := kpi.WeekStart(shared.LocalDate{Year: 2027, Month: 1, Day: 3}); got != (shared.LocalDate{Year: 2026, Month: 12, Day: 28}) {
 		t.Errorf("Sunday 2027-01-03 belongs to the week of 2026-12-28, got %s", got)
-	}
-}
-
-func TestOvertimeIsNotAvailableAndNamesTheFieldItNeeds(t *testing.T) {
-	o := kpi.OvertimeShare()
-	if o.Available || o.MissingField == "" || o.Reason == "" {
-		t.Fatalf("overtime = %+v: it must say it is not available, why and which field is missing", o)
 	}
 }

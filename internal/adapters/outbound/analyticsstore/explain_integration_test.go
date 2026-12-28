@@ -81,8 +81,12 @@ func seedScale(t *testing.T, pool *pgxpool.Pool) {
 			FROM generate_series(1, 100000) g, generate_series(0, 2) p`,
 		`INSERT INTO kpi_assignments SELECT format('0194f3c2-7b1a-7c3e-8a5d-%s', lpad(to_hex(g), 12, '0')), md5(g::text || '-' || a), true,
 			timestamptz '2025-01-01' + ((g / 20) % 1000) * interval '1 day' + interval '6 hours', 2,
-			CASE WHEN (g + a) % 11 = 0 THEN 'no_show' WHEN (g + a) % 7 = 0 THEN 'late' END, CASE WHEN (g + a) % 11 = 0 OR (g + a) % 7 = 0 THEN 3 ELSE 0 END
+			CASE WHEN (g + a) % 11 = 0 THEN 'no_show' WHEN (g + a) % 7 = 0 THEN 'late' END, CASE WHEN (g + a) % 11 = 0 OR (g + a) % 7 = 0 THEN 3 ELSE 0 END,
+			360 + 60 * ((g + a) % 6), CASE WHEN g % 5 = 0 THEN NULL ELSE 420 + 60 * (g % 2) END
 			FROM generate_series(1, 100000) g, generate_series(0, 4) a`,
+		`INSERT INTO kpi_work_rules SELECT 'S' || lpad(g::text, 2, '0'), CASE WHEN g % 4 = 0 THEN NULL ELSE 480 END, 3 FROM generate_series(0, 19) g`,
+		`INSERT INTO kpi_coverage_gaps SELECT format('0194f3c2-7b1a-7c3e-8a5d-%s', lpad(to_hex(g), 12, '0')), 'P' || p, 'S' || lpad((g % 20)::text, 2, '0'), p, 2
+			FROM generate_series(1, 100000) g, generate_series(0, 2) p`,
 		`INSERT INTO kpi_late_changes SELECT 'late-' || g, format('0194f3c2-7b1a-7c3e-8a5d-%s', lpad(to_hex(1 + g % 100000), 12, '0')), CASE WHEN g % 2 = 0 THEN 'added' ELSE 'removed' END
 			FROM generate_series(1, 100000) g`,
 		`INSERT INTO kpi_flex_offers SELECT 'offer-' || g, 'S' || lpad(((1 + g % 100000) % 20)::text, 2, '0'), format('0194f3c2-7b1a-7c3e-8a5d-%s', lpad(to_hex(1 + g % 100000), 12, '0')),
@@ -143,7 +147,21 @@ func TestEveryReportIsOneStatementPlannedWithoutASeqScanAtAMillionEvents(t *test
 			v, err := r.Adherence(ctx, p)
 			return len(v), err
 		},
-		"flex": func() (int, error) { v, err := r.Flex(ctx, f); return len(v), err },
+		"flex":           func() (int, error) { v, err := r.Flex(ctx, f); return len(v), err },
+		"overtime days":  func() (int, error) { v, err := r.OvertimeDays(ctx, f); return len(v), err },
+		"overtime weeks": func() (int, error) { v, err := r.OvertimeWeeks(ctx, f); return len(v), err },
+		"overtime days page 2": func() (int, error) {
+			p := f
+			p.After = repository.KPICursor{Date: shared.LocalDate{Year: 2025, Month: 6, Day: 4}}
+			v, err := r.OvertimeDays(ctx, p)
+			return len(v), err
+		},
+		"overtime weeks page 2": func() (int, error) {
+			p := f
+			p.After = repository.KPICursor{Date: shared.LocalDate{Year: 2025, Month: 5, Day: 26}}
+			v, err := r.OvertimeWeeks(ctx, p)
+			return len(v), err
+		},
 		"summary": func() (int, error) {
 			_, err := r.Summary(ctx, f)
 			return 1, err
@@ -169,8 +187,33 @@ func TestEveryReportIsOneStatementPlannedWithoutASeqScanAtAMillionEvents(t *test
 			t.Fatalf("%s sent %d statements, want exactly 1", name, len(sqls))
 		}
 		plan := planOf(t, db.writer, sqls[0], args[0])
-		if strings.Contains(plan, "Seq Scan") {
-			t.Errorf("%s reads a table whole:\n%s\n%s", name, sqls[0], plan)
+		if scans := wholeTableScans(plan); len(scans) > 0 {
+			t.Errorf("%s reads a table whole (%v):\n%s\n%s", name, scans, sqls[0], plan)
+		}
+	}
+}
+
+// wholeTableScans are the lines of a plan that read a table whole. The one table that may be read whole is the work rules of the
+// sites: one row per site, a handful in all, which no index can beat (the planner is right to scan it). Every other table is
+// big, and a scan of it is the plan the sensor exists to catch.
+func wholeTableScans(plan string) []string {
+	var out []string
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.Contains(line, "Seq Scan") && !strings.Contains(line, "Seq Scan on kpi_work_rules ") {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return out
+}
+
+func TestOnlyTheWorkRulesOfTheSitesMayBeReadWhole(t *testing.T) {
+	plan := "Nested Loop\n  InitPlan 2\n    ->  Seq Scan on kpi_work_rules  (cost=0.00..1.25 rows=1 width=0)\n      Filter: (site = 'S07'::text)\n"
+	if got := wholeTableScans(plan); len(got) != 0 {
+		t.Errorf("the work rules of the sites were reported: %v", got)
+	}
+	for _, big := range []string{"kpi_assignments", "kpi_shifts", "kpi_consumed_events", "kpi_work_rules_archive"} {
+		if got := wholeTableScans(plan + "    ->  Seq Scan on " + big + "  (cost=0.00..9.00 rows=1 width=0)\n"); len(got) != 1 {
+			t.Errorf("a scan of %s was not reported: %v", big, got)
 		}
 	}
 }
@@ -183,8 +226,10 @@ func TestApplyingAnEventCostsAFixedNumberOfStatementsWhateverTheDatabaseHolds(t 
 	facts := map[string]kpi.Fact{
 		"shift":      kpi.ShiftFact{Shift: shiftA, Site: "S07", Date: day, Code: "S1", Version: 9},
 		"coverage":   kpi.CoverageFact{Site: "S07", Shift: shiftA, Path: "P1", Required: 4, Published: 2, Version: 9},
-		"assignment": kpi.AssignmentFact{Site: "S07", Shift: shiftA, Associate: "A-1", Present: true, Start: start, Version: 9},
-		"late":       kpi.AssignmentFact{Site: "S07", Shift: shiftA, Associate: "A-1", Present: true, Late: true, Start: start, Version: 10},
+		"assignment": kpi.AssignmentFact{Site: "S07", Shift: shiftA, Associate: "A-1", Present: true, Start: start, End: start.Add(8 * time.Hour), Version: 9},
+		"late":       kpi.AssignmentFact{Site: "S07", Shift: shiftA, Associate: "A-1", Present: true, Late: true, Start: start, End: start.Add(8 * time.Hour), Version: 10},
+		"gap":        kpi.GapFact{Site: "S07", Shift: shiftA, Path: "P1", Gap: 2, Version: 9},
+		"rule":       kpi.WorkRuleFact{Site: "S07", Regular: 480, Version: 9},
 		"miss":       kpi.MissFact{Site: "S07", Shift: shiftA, Associate: "A-1", Outcome: kpi.OutcomeLate, Version: 9},
 		"offer":      kpi.OfferFact{Site: "S07", Offer: "x-1", Shift: shiftA, Path: "P1", Kind: kpi.KindVET, Offered: 2, Version: 9},
 	}

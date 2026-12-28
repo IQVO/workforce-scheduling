@@ -45,11 +45,13 @@ func TestAnAssociateRefIsStableOpaqueAndDistinct(t *testing.T) {
 
 func TestFactsAreValidatedAtTheEdge(t *testing.T) {
 	ok := map[string]kpi.Fact{
-		"shift":      kpi.ShiftFact{Shift: shiftID, Site: "WH1", Date: day, Code: "S1", Version: 1},
-		"coverage":   kpi.CoverageFact{Site: "WH1", Shift: shiftID, Path: "PICK", Required: 5, Published: 3, Version: 2},
-		"assignment": kpi.AssignmentFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Present: true, Start: time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC), Version: 4},
-		"miss":       kpi.MissFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Outcome: kpi.OutcomeNoShow, Version: 5},
-		"offer":      kpi.OfferFact{Site: "WH1", Offer: "o-1", Shift: shiftID, Path: "PICK", Kind: kpi.KindVET, Offered: 3, Accepted: 1, Version: 2},
+		"shift":        kpi.ShiftFact{Shift: shiftID, Site: "WH1", Date: day, Code: "S1", Version: 1},
+		"coverage":     kpi.CoverageFact{Site: "WH1", Shift: shiftID, Path: "PICK", Required: 5, Published: 3, Version: 2},
+		"assignment":   kpi.AssignmentFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Present: true, Start: time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC), End: time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC).Add(8 * time.Hour), Version: 4},
+		"gap":          kpi.GapFact{Site: "WH1", Shift: shiftID, Path: "PICK", Gap: 3, Version: 2},
+		"a closed gap": kpi.GapFact{Site: "WH1", Shift: shiftID, Path: "PICK", Version: 1},
+		"miss":         kpi.MissFact{Site: "WH1", Shift: shiftID, Associate: "A-1", Outcome: kpi.OutcomeNoShow, Version: 5},
+		"offer":        kpi.OfferFact{Site: "WH1", Offer: "o-1", Shift: shiftID, Path: "PICK", Kind: kpi.KindVET, Offered: 3, Accepted: 1, Version: 2},
 		// the edges of every rule are good: zero heads, a full offer, the longest id, the first version
 		"coverage at zero":    kpi.CoverageFact{Site: "WH1", Shift: shiftID, Path: "PICK", Version: 1},
 		"a full offer":        kpi.OfferFact{Site: "WH1", Offer: "o-1", Shift: shiftID, Path: "PICK", Kind: kpi.KindVTO, Offered: 1, Accepted: 1, Closed: true, Reason: "FILLED", Version: 1},
@@ -63,6 +65,10 @@ func TestFactsAreValidatedAtTheEdge(t *testing.T) {
 		}
 	}
 	bad := map[string]kpi.Fact{
+		"gap of nobody's site":           kpi.GapFact{Shift: shiftID, Path: "PICK", Version: 1},
+		"gap with no path":               kpi.GapFact{Site: "WH1", Shift: shiftID, Version: 1},
+		"a negative gap":                 kpi.GapFact{Site: "WH1", Shift: shiftID, Path: "PICK", Gap: -1, Version: 1},
+		"gap at version 0":               kpi.GapFact{Site: "WH1", Shift: shiftID, Path: "PICK"},
 		"shift without a site":           kpi.ShiftFact{Shift: shiftID, Date: day, Code: "S1", Version: 1},
 		"shift with a bad id":            kpi.ShiftFact{Shift: "x", Site: "WH1", Date: day, Code: "S1", Version: 1},
 		"shift with no date":             kpi.ShiftFact{Shift: shiftID, Site: "WH1", Code: "S1", Version: 1},

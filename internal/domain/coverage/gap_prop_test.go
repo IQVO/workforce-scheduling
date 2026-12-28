@@ -23,7 +23,7 @@ func TestPropGapEventsFollowTheModel(t *testing.T) {
 		for i := 0; i < steps; i++ {
 			at = at.Add(time.Second)
 			required, published := rapid.IntRange(0, 6).Draw(t, "required"), rapid.IntRange(0, 8).Draw(t, "published")
-			next, _, raise := coverage.Recompute(row, keyA, "WH1", coverage.Measure{Need: need(required, int64(i+1)), Published: published}, at)
+			next, _, raise, _ := coverage.Recompute(row, keyA, "WH1", coverage.Measure{Need: need(required, int64(i+1)), Published: published}, at)
 			gap := max(0, required-published)
 			if next.Gap != gap {
 				t.Fatalf("gap %d, want %d", next.Gap, gap)

@@ -4,6 +4,8 @@
 
 Accepted (2026-12-23).
 
+Amended by ADR 0023: the policy gains one optional value, `regular_shift_minutes`.
+
 ## Context
 
 The shift calendar (ADR 0005) accepts any shift of at most 16 hours. A site has rules that are stricter than that

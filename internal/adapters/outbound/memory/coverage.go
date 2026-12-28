@@ -29,25 +29,23 @@ type projector struct{ s *Store }
 
 // Refresh implements ports.CoverageProjector. The twin holds the whole store for the length of a unit of work, so
 // it takes no row locks; it walks the targets in the byte order of their keys all the same.
-func (p projector) Refresh(ctx context.Context, targets []coverage.Target, at time.Time) (evs []coverage.CoverageGapDetected, err error) {
+func (p projector) Refresh(ctx context.Context, targets []coverage.Target, at time.Time) (evs []coverage.Event, err error) {
 	p.s.locked(ctx, func() {
 		for _, t := range coverage.Normalise(targets) {
-			if ev, raised := p.refresh(t, at); raised {
-				evs = append(evs, ev)
-			}
+			evs = append(evs, p.refresh(t, at)...)
 		}
 	})
 	return evs, nil
 }
 
-func (p projector) refresh(t coverage.Target, at time.Time) (coverage.CoverageGapDetected, bool) {
+func (p projector) refresh(t coverage.Target, at time.Time) []coverage.Event {
 	var prev *coverage.Row
 	if row, ok := p.s.st.coverage[t.Key]; ok {
 		prev = &row
 	}
-	next, _, raise := coverage.Recompute(prev, t.Key, t.Site, p.measure(t.Key), at)
+	next, _, raise, evaluate := coverage.Recompute(prev, t.Key, t.Site, p.measure(t.Key), at)
 	p.s.st.coverage[t.Key] = next
-	return next.Event(at), raise
+	return coverage.Raised(next, evaluate, raise, at)
 }
 
 // measure reads, from the state, what a recompute of the key needs: the plan with the smallest key that names it, the

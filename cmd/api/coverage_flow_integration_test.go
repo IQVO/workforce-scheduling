@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	planTopic    = "warehouse.warehouse-planning.events"
-	planDLQTopic = planTopic + ".dlq"
-	gapType      = "com.warehouse.wms.workforce-scheduling.coverage.CoverageGapDetected"
-	pinnedSpec   = "../../internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml"
+	planTopic     = "warehouse.warehouse-planning.events"
+	planDLQTopic  = planTopic + ".dlq"
+	gapType       = "com.warehouse.wms.workforce-scheduling.coverage.CoverageGapDetected"
+	evaluatedType = "com.warehouse.wms.workforce-scheduling.coverage.CoverageEvaluated"
+	pinnedSpec    = "../../internal/adapters/inbound/kafka/testdata/warehouse-planning.asyncapi.yaml"
 )
 
 // producerExample returns a copy of an example of the producer's own pinned contract: the events of this flow are the
@@ -181,40 +182,69 @@ func TestTheCoverageFollowsThePlansAndTheRosterThroughKafkaAndPostgres(t *testin
 	r.redeliveries(run, stale, dup)
 	r.legacyAndPoison(t, run, counters{unmatched: unmatched, poison: poison}, unmatchedBefore, dlqMark)
 
-	assertGapEvents(t, decodeMessages(t, kafkatest.ReadFrom(t, events.TopicEvents, mark, 9, 90*time.Second)), r.a)
+	assertGapEvents(t, decodeMessages(t, kafkatest.ReadFrom(t, events.TopicEvents, mark, 14, 90*time.Second)), r.a)
 	eventually(t, "the outbox to drain", 30*time.Second, func() bool { return unpublished(t, pool) == 0 })
-	if got := kafkatest.EndOffset(t, events.TopicEvents); got != mark+9 {
-		t.Fatalf("the topic grew by %d messages, want exactly 9: a draft, a redelivery, a stale version and a legacy plan announce nothing", got-mark)
+	if got := kafkatest.EndOffset(t, events.TopicEvents); got != mark+14 {
+		t.Fatalf("the topic grew by %d messages, want exactly 14: a draft, a redelivery, a stale version and a legacy plan announce nothing", got-mark)
 	}
 }
 
-// assertGapEvents checks the nine messages the flow caused: the coverage events in order with the gap they announce and a
-// version that grows with every change of the row, among the schedule events of the roster commands.
+// assertGapEvents checks the fourteen messages the flow caused: the coverage events of the key in order, each evaluation of the
+// heads followed by the gap it says (five pairs, one per change of the row that the gap announced), and the roster events
+// between them, a publication, two assignments and an unassignment.
 func assertGapEvents(t *testing.T, got []wireEvent, shift string) {
 	t.Helper()
-	type want struct {
-		typ      string
-		gap, ver float64
+	key := "WH1/" + shift + "/PICK"
+	var coverageEvents []wireEvent
+	var others []string
+	for _, e := range got {
+		if e.Key == key && (e.Type == gapType || e.Type == evaluatedType) {
+			coverageEvents = append(coverageEvents, e)
+			continue
+		}
+		others = append(others, e.Type)
 	}
-	steps := []want{
-		{gapType, 2, 1}, {schedulePublishedType, 0, 0}, {associateScheduledType, 0, 0}, {gapType, 1, 3},
-		{associateScheduledType, 0, 0}, {gapType, 0, 4}, {associateUnscheduledTyp, 0, 0}, {gapType, 1, 5}, {gapType, 0, 6},
+	if want := []string{schedulePublishedType, associateScheduledType, associateScheduledType, associateUnscheduledTyp}; strings.Join(others, ",") != strings.Join(want, ",") {
+		t.Errorf("the roster events = %v, want %v", others, want)
+	}
+	steps := []struct{ gap, ver float64 }{{2, 1}, {1, 3}, {0, 4}, {1, 5}, {0, 6}}
+	if len(coverageEvents) != 2*len(steps) {
+		t.Fatalf("the coverage events of %s = %d, want %d (an evaluation and a gap for each of %d changes)", key, len(coverageEvents), 2*len(steps), len(steps))
 	}
 	for i, w := range steps {
-		e := got[i]
-		if e.Type != w.typ {
-			t.Errorf("message %d is %s, want %s", i, e.Type, w.typ)
+		ev, gap := coverageEvents[2*i], coverageEvents[2*i+1]
+		if ev.Type != evaluatedType || gap.Type != gapType {
+			t.Errorf("change %d: %s then %s, want the evaluation then the gap", i, ev.Type, gap.Type)
 			continue
 		}
-		if w.typ != gapType {
-			continue
-		}
-		wantKey := "WH1/" + shift + "/PICK"
-		if e.Key != wantKey || e.Subject != wantKey || e.Data["gap_heads"] != w.gap || e.Data["version"] != w.ver || e.Data["scheduled_shift_id"] != shift ||
-			e.Data["path_id"] != "PICK" || e.Data["site"] != "WH1" || e.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageGapDetected:v1" || e.Data["occurred_at"] != e.Time {
-			t.Errorf("message %d = %+v, want gap %v at version %v keyed %s", i, e, w.gap, w.ver, wantKey)
+		assertEvaluation(t, i, ev, key, shift, w.ver)
+		assertGap(t, i, gap, key, shift, w.gap, w.ver)
+		if gap.Data["gap_heads"] != max(0, ev.Data["required_heads"].(float64)-ev.Data["scheduled_heads"].(float64)) {
+			t.Errorf("change %d: the gap %v is not the required heads less the scheduled ones in %v", i, gap.Data["gap_heads"], ev.Data)
 		}
 	}
+}
+
+func assertEvaluation(t *testing.T, i int, ev wireEvent, key, shift string, version float64) {
+	t.Helper()
+	counted := min(ev.Data["scheduled_heads"].(float64), ev.Data["required_heads"].(float64))
+	if ev.Subject != key || ev.Data["version"] != version || ev.Data["counted_heads"] != counted || ev.Data["occurred_at"] != ev.Time ||
+		ev.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageEvaluated:v1" || !sameCoverageKey(ev, shift) {
+		t.Errorf("change %d: evaluation %+v, want version %v keyed %s counting min(scheduled, required)", i, ev, version, key)
+	}
+}
+
+func assertGap(t *testing.T, i int, gap wireEvent, key, shift string, heads, version float64) {
+	t.Helper()
+	if gap.Subject != key || gap.Data["gap_heads"] != heads || gap.Data["version"] != version || gap.Data["occurred_at"] != gap.Time ||
+		gap.DataSchema != "urn:warehouse:workforce-scheduling:events:CoverageGapDetected:v1" || !sameCoverageKey(gap, shift) {
+		t.Errorf("change %d: gap %+v, want gap %v at version %v keyed %s", i, gap, heads, version, key)
+	}
+}
+
+// sameCoverageKey: the data of a coverage event names the site, the shift and the path its key is made of.
+func sameCoverageKey(e wireEvent, shift string) bool {
+	return e.Data["site"] == "WH1" && e.Data["scheduled_shift_id"] == shift && e.Data["path_id"] == "PICK"
 }
 
 // counters are the baselines of the outcome counters taken before the flow.

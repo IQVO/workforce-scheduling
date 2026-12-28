@@ -42,12 +42,15 @@ type SetWorkRulesCmd struct {
 	MaxWeeklyMinutes   int
 	MaxConsecutiveDays int
 	PublishNoticeDays  int
+	// RegularShiftMinutes is optional: zero leaves the site without a regular shift.
+	RegularShiftMinutes int
 }
 
 func (c SetWorkRulesCmd) rules() rules.Rules {
 	return rules.Rules{
 		MaxShiftMinutes: c.MaxShiftMinutes, MinRestMinutes: c.MinRestMinutes, MaxWeeklyMinutes: c.MaxWeeklyMinutes,
 		MaxConsecutiveDays: c.MaxConsecutiveDays, PublishNoticeDays: c.PublishNoticeDays,
+		RegularShiftMinutes: c.RegularShiftMinutes,
 	}
 }
 
@@ -184,7 +187,7 @@ func toRulesView(p *rules.WorkRulePolicy) views.WorkRulesView {
 	return views.WorkRulesView{
 		Site: p.Site().String(), MaxShiftMinutes: r.MaxShiftMinutes, MinRestMinutes: r.MinRestMinutes,
 		MaxWeeklyMinutes: r.MaxWeeklyMinutes, MaxConsecutiveDays: r.MaxConsecutiveDays, PublishNoticeDays: r.PublishNoticeDays,
-		Version: int64(p.Version()), DefinedAt: p.DefinedAt().UTC().Format(time.RFC3339), UpdatedAt: p.UpdatedAt().UTC().Format(time.RFC3339),
+		RegularShiftMinutes: r.RegularShiftMinutes, Version: int64(p.Version()), DefinedAt: p.DefinedAt().UTC().Format(time.RFC3339), UpdatedAt: p.UpdatedAt().UTC().Format(time.RFC3339),
 	}
 }
 

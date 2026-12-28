@@ -4,6 +4,8 @@
 
 Accepted (2026-12-27).
 
+Amended by ADR 0023: the coverage is read from `CoverageEvaluated` (point 14 is closed), the overtime share is available per site (KPI 5), and the projector reads `WorkRulePolicyChanged` and `CoverageEvaluated` too (point 9).
+
 ## Context
 
 Planners and the console ask the same few questions of the roster: is the plan covered, how often did it change late, how many

@@ -95,10 +95,14 @@ paths:
         - `gap_heads` = `required_heads - counted_heads`; `surplus_heads` = `scheduled_heads - counted_heads`.
         - `coverage` = `counted_heads / required_heads`, a number in [0, 1], `null` where `required_heads` is 0.
 
-        **Population.** The projection learns a requirement only from `CoverageGapDetected`, which this service raises when the gap of
-        a shift and path CHANGES; a key whose first computation had no gap raises nothing. So the report covers the shifts and paths
-        that announced a gap at least once (and then every change, to zero included): a shift covered from the first moment is
-        absent, and the figure reads lower than the whole roster's. Cancelled shifts are left out. Figures are aggregates of heads.
+        - `gap_alerts`: how many of the shifts and paths of the row have an OPEN gap announcement, that is, whose last
+          `CoverageGapDetected` (the alert, the highest version wins) says the gap is above zero. It counts alerts, not heads.
+
+        **Population.** The coverage is read from `CoverageEvaluated`, which this service raises whenever the required heads or the
+        scheduled heads of a shift and path change, on the first computation of a key and for a fully covered key as well: a shift
+        covered from the first moment is in the report, at 100%. A key that requires nothing and has nothing scheduled raises
+        nothing, and a shift this service announced before it raised `CoverageEvaluated` shows nothing until its next recompute.
+        Cancelled shifts are left out. Figures are aggregates of heads.
       tags: [Reports]
       parameters:
         - { $ref: "#/components/parameters/Site" }
@@ -114,7 +118,7 @@ paths:
               schema: { $ref: "#/components/schemas/CoveragePage" }
               example:
                 items:
-                  - { shift_date: "2027-01-04", path_id: PICK, required_heads: 30, scheduled_heads: 27, counted_heads: 24, gap_heads: 6, surplus_heads: 3, coverage: 0.8 }
+                  - { shift_date: "2027-01-04", path_id: PICK, required_heads: 30, scheduled_heads: 27, counted_heads: 24, gap_heads: 6, surplus_heads: 3, coverage: 0.8, gap_alerts: 1 }
                 nextCursor: eyJkIjoiMjAyNy0wMS0wNCIsImsiOiJQSUNLIn0
         "400": { $ref: "#/components/responses/BadRequest" }
         "422": { $ref: "#/components/responses/Unprocessable" }
@@ -238,21 +242,97 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/overtime/days:
+    get:
+      operationId: getOvertimeDaysReport
+      summary: Overtime of scheduled heads per shift date
+      description: |
+        The overtime of the site's PUBLISHED rosters, one row per `shift_date`, ordered by date (ADR 0023). **It is a daily threshold
+        and nothing else.** A head scheduled on a shift is regular up to the site's `regular_shift_minutes` (an optional value of its
+        work rules) and overtime beyond it:
+
+        - `scheduled_heads`: the standing assignments of shifts that stand (cancelled shifts left out) for which the site had a
+          regular shift when the assignment was projected.
+        - `scheduled_minutes`: the sum, over those heads, of the length of their shift (end minus start of its window, breaks
+          included, as the work rules measure a shift).
+        - `overtime_minutes`: the sum, over those heads, of `max(0, shift minutes - regular_shift_minutes)`.
+        - `overtime_share` = `overtime_minutes / scheduled_minutes`, a number in [0, 1], `null` where `scheduled_minutes` is 0.
+        - `heads_without_threshold`: the assignments projected while the site defined no regular shift. They are in neither minutes
+          figure: there is no overtime to speak of for them.
+
+        The regular shift is the one IN EFFECT WHEN THE ASSIGNMENT WAS PROJECTED, never the one of the day a report is read: a
+        later change of the work rules does not rewrite what was projected, and a replay of the stream from offset 0 in the same
+        order lands on the same figures (an assignment whose event is replayed under a newer policy is read under that policy).
+
+        **What it is not.** It is not a weekly overtime: that would need the weekly sum of each associate, which this projection
+        keeps no trace of by design (no per-associate series, by design), and it is not a statement about any person. Weekly
+        overtime is out of scope. Figures are aggregates of heads and minutes.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page of days.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OvertimeDayPage" }
+              example:
+                items:
+                  - { shift_date: "2027-01-04", scheduled_heads: 40, scheduled_minutes: 19200, overtime_minutes: 1200, heads_without_threshold: 0, overtime_share: 0.0625 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /reports/overtime/weeks:
+    get:
+      operationId: getOvertimeWeeksReport
+      summary: Overtime of scheduled heads per ISO week
+      description: |
+        The figures of `GET /reports/overtime/days` summed per ISO week (`week_start` is its Monday), ordered by week, with the same
+        formulas: `overtime_share` is the ratio of the sums, never the mean of the daily shares. The week is the week of the shift's
+        date; a week cut by the window holds only the shift dates inside it. The threshold stays the one of a SHIFT: this is the sum
+        of the overtime of the days of a week, not an overtime of the week. Figures are aggregates of heads and minutes.
+      tags: [Reports]
+      parameters:
+        - { $ref: "#/components/parameters/Site" }
+        - { $ref: "#/components/parameters/From" }
+        - { $ref: "#/components/parameters/To" }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: One page of weeks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OvertimeWeekPage" }
+              example:
+                items:
+                  - { week_start: "2027-01-04", scheduled_heads: 280, scheduled_minutes: 134400, overtime_minutes: 8400, heads_without_threshold: 0, overtime_share: 0.0625 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /reports/summary:
     get:
       operationId: getSummaryReport
       summary: Every KPI of one site over a window, as sums
       description: |
-        The five workforce KPIs of the site over the window, each the SUM of the rows of its report (the totals equal the sum of the
+        The workforce KPIs of the site over the window, each the SUM of the rows of its report (the totals equal the sum of the
         parts, and a rate is the ratio of the sums, never the mean of the rates). It takes no `limit` or `cursor`: it is one object.
 
         - `coverage`, `stability`, `adherence` and `flex`: the totals of `GET /reports/coverage`, `/stability`, `/adherence` and
           `/flex` over the same site and window, with the formulas of those routes.
         - `as_of`: the instant the adherence took as now, to say which shifts had started.
-        - `overtime`: the overtime share of scheduled hours (scheduled minutes above the site's regular threshold over scheduled
-          minutes) is NOT AVAILABLE: the work rules of a site (`WorkRulePolicyChanged`) carry a weekly maximum that the roster never lets
-          a week pass and no regular threshold, so nothing in this service's events says where overtime begins. `available` is false
-          and `missing_field` names the field that would make it computable; no figure is invented from the maximum.
+        - `overtime`: the totals of `GET /reports/overtime/days`, with the daily threshold of that route (weekly overtime is out of
+          scope). It is AVAILABLE FOR A SITE that has heads counted under a regular shift in the window or defines one now
+          (`regular_shift_minutes` of its work rules). A site that defines none has `available: false`, `sites_included: 0`, the
+          `reason` `no-regular-threshold` and the `missing_field` that would make it computable, and a `null` share: no figure is
+          invented from the maximum shift. The answer is per site, never a global flag, and `sites_included` says how many sites the
+          figure covers (this report is of one site: 1 or 0).
 
         All figures are aggregates.
       tags: [Reports]
@@ -387,7 +467,7 @@ components:
     CoverageRow:
       type: object
       description: The coverage of one site-day on one path, summed over the shifts of the day. An aggregate of heads.
-      required: [shift_date, path_id, required_heads, scheduled_heads, counted_heads, gap_heads, surplus_heads, coverage]
+      required: [shift_date, path_id, required_heads, scheduled_heads, counted_heads, gap_heads, surplus_heads, coverage, gap_alerts]
       properties:
         shift_date: { type: string, format: date }
         path_id: { type: string, description: The process path. }
@@ -397,6 +477,7 @@ components:
         gap_heads: { type: integer, minimum: 0, description: "`required_heads - counted_heads`." }
         surplus_heads: { type: integer, minimum: 0, description: "`scheduled_heads - counted_heads`." }
         coverage: { $ref: "#/components/schemas/Rate", description: "`counted_heads / required_heads`." }
+        gap_alerts: { type: integer, minimum: 0, description: The shifts and paths of the row whose last gap announcement is open (an alert count, not heads). }
     CoveragePage:
       type: object
       required: [items]
@@ -469,8 +550,9 @@ components:
     CoverageTotals:
       type: object
       description: The sum of the coverage rows of the window.
-      required: [required_heads, scheduled_heads, counted_heads, gap_heads, surplus_heads, coverage]
+      required: [required_heads, scheduled_heads, counted_heads, gap_heads, surplus_heads, coverage, gap_alerts]
       properties:
+        gap_alerts: { type: integer, minimum: 0 }
         required_heads: { type: integer, minimum: 0 }
         scheduled_heads: { type: integer, minimum: 0 }
         counted_heads: { type: integer, minimum: 0 }
@@ -496,14 +578,58 @@ components:
         no_show_rate: { $ref: "#/components/schemas/Rate" }
         late_rate: { $ref: "#/components/schemas/Rate" }
         miss_rate: { $ref: "#/components/schemas/Rate" }
+    OvertimeFigures:
+      type: object
+      description: The overtime of a set of shifts, as counts of heads and minutes. A daily threshold of a shift, never of a person.
+      required: [scheduled_heads, scheduled_minutes, overtime_minutes, heads_without_threshold, overtime_share]
+      properties:
+        scheduled_heads: { type: integer, minimum: 0, description: The standing assignments counted under a regular shift. }
+        scheduled_minutes: { type: integer, minimum: 0, description: The length of the shifts of those heads, summed. }
+        overtime_minutes: { type: integer, minimum: 0, description: "Per head `max(0, shift minutes - regular shift)`, summed." }
+        heads_without_threshold: { type: integer, minimum: 0, description: The assignments projected while the site defined no regular shift; in neither minutes figure. }
+        overtime_share: { $ref: "#/components/schemas/Rate", description: "`overtime_minutes / scheduled_minutes`." }
+    OvertimeDayRow:
+      description: The overtime of one site-day.
+      allOf:
+        - { $ref: "#/components/schemas/OvertimeFigures" }
+        - type: object
+          required: [shift_date]
+          properties:
+            shift_date: { type: string, format: date }
+    OvertimeDayPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/OvertimeDayRow" } }
+        nextCursor: { type: string, description: Absent on the last page. }
+    OvertimeWeekRow:
+      description: The overtime of one site-week.
+      allOf:
+        - { $ref: "#/components/schemas/OvertimeFigures" }
+        - type: object
+          required: [week_start]
+          properties:
+            week_start: { type: string, format: date, description: The Monday of the ISO week. }
+    OvertimeWeekPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/OvertimeWeekRow" } }
+        nextCursor: { type: string, description: Absent on the last page. }
     Overtime:
       type: object
-      description: The overtime share of scheduled hours, which this service cannot compute from its own events.
-      required: [available, reason, missing_field]
+      description: The overtime of one site over the window, and whether it is available for the site. The figures are those of `OvertimeFigures`, spelled out here so that a consumer that pinned the summary reads the same properties as before.
+      required: [available, sites_included, reason, missing_field, scheduled_heads, scheduled_minutes, overtime_minutes, heads_without_threshold, overtime_share]
       properties:
-        available: { type: boolean, description: Always false today. }
-        reason: { type: string }
-        missing_field: { type: string, description: The field of an event that would make the figure computable. }
+        available: { type: boolean, description: False for a site that has no heads counted under a regular shift and defines none. }
+        sites_included: { type: integer, minimum: 0, maximum: 1, description: How many sites the figure covers; this report is of one site, so 1 or 0. }
+        reason: { type: string, description: "`no-regular-threshold` when the figure is not available; the empty string otherwise (a string in every answer, as it always was)." }
+        missing_field: { type: string, description: The field of the work rules that would make the figure computable; the empty string when it is available. }
+        scheduled_heads: { type: integer, minimum: 0, description: The standing assignments counted under a regular shift. }
+        scheduled_minutes: { type: integer, minimum: 0, description: The length of the shifts of those heads, summed. }
+        overtime_minutes: { type: integer, minimum: 0, description: "Per head `max(0, shift minutes - regular shift)`, summed." }
+        heads_without_threshold: { type: integer, minimum: 0, description: The assignments projected while the site defined no regular shift; in neither minutes figure. }
+        overtime_share: { $ref: "#/components/schemas/Rate", description: "`overtime_minutes / scheduled_minutes`." }
     Summary:
       type: object
       description: Every KPI of one site over a window, as the sums of the rows of the reports.

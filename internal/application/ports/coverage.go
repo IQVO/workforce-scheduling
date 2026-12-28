@@ -21,9 +21,11 @@ type CoverageProjector interface {
 	// its target) from what the store holds at that moment: the heads of the published and of the draft schedules
 	// whose assignments name the path, the plan that names the key and the site of the shift. It locks the rows in
 	// the byte order of their keys, so two writers never wait for each other in a circle, and returns, in the order
-	// of the keys, the events of the rows whose gap is news (coverage.ShouldRaise). It appends none: the caller
-	// puts them on the outbox in the same unit of work.
-	Refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.CoverageGapDetected, error)
+	// of the keys, the events of the rows that are news: for each row its CoverageEvaluated when the heads it requires or
+	// the heads scheduled on its path changed (the first computation of a key included, a covered key included), then its
+	// CoverageGapDetected when its gap is news (coverage.ShouldRaise). A recompute that changes neither returns nothing.
+	// It appends none: the caller puts them on the outbox in the same unit of work.
+	Refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.Event, error)
 }
 
 // RequirementCopy keeps the local copy of warehouse-planning's labour plans, one per (site, shift id, path).

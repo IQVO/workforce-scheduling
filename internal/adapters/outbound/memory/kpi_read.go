@@ -85,6 +85,9 @@ func (s *KPIStore) coverageRows(f repository.KPIFilter) []kpi.CoverageRow {
 		groups[g].Required += c.Required
 		groups[g].Published += c.Published
 		groups[g].Counted += kpi.Counted(c.Required, c.Published)
+		if gap, ok := s.gaps[k]; ok && gap.Gap > 0 {
+			groups[g].GapAlerts++
+		}
 	}
 	var rows []kpi.CoverageRow
 	for _, k := range page(sortedKeys(groups), f) {
@@ -221,6 +224,10 @@ func (s *KPIStore) Summary(_ context.Context, f repository.KPIFilter) (kpi.Summa
 	for _, r := range s.flexRows(f) {
 		sum.Flex.Add(r)
 	}
+	for _, r := range s.overtimeRows(f, false) {
+		sum.Overtime.Add(r)
+	}
+	sum.RegularDefined = s.rules[f.Site].Regular > 0
 	return sum, nil
 }
 

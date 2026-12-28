@@ -80,7 +80,7 @@ func kpiCoverageCases() []kpiCase {
 
 func (h *kpiHarness) assign(n int, associate string, present, late bool, start time.Time, version int64) {
 	h.t.Helper()
-	h.apply(kpi.AssignmentFact{Site: h.site, Shift: kpiShift(n), Associate: shared.AssociateId(associate), Present: present, Late: late, Start: start, Version: version})
+	h.apply(kpi.AssignmentFact{Site: h.site, Shift: kpiShift(n), Associate: shared.AssociateId(associate), Present: present, Late: late, Start: start, End: start.Add(8 * time.Hour), Version: version})
 }
 
 func (h *kpiHarness) miss(n int, associate string, outcome kpi.Outcome, version int64) {
@@ -110,7 +110,7 @@ func kpiStabilityCases() []kpiCase {
 			h.shift(1, 0, "S1", 1, false)
 			h.assign(1, "A-1", true, true, start, 5)
 			h.assign(1, "A-1", false, true, start, 4) // older: no state change, still a late change that happened
-			a := kpi.AssignmentFact{Site: h.site, Shift: kpiShift(1), Associate: "A-9", Present: true, Late: true, Start: start, Version: 1}
+			a := kpi.AssignmentFact{Site: h.site, Shift: kpiShift(1), Associate: "A-9", Present: true, Late: true, Start: start, End: start.Add(8 * time.Hour), Version: 1}
 			h.applyAs("redelivered", a)
 			h.applyAs("redelivered", a)
 			kpiFail(t, "stability", h.stability(h.filter(0, 6)), []kpi.StabilityRow{{Week: KPIDay, Added: 2, Removed: 1}})
@@ -120,7 +120,7 @@ func kpiStabilityCases() []kpiCase {
 			kpiFail(t, "before the shift", h.stability(h.filter(0, 6)), nil)
 			h.shift(1, 0, "S1", 1, false)
 			h.apply(kpi.ShiftFact{Shift: kpiShift(2), Site: "WH2", Date: KPIDay, Code: "S1", Version: 1})
-			h.apply(kpi.AssignmentFact{Site: "WH2", Shift: kpiShift(2), Associate: "A-1", Present: true, Late: true, Start: start, Version: 2})
+			h.apply(kpi.AssignmentFact{Site: "WH2", Shift: kpiShift(2), Associate: "A-1", Present: true, Late: true, Start: start, End: start.Add(8 * time.Hour), Version: 2})
 			h.shift(3, 30, "S1", 1, false)
 			h.assign(3, "A-1", true, true, start, 2)
 			kpiFail(t, "stability", h.stability(h.filter(0, 6)), []kpi.StabilityRow{{Week: KPIDay, Added: 1}})
@@ -257,6 +257,7 @@ func kpiPagesAddUp(t *testing.T, h *kpiHarness) {
 
 func kpiSummaryIsTheSum(t *testing.T, h *kpiHarness) {
 	start := time.Date(2027, 1, 4, 6, 0, 0, 0, time.UTC)
+	h.rule(480, 1)
 	for d := range 3 {
 		h.shift(d+1, d*3, "S1", 1, false)
 		h.plan(d+1, "PICK", 6, 4+d, 1)
@@ -279,11 +280,15 @@ func kpiSummaryIsTheSum(t *testing.T, h *kpiHarness) {
 	for _, r := range h.flex(f) {
 		want.Flex.Add(r)
 	}
+	for _, r := range h.overtimeDays(f) {
+		want.Overtime.Add(r)
+	}
+	want.RegularDefined = true
 	got := h.summary(f)
 	if got != want {
 		t.Fatalf("summary %+v, want the sum of the rows %+v", got, want)
 	}
-	if got.Coverage.Required != 18 || got.Adherence.Heads != 6 || got.Stability.Added != 3 || got.Flex.VetOpened != 3 {
+	if got.Coverage.Required != 18 || got.Adherence.Heads != 6 || got.Stability.Added != 3 || got.Flex.VetOpened != 3 || got.Overtime.Heads != 6 || got.Overtime.ScheduledMinutes != 6*480 {
 		t.Fatalf("summary %+v does not hold what the facts said", got)
 	}
 }

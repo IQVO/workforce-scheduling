@@ -40,8 +40,10 @@ func seededReports(t *testing.T) http.Handler {
 	for i, f := range []kpi.Fact{
 		kpi.ShiftFact{Shift: reportShift, Site: "WH1", Date: day, Code: "DAY", Version: 1},
 		kpi.CoverageFact{Site: "WH1", Shift: reportShift, Path: "PICK", Required: 10, Published: 8, Version: 1},
-		kpi.AssignmentFact{Site: "WH1", Shift: reportShift, Associate: "EMP-1", Present: true, Late: true, Start: start, Version: 1},
-		kpi.AssignmentFact{Site: "WH1", Shift: reportShift, Associate: "EMP-2", Present: true, Start: start, Version: 1},
+		kpi.GapFact{Site: "WH1", Shift: reportShift, Path: "PICK", Gap: 2, Version: 1},
+		kpi.WorkRuleFact{Site: "WH1", Regular: 420, Version: 1},
+		kpi.AssignmentFact{Site: "WH1", Shift: reportShift, Associate: "EMP-1", Present: true, Late: true, Start: start, End: start.Add(8 * time.Hour), Version: 1},
+		kpi.AssignmentFact{Site: "WH1", Shift: reportShift, Associate: "EMP-2", Present: true, Start: start, End: start.Add(8 * time.Hour), Version: 1},
 		kpi.MissFact{Site: "WH1", Shift: reportShift, Associate: "EMP-2", Outcome: kpi.OutcomeNoShow, Version: 1},
 		kpi.MissFact{Site: "WH1", Shift: reportShift, Associate: "EMP-1", Outcome: kpi.OutcomeLate, Version: 1},
 		kpi.OfferFact{Site: "WH1", Offer: "o1", Shift: reportShift, Path: "PICK", Kind: kpi.KindVET, Offered: 2, Accepted: 2, Closed: true, Reason: "FILLED", Version: 3},
@@ -82,7 +84,7 @@ func TestTheCoverageReportAnswersTheHeadsAsAggregatesWithTheFleetHeaders(t *test
 	h := seededReports(t)
 	rec, body := getReport(t, h, "/reports/coverage?"+window)
 	row := body["items"].([]any)[0].(map[string]any)
-	want := map[string]any{"shift_date": "2027-01-04", "path_id": "PICK", "required_heads": 10.0, "scheduled_heads": 8.0, "counted_heads": 8.0, "gap_heads": 2.0, "surplus_heads": 0.0, "coverage": 0.8}
+	want := map[string]any{"shift_date": "2027-01-04", "path_id": "PICK", "required_heads": 10.0, "scheduled_heads": 8.0, "counted_heads": 8.0, "gap_heads": 2.0, "surplus_heads": 0.0, "coverage": 0.8, "gap_alerts": 1.0}
 	if rec.Code != 200 || !reflect.DeepEqual(row, want) {
 		t.Errorf("coverage = %d %v, want %v", rec.Code, row, want)
 	}
@@ -111,17 +113,43 @@ func TestTheStabilityAndFreshnessReportsAnswerTheWeekAndTheLag(t *testing.T) {
 	}
 }
 
-func TestTheSummaryNamesTheOvertimeShareAsNotAvailableAndTheMissingField(t *testing.T) {
+func TestTheSummaryAnswersTheOvertimeShareOfTheSiteAndHowManySitesItCovers(t *testing.T) {
 	_, body := getReport(t, seededReports(t), "/reports/summary?"+window)
 	o := body["overtime"].(map[string]any)
-	if o["available"] != false || o["missing_field"] == "" || o["reason"] == "" {
-		t.Errorf("overtime = %v", o)
+	want := map[string]any{"available": true, "sites_included": 1.0, "reason": "", "missing_field": "", "scheduled_heads": 2.0,
+		"scheduled_minutes": 960.0, "overtime_minutes": 120.0, "heads_without_threshold": 0.0, "overtime_share": 0.125}
+	if !reflect.DeepEqual(o, want) {
+		t.Errorf("overtime = %v, want %v", o, want)
 	}
 	if body["as_of"] != "2027-01-20T12:00:00Z" || body["site"] != "WH1" {
 		t.Errorf("summary = %v", body)
 	}
-	if cov := body["coverage"].(map[string]any); cov["coverage"] != 0.8 {
+	if cov := body["coverage"].(map[string]any); cov["coverage"] != 0.8 || cov["gap_alerts"] != 1.0 {
 		t.Errorf("coverage totals = %v", cov)
+	}
+}
+
+// A site that defines no regular shift is not available, for that site only: the answer names the reason and the field, and
+// never a figure; another site of the same service is available.
+func TestASiteWithoutARegularShiftIsNotAvailableAndNamesTheFieldItNeeds(t *testing.T) {
+	_, body := getReport(t, seededReports(t), "/reports/summary?site=WH2&from=2027-01-01&to=2027-01-31")
+	o := body["overtime"].(map[string]any)
+	if o["available"] != false || o["reason"] != "no-regular-threshold" || o["missing_field"] == nil || o["sites_included"] != 0.0 || o["overtime_share"] != nil || o["scheduled_minutes"] != 0.0 {
+		t.Errorf("overtime = %v", o)
+	}
+}
+
+func TestTheOvertimeReportsAnswerTheDayAndTheWeekAsAggregates(t *testing.T) {
+	h := seededReports(t)
+	day := firstRow(t, h, "/reports/overtime/days")
+	wantDay := map[string]any{"shift_date": "2027-01-04", "scheduled_heads": 2.0, "scheduled_minutes": 960.0, "overtime_minutes": 120.0, "heads_without_threshold": 0.0, "overtime_share": 0.125}
+	if !reflect.DeepEqual(day, wantDay) {
+		t.Errorf("day = %v, want %v", day, wantDay)
+	}
+	week := firstRow(t, h, "/reports/overtime/weeks")
+	wantWeek := map[string]any{"week_start": "2027-01-04", "scheduled_heads": 2.0, "scheduled_minutes": 960.0, "overtime_minutes": 120.0, "heads_without_threshold": 0.0, "overtime_share": 0.125}
+	if !reflect.DeepEqual(week, wantWeek) {
+		t.Errorf("week = %v, want %v", week, wantWeek)
 	}
 }
 
@@ -328,6 +356,12 @@ func (f failingReader) Adherence(context.Context, repository.KPIFilter) ([]kpi.A
 func (f failingReader) Flex(context.Context, repository.KPIFilter) ([]kpi.FlexRow, error) {
 	return nil, f.err
 }
+func (f failingReader) OvertimeDays(context.Context, repository.KPIFilter) ([]kpi.OvertimeRow, error) {
+	return nil, f.err
+}
+func (f failingReader) OvertimeWeeks(context.Context, repository.KPIFilter) ([]kpi.OvertimeRow, error) {
+	return nil, f.err
+}
 func (f failingReader) Summary(context.Context, repository.KPIFilter) (kpi.Summary, error) {
 	return kpi.Summary{}, f.err
 }
@@ -347,7 +381,7 @@ func TestATransientRefusalOfTheDatabaseIsA503WithRetryAfter(t *testing.T) {
 		"an unexpected failure":   {&pgconn.PgError{Code: "XX000", Message: "secret-detail"}, 500},
 	} {
 		h := inboundhttp.NewReportsRouter(&inboundhttp.ReportsServer{Reports: &usecases.KPIReports{Reader: failingReader{c.err}, Clock: memory.NewFixedClock(reportsNow)}})
-		for _, path := range []string{"coverage", "stability", "adherence", "flex", "summary"} {
+		for _, path := range []string{"coverage", "stability", "adherence", "flex", "overtime/days", "overtime/weeks", "summary"} {
 			rec, body := getReport(t, h, "/reports/"+path+"?"+window)
 			if rec.Code != c.status || (c.status == 503) != (rec.Header().Get("Retry-After") != "") || strings.Contains(rec.Body.String(), "secret-detail") || body["type"] == nil {
 				t.Errorf("%s, %s = %d %v (Retry-After %q)", name, path, rec.Code, body, rec.Header().Get("Retry-After"))

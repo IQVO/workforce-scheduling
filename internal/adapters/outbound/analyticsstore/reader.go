@@ -28,8 +28,10 @@ func NewReader(pool *pgxpool.Pool) *Reader { return &Reader{pool: pool} }
 // and joins what the report counts through the key of that table's index; a cursor is a lower bound on the date and a row
 // comparison on the key, so a page costs the page and not the window after it.
 const (
-	coverageSQL = `SELECT s.shift_date, c.path_id, sum(c.required_heads)::int, sum(c.published_heads)::int, sum(least(c.published_heads, c.required_heads))::int
+	coverageSQL = `SELECT s.shift_date, c.path_id, sum(c.required_heads)::int, sum(c.published_heads)::int, sum(least(c.published_heads, c.required_heads))::int,
+			count(*) FILTER (WHERE g.gap_heads > 0)::int
 		FROM kpi_shifts s JOIN kpi_coverage c ON c.scheduled_shift_id = s.scheduled_shift_id AND c.site = s.site
+			LEFT JOIN kpi_coverage_gaps g ON g.scheduled_shift_id = c.scheduled_shift_id AND g.path_id = c.path_id
 		WHERE s.site = $1 AND s.shift_date BETWEEN $2::date AND $3::date AND s.shift_date >= $4::date AND NOT s.cancelled
 			AND (s.shift_date, c.path_id) > ($4::date, $5::text)
 		GROUP BY s.shift_date, c.path_id ORDER BY s.shift_date, c.path_id LIMIT $6`
@@ -56,8 +58,9 @@ const (
 	summarySQL = `WITH shifts AS (SELECT scheduled_shift_id, site, shift_date, shift_code, cancelled FROM kpi_shifts
 			WHERE site = $1 AND shift_date BETWEEN $2::date AND $3::date),
 		cov AS (SELECT coalesce(sum(c.required_heads), 0)::int AS required, coalesce(sum(c.published_heads), 0)::int AS published,
-				coalesce(sum(least(c.published_heads, c.required_heads)), 0)::int AS counted
-			FROM shifts s JOIN kpi_coverage c ON c.scheduled_shift_id = s.scheduled_shift_id AND c.site = s.site WHERE NOT s.cancelled),
+				coalesce(sum(least(c.published_heads, c.required_heads)), 0)::int AS counted, count(*) FILTER (WHERE g.gap_heads > 0)::int AS gap_alerts
+			FROM shifts s JOIN kpi_coverage c ON c.scheduled_shift_id = s.scheduled_shift_id AND c.site = s.site
+				LEFT JOIN kpi_coverage_gaps g ON g.scheduled_shift_id = c.scheduled_shift_id AND g.path_id = c.path_id WHERE NOT s.cancelled),
 		stab AS (SELECT count(*) FILTER (WHERE l.kind = 'added')::int AS added, count(*) FILTER (WHERE l.kind = 'removed')::int AS removed
 			FROM shifts s JOIN kpi_late_changes l ON l.scheduled_shift_id = s.scheduled_shift_id),
 		adh AS (SELECT count(*)::int AS heads, count(*) FILTER (WHERE a.miss_outcome = 'no_show')::int AS no_shows, count(*) FILTER (WHERE a.miss_outcome = 'late')::int AS late
@@ -67,10 +70,17 @@ const (
 				coalesce(sum(o.heads_accepted) FILTER (WHERE o.kind = 'VET' AND o.close_reason IS NOT NULL), 0)::int AS vet_accepted,
 				count(*) FILTER (WHERE o.kind = 'VTO')::int AS vto_opened,
 				coalesce(sum(o.heads_offered) FILTER (WHERE o.kind = 'VTO'), 0)::int AS vto_offered, coalesce(sum(o.heads_accepted) FILTER (WHERE o.kind = 'VTO'), 0)::int AS vto_accepted
-			FROM shifts s JOIN kpi_flex_offers o ON o.scheduled_shift_id = s.scheduled_shift_id AND o.site = s.site)
-		SELECT cov.required, cov.published, cov.counted, stab.added, stab.removed, adh.heads, adh.no_shows, adh.late,
-			flx.vet_opened, flx.vet_filled, flx.vet_offered, flx.vet_accepted, flx.vto_opened, flx.vto_offered, flx.vto_accepted
-		FROM cov, stab, adh, flx`
+			FROM shifts s JOIN kpi_flex_offers o ON o.scheduled_shift_id = s.scheduled_shift_id AND o.site = s.site),
+		ot AS (SELECT count(*) FILTER (WHERE a.regular_minutes IS NOT NULL)::int AS heads,
+				coalesce(sum(a.shift_minutes) FILTER (WHERE a.regular_minutes IS NOT NULL), 0)::int AS scheduled,
+				coalesce(sum(greatest(0, a.shift_minutes - a.regular_minutes)) FILTER (WHERE a.regular_minutes IS NOT NULL), 0)::int AS overtime,
+				count(*) FILTER (WHERE a.regular_minutes IS NULL)::int AS uncounted
+			FROM shifts s JOIN kpi_assignments a ON a.scheduled_shift_id = s.scheduled_shift_id WHERE NOT s.cancelled AND a.present),
+		rule AS (SELECT EXISTS (SELECT 1 FROM kpi_work_rules WHERE site = $1 AND regular_shift_minutes IS NOT NULL) AS defined)
+		SELECT cov.required, cov.published, cov.counted, cov.gap_alerts, stab.added, stab.removed, adh.heads, adh.no_shows, adh.late,
+			flx.vet_opened, flx.vet_filled, flx.vet_offered, flx.vet_accepted, flx.vto_opened, flx.vto_offered, flx.vto_accepted,
+			ot.heads, ot.scheduled, ot.overtime, ot.uncounted, rule.defined
+		FROM cov, stab, adh, flx, ot, rule`
 	lastEventSQL = `SELECT event_time FROM kpi_consumed_events ORDER BY event_time DESC LIMIT 1`
 )
 
@@ -134,7 +144,7 @@ func (r *Reader) Coverage(ctx context.Context, f repository.KPIFilter) ([]kpi.Co
 		var date time.Time
 		var path string
 		var row kpi.CoverageRow
-		err := rs.Scan(&date, &path, &row.Required, &row.Published, &row.Counted)
+		err := rs.Scan(&date, &path, &row.Required, &row.Published, &row.Counted, &row.GapAlerts)
 		row.Date, row.Path = localDay(date), shared.QualificationName(path)
 		return row, err
 	})
@@ -191,9 +201,10 @@ func (r *Reader) Summary(ctx context.Context, f repository.KPIFilter) (kpi.Summa
 	s := kpi.Summary{Site: f.Site, Window: f.Window}
 	var flex kpi.FlexRow
 	err := r.pool.QueryRow(ctx, summarySQL, f.Site.String(), f.Window.From.String(), f.Window.To.String(), f.AsOf).Scan(
-		&s.Coverage.Required, &s.Coverage.Published, &s.Coverage.Counted, &s.Stability.Added, &s.Stability.Removed,
+		&s.Coverage.Required, &s.Coverage.Published, &s.Coverage.Counted, &s.Coverage.GapAlerts, &s.Stability.Added, &s.Stability.Removed,
 		&s.Adherence.Heads, &s.Adherence.NoShows, &s.Adherence.Late,
-		&flex.VetOpened, &flex.VetFilled, &flex.VetEndedHeadsOffered, &flex.VetEndedHeadsAccepted, &flex.VtoOpened, &flex.VtoHeadsOffered, &flex.VtoHeadsAccepted)
+		&flex.VetOpened, &flex.VetFilled, &flex.VetEndedHeadsOffered, &flex.VetEndedHeadsAccepted, &flex.VtoOpened, &flex.VtoHeadsOffered, &flex.VtoHeadsAccepted,
+		&s.Overtime.Heads, &s.Overtime.ScheduledMinutes, &s.Overtime.OvertimeMinutes, &s.Overtime.UncountedHeads, &s.RegularDefined)
 	s.Flex = kpi.FlexTotals{FlexRow: flex}
 	return s, err
 }

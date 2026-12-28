@@ -52,8 +52,8 @@ func TestMigration0004StepsDownAndUpWithoutTouchingTheRest(t *testing.T) {
 	defer func() { _, _ = m.Close() }()
 	// changed because: migrations 0005 to 0011 are applied on top of 0004, so 0004 is eight steps from the top;
 	// the steps that undo them come first and the work rule, work schedule and coverage tables must be gone with them.
-	if err := m.Steps(-8); err != nil {
-		t.Fatalf("eight steps down: %v", err)
+	if err := m.Steps(-10); err != nil {
+		t.Fatalf("ten steps down: %v", err)
 	}
 	conn, ctx := connect(t, dsn)
 	for _, table := range []string{"work_profiles", "work_profile_qualifications", "work_rule_policies"} {

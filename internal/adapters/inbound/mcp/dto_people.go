@@ -46,17 +46,27 @@ type workRulesOut struct {
 	MaxWeeklyMinutes   int    `json:"max_weekly_minutes"`
 	MaxConsecutiveDays int    `json:"max_consecutive_days"`
 	PublishNoticeDays  int    `json:"publish_notice_days"`
-	Version            int64  `json:"version"`
-	DefinedAt          string `json:"defined_at"`
-	UpdatedAt          string `json:"updated_at"`
+	// RegularShiftMinutes is null when the site defines none.
+	RegularShiftMinutes *int   `json:"regular_shift_minutes"`
+	Version             int64  `json:"version"`
+	DefinedAt           string `json:"defined_at"`
+	UpdatedAt           string `json:"updated_at"`
 }
 
 func toWorkRules(v views.WorkRulesView) workRulesOut {
 	return workRulesOut{
 		Site: v.Site, MaxShiftMinutes: v.MaxShiftMinutes, MinRestMinutes: v.MinRestMinutes, MaxWeeklyMinutes: v.MaxWeeklyMinutes,
-		MaxConsecutiveDays: v.MaxConsecutiveDays, PublishNoticeDays: v.PublishNoticeDays, Version: v.Version,
-		DefinedAt: v.DefinedAt, UpdatedAt: v.UpdatedAt,
+		MaxConsecutiveDays: v.MaxConsecutiveDays, PublishNoticeDays: v.PublishNoticeDays, RegularShiftMinutes: optionalMinutes(v.RegularShiftMinutes),
+		Version: v.Version, DefinedAt: v.DefinedAt, UpdatedAt: v.UpdatedAt,
 	}
+}
+
+// optionalMinutes is a number the site may not define: zero is none, which a tool answers as null.
+func optionalMinutes(v int) *int {
+	if v == 0 {
+		return nil
+	}
+	return &v
 }
 
 func workRulesPage(p views.WorkRulesPage) pageOut[workRulesOut] {

@@ -33,12 +33,13 @@ type coverageRowBody struct {
 	GapHeads       int      `json:"gap_heads"`
 	SurplusHeads   int      `json:"surplus_heads"`
 	Coverage       *float64 `json:"coverage"`
+	GapAlerts      int      `json:"gap_alerts"`
 }
 
 func toCoverageRowBody(r kpi.CoverageRow) coverageRowBody {
 	v, ok := r.Coverage()
 	return coverageRowBody{ShiftDate: r.Date.String(), PathID: r.Path.String(), RequiredHeads: r.Required, ScheduledHeads: r.Published,
-		CountedHeads: r.Counted, GapHeads: r.Gap(), SurplusHeads: r.Surplus(), Coverage: share(v, ok)}
+		CountedHeads: r.Counted, GapHeads: r.Gap(), SurplusHeads: r.Surplus(), Coverage: share(v, ok), GapAlerts: r.GapAlerts}
 }
 
 type coverageTotalsBody struct {
@@ -48,6 +49,7 @@ type coverageTotalsBody struct {
 	GapHeads       int      `json:"gap_heads"`
 	SurplusHeads   int      `json:"surplus_heads"`
 	Coverage       *float64 `json:"coverage"`
+	GapAlerts      int      `json:"gap_alerts"`
 }
 
 type stabilityRowBody struct {
@@ -127,11 +129,59 @@ func toFlexRowBody(r kpi.FlexRow) flexRowBody {
 	return flexRowBody{ShiftDate: r.Date.String(), flexBody: toFlexFigures(r)}
 }
 
-// overtimeBody says the overtime share is not available and names the field that is missing; it never carries a figure.
+// overtimeFigures are the overtime of a day, a week or a window: heads and minutes of the scheduled assignments, never a person.
+type overtimeFigures struct {
+	ScheduledHeads        int      `json:"scheduled_heads"`
+	ScheduledMinutes      int      `json:"scheduled_minutes"`
+	OvertimeMinutes       int      `json:"overtime_minutes"`
+	HeadsWithoutThreshold int      `json:"heads_without_threshold"`
+	OvertimeShare         *float64 `json:"overtime_share"`
+}
+
+func toOvertimeFigures(heads, scheduled, overtime, uncounted int, v float64, ok bool) overtimeFigures {
+	return overtimeFigures{ScheduledHeads: heads, ScheduledMinutes: scheduled, OvertimeMinutes: overtime, HeadsWithoutThreshold: uncounted, OvertimeShare: share(v, ok)}
+}
+
+type overtimeDayBody struct {
+	ShiftDate string `json:"shift_date"`
+	overtimeFigures
+}
+
+type overtimeWeekBody struct {
+	WeekStart string `json:"week_start"`
+	overtimeFigures
+}
+
+func rowFigures(r kpi.OvertimeRow) overtimeFigures {
+	v, ok := r.Share()
+	return toOvertimeFigures(r.Heads, r.ScheduledMinutes, r.OvertimeMinutes, r.UncountedHeads, v, ok)
+}
+
+func toOvertimeDayBody(r kpi.OvertimeRow) overtimeDayBody {
+	return overtimeDayBody{ShiftDate: r.Date.String(), overtimeFigures: rowFigures(r)}
+}
+
+func toOvertimeWeekBody(r kpi.OvertimeRow) overtimeWeekBody {
+	return overtimeWeekBody{WeekStart: r.Date.String(), overtimeFigures: rowFigures(r)}
+}
+
+// overtimeBody is the overtime of the summary: its figures, whether it is available for the site, how many sites it covers (the
+// summary is of one site: 1, or 0 when the site defines no regular shift) and, when it is not, why and which field is missing.
 type overtimeBody struct {
-	Available    bool   `json:"available"`
-	Reason       string `json:"reason"`
-	MissingField string `json:"missing_field"`
+	Available     bool   `json:"available"`
+	SitesIncluded int    `json:"sites_included"`
+	Reason        string `json:"reason"`
+	MissingField  string `json:"missing_field"`
+	overtimeFigures
+}
+
+func toOvertimeBody(t kpi.OvertimeTotals, definedNow bool) overtimeBody {
+	a := t.Availability(definedNow)
+	v, ok := t.Share()
+	return overtimeBody{
+		Available: a.Available, SitesIncluded: a.SitesIncluded, Reason: a.Reason, MissingField: a.MissingField,
+		overtimeFigures: toOvertimeFigures(t.Heads, t.ScheduledMinutes, t.OvertimeMinutes, t.UncountedHeads, v, ok),
+	}
 }
 
 type summaryBody struct {
@@ -152,16 +202,15 @@ func toSummaryBody(s usecases.KPISummary) summaryBody {
 	ns, nsOK := t.Adherence.NoShowRate()
 	lt, ltOK := t.Adherence.LateRate()
 	ms, msOK := t.Adherence.MissRate()
-	o := kpi.OvertimeShare()
 	return summaryBody{
 		Site: t.Site.String(), From: t.Window.From.String(), To: t.Window.To.String(), AsOf: s.AsOf.UTC().Format(time.RFC3339),
 		Coverage: coverageTotalsBody{RequiredHeads: t.Coverage.Required, ScheduledHeads: t.Coverage.Published, CountedHeads: t.Coverage.Counted,
-			GapHeads: t.Coverage.Gap(), SurplusHeads: t.Coverage.Surplus(), Coverage: share(cov, covOK)},
+			GapHeads: t.Coverage.Gap(), SurplusHeads: t.Coverage.Surplus(), Coverage: share(cov, covOK), GapAlerts: t.Coverage.GapAlerts},
 		Stability: stabilityTotalsBody{LateAdded: t.Stability.Added, LateRemoved: t.Stability.Removed, LateChanges: t.Stability.LateChanges()},
 		Adherence: adherenceTotalsBody{ScheduledHeads: t.Adherence.Heads, NoShows: t.Adherence.NoShows, LateStarts: t.Adherence.Late,
 			NoShowRate: share(ns, nsOK), LateRate: share(lt, ltOK), MissRate: share(ms, msOK)},
 		Flex:     toFlexFigures(t.Flex.FlexRow),
-		Overtime: overtimeBody{Available: o.Available, Reason: o.Reason, MissingField: o.MissingField},
+		Overtime: toOvertimeBody(t.Overtime, t.RegularDefined),
 	}
 }
 

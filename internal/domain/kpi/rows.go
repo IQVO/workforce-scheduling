@@ -51,6 +51,8 @@ type CoverageRow struct {
 	Required  int
 	Published int
 	Counted   int
+	// GapAlerts is how many of the keys of the row have an open gap announcement (CoverageGapDetected whose last word is a gap).
+	GapAlerts int
 }
 
 // Gap is the heads still missing: required minus counted, never negative.
@@ -63,13 +65,14 @@ func (r CoverageRow) Surplus() int { return r.Published - r.Counted }
 func (r CoverageRow) Coverage() (float64, bool) { return Ratio(r.Counted, r.Required) }
 
 // CoverageTotals is the sum of coverage rows.
-type CoverageTotals struct{ Required, Published, Counted int }
+type CoverageTotals struct{ Required, Published, Counted, GapAlerts int }
 
 // Add folds a row in.
 func (t *CoverageTotals) Add(r CoverageRow) {
 	t.Required += r.Required
 	t.Published += r.Published
 	t.Counted += r.Counted
+	t.GapAlerts += r.GapAlerts
 }
 
 // Gap, Surplus and Coverage are the formulas of CoverageRow over the sums.
@@ -176,22 +179,7 @@ type Summary struct {
 	Stability StabilityTotals
 	Adherence AdherenceTotals
 	Flex      FlexTotals
-}
-
-// Unavailable is a KPI this context cannot compute from its own events: it says so and names the field that is missing.
-type Unavailable struct {
-	Available    bool
-	Reason       string
-	MissingField string
-}
-
-// OvertimeShare is the overtime share of scheduled hours: scheduled minutes above the regular threshold of the site's work
-// rules, over scheduled minutes. The work rules of a site (WorkRulePolicyChanged) carry the longest shift, the rest, the
-// WEEKLY MAXIMUM, the consecutive days and the notice, and the roster refuses any week above the maximum: no event says
-// where regular time ends and overtime begins, so the figure is not available and is not invented from the maximum.
-func OvertimeShare() Unavailable {
-	return Unavailable{
-		Reason:       "the work rules of a site carry a weekly maximum the roster never lets a week pass, and no regular threshold: nothing says where overtime begins",
-		MissingField: "regular_weekly_minutes on WorkRulePolicyChanged (the minutes of a week above which scheduled time is overtime)",
-	}
+	Overtime  OvertimeTotals
+	// RegularDefined is whether the site's work rules define a regular shift now.
+	RegularDefined bool
 }

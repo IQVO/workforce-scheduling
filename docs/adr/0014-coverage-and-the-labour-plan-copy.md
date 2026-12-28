@@ -4,6 +4,8 @@
 
 Accepted (2026-12-24).
 
+Amended by ADR 0023: the coverage row also announces how covered it is, with `CoverageEvaluated`; `CoverageGapDetected` is unchanged.
+
 ## Context
 
 The work schedule (ADR 0013) says who works which shift. Nothing says whether that is enough. warehouse-planning decides

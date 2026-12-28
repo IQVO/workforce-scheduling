@@ -25,10 +25,10 @@ func NewCoverageProjector(pool *pgxpool.Pool) *CoverageProjector {
 }
 
 // coverageColumns is a coverage row as the statements below return it.
-const coverageColumns = `scheduled_shift_id::text, path_id, site, required_heads, required_version, published_heads, draft_heads, gap_heads, site_mismatch, last_gap_announced, version, updated_at`
+const coverageColumns = `scheduled_shift_id::text, path_id, site, required_heads, required_version, published_heads, draft_heads, gap_heads, site_mismatch, last_gap_announced, version, updated_at, evaluated_required, evaluated_published`
 
 // coverageColumnsOfC is the same columns of the alias c, for a statement that has another source of the same names.
-const coverageColumnsOfC = `c.scheduled_shift_id::text, c.path_id, c.site, c.required_heads, c.required_version, c.published_heads, c.draft_heads, c.gap_heads, c.site_mismatch, c.last_gap_announced, c.version, c.updated_at`
+const coverageColumnsOfC = `c.scheduled_shift_id::text, c.path_id, c.site, c.required_heads, c.required_version, c.published_heads, c.draft_heads, c.gap_heads, c.site_mismatch, c.last_gap_announced, c.version, c.updated_at, c.evaluated_required, c.evaluated_published`
 
 // measureCTE measures the keys of $1 (shift ids), $2 (paths) and $3 (the sites to create a missing row with) in one
 // pass: the plan with the smallest key that names each, the assignments of its shift on its path counted by the
@@ -73,37 +73,53 @@ const lockRows = `SELECT 1 FROM coverage
 WHERE (scheduled_shift_id, path_id) IN (SELECT t.shift::uuid, t.path FROM unnest($1::text[], $2::text[]) AS t(shift, path))
 ORDER BY scheduled_shift_id, path_id FOR UPDATE`
 
-// recompute is the ONE statement that counts from the assignment table: it measures the keys and rewrites, with
-// the version bumped, every row whose facts differ from what it holds. A row that did not change is not written.
+// factsDiffer is the test of a row against its measure: whether anything the row says moved (the announcements and the
+// version are not facts). mismatchNow is whether the plan is of another site than the shift, which is never evaluated.
+const (
+	factsDiffer = `(c.site, c.required_heads, c.required_version, c.published_heads, c.draft_heads, c.gap_heads, c.site_mismatch) IS DISTINCT FROM
+	(COALESCE(m.need_site, c.site), m.required, m.required_version, m.published, m.draft, GREATEST(0, m.required - m.published),
+	 m.shift_site IS NOT NULL AND m.shift_site <> COALESCE(m.need_site, c.site))`
+	mismatchNow = `(m.shift_site IS NOT NULL AND m.shift_site <> COALESCE(m.need_site, c.site))`
+)
+
+// recompute is the ONE statement that counts from the assignment table: it measures the keys and rewrites, with the version
+// bumped, every row whose facts differ from what it holds. A row whose facts did not change keeps its version and its time; it
+// is still returned when its evaluation is news (it never was evaluated, or the heads it requires or the heads scheduled on its
+// path differ from the last evaluation), so that the caller announces it.
 const recompute = measureCTE + `
 UPDATE coverage c SET
 	site = COALESCE(m.need_site, c.site), required_heads = m.required, required_version = m.required_version,
 	published_heads = m.published, draft_heads = m.draft, gap_heads = GREATEST(0, m.required - m.published),
 	site_mismatch = m.shift_site IS NOT NULL AND m.shift_site <> COALESCE(m.need_site, c.site),
-	version = c.version + 1, updated_at = $4
+	version = CASE WHEN ` + factsDiffer + ` THEN c.version + 1 ELSE c.version END,
+	updated_at = CASE WHEN ` + factsDiffer + ` THEN $4 ELSE c.updated_at END
 FROM m
 WHERE c.scheduled_shift_id = m.shift AND c.path_id = m.path
-AND (c.site, c.required_heads, c.required_version, c.published_heads, c.draft_heads, c.gap_heads, c.site_mismatch) IS DISTINCT FROM
-	(COALESCE(m.need_site, c.site), m.required, m.required_version, m.published, m.draft, GREATEST(0, m.required - m.published),
-	 m.shift_site IS NOT NULL AND m.shift_site <> COALESCE(m.need_site, c.site))
-RETURNING ` + coverageColumnsOfC
+AND (` + factsDiffer + ` OR (NOT ` + mismatchNow + ` AND (c.evaluated_required, c.evaluated_published) IS DISTINCT FROM (m.required, m.published)))
+RETURNING ` + coverageColumnsOfC + `
 
-// announce records the gap of the events raised as the last one announced.
+`
+
+// announce records the gap of the events raised as the last one announced, and recordEvaluated the heads of the evaluations raised.
 const announce = `UPDATE coverage c SET last_gap_announced = u.gap
 FROM unnest($1::text[], $2::text[], $3::int[]) AS u(shift, path, gap)
+WHERE c.scheduled_shift_id = u.shift::uuid AND c.path_id = u.path`
+
+const recordEvaluated = `UPDATE coverage c SET evaluated_required = u.required, evaluated_published = u.published
+FROM unnest($1::text[], $2::text[], $3::int[], $4::int[]) AS u(shift, path, required, published)
 WHERE c.scheduled_shift_id = u.shift::uuid AND c.path_id = u.path`
 
 // Refresh implements ports.CoverageProjector with four statements in the transaction of the caller (or of its own,
 // when there is none): it creates the missing rows, locks the rows in key order, recomputes the stale ones with one
 // statement and records the gap of the events it raises. A caller refreshes once per unit of work: two refreshes of
 // overlapping sets in one transaction could take the locks of the second after the first transaction waited on them.
-func (p *CoverageProjector) Refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.CoverageGapDetected, error) {
+func (p *CoverageProjector) Refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.Event, error) {
 	targets = coverage.Normalise(targets)
 	if len(targets) == 0 {
 		return nil, nil
 	}
 	if _, ok := pgtx.From(ctx); !ok {
-		var evs []coverage.CoverageGapDetected
+		var evs []coverage.Event
 		err := NewUnitOfWork(p.pool).Do(ctx, func(ctx context.Context) (err error) {
 			evs, err = p.refresh(ctx, targets, at)
 			return err
@@ -113,7 +129,7 @@ func (p *CoverageProjector) Refresh(ctx context.Context, targets []coverage.Targ
 	return p.refresh(ctx, targets, at)
 }
 
-func (p *CoverageProjector) refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.CoverageGapDetected, error) {
+func (p *CoverageProjector) refresh(ctx context.Context, targets []coverage.Target, at time.Time) ([]coverage.Event, error) {
 	q := queryFor(ctx, p.pool)
 	shifts, paths, sites := make([]string, len(targets)), make([]string, len(targets)), make([]string, len(targets))
 	for i, t := range targets {
@@ -149,24 +165,36 @@ func touched(created, updated []coverage.Row) []coverage.Row {
 	return out
 }
 
-// announce decides, row by row in key order, whether the gap is news, records it and returns the events.
-func (p *CoverageProjector) announce(ctx context.Context, q querier, rows []coverage.Row, at time.Time) ([]coverage.CoverageGapDetected, error) {
+// announce decides, row by row in key order, whether the evaluation and the gap are news, records them and returns the events
+// (for a row its evaluation, then its gap).
+func (p *CoverageProjector) announce(ctx context.Context, q querier, rows []coverage.Row, at time.Time) ([]coverage.Event, error) {
 	sortRows(rows)
-	var evs []coverage.CoverageGapDetected
+	var evs []coverage.Event
 	var shifts, paths []string
 	var gaps []int32
+	var evShifts, evPaths []string
+	var required, scheduled []int32
 	for _, r := range rows {
-		if !coverage.ShouldRaise(r.Gap, r.Announced, r.LastGap, r.SiteMismatch) {
-			continue
+		evaluate := r.ShouldEvaluate()
+		raise := coverage.ShouldRaise(r.Gap, r.Announced, r.LastGap, r.SiteMismatch)
+		evs = append(evs, coverage.Raised(r, evaluate, raise, at)...)
+		if evaluate {
+			evShifts, evPaths = append(evShifts, r.Key.Shift.String()), append(evPaths, r.Key.Path.String())
+			required, scheduled = append(required, int32(r.Required)), append(scheduled, int32(r.Published)) //nolint:gosec // heads are non-negative int32 columns
 		}
-		evs = append(evs, r.Event(at))
-		shifts, paths, gaps = append(shifts, r.Key.Shift.String()), append(paths, r.Key.Path.String()), append(gaps, int32(r.Gap)) //nolint:gosec // a gap is a non-negative int32 column
+		if raise {
+			shifts, paths, gaps = append(shifts, r.Key.Shift.String()), append(paths, r.Key.Path.String()), append(gaps, int32(r.Gap)) //nolint:gosec // a gap is a non-negative int32 column
+		}
 	}
-	if len(evs) == 0 {
-		return nil, nil
+	if len(evShifts) > 0 {
+		if _, err := q.Exec(ctx, recordEvaluated, evShifts, evPaths, required, scheduled); err != nil {
+			return nil, fmt.Errorf("record the evaluated coverage: %w", classifyStoreError(err))
+		}
 	}
-	if _, err := q.Exec(ctx, announce, shifts, paths, gaps); err != nil {
-		return nil, fmt.Errorf("record the announced gaps: %w", err)
+	if len(shifts) > 0 {
+		if _, err := q.Exec(ctx, announce, shifts, paths, gaps); err != nil {
+			return nil, fmt.Errorf("record the announced gaps: %w", err)
+		}
 	}
 	return evs, nil
 }
@@ -193,7 +221,7 @@ func scanCoverage(row pgx.Row) (coverage.Row, error) {
 	var r coverage.Row
 	var shift, path, site string
 	var last *int32
-	if err := row.Scan(&shift, &path, &site, &r.Required, &r.RequiredVersion, &r.Published, &r.Draft, &r.Gap, &r.SiteMismatch, &last, &r.Version, &r.UpdatedAt); err != nil {
+	if err := row.Scan(&shift, &path, &site, &r.Required, &r.RequiredVersion, &r.Published, &r.Draft, &r.Gap, &r.SiteMismatch, &last, &r.Version, &r.UpdatedAt, &r.EvaluatedRequired, &r.EvaluatedPublished); err != nil {
 		return coverage.Row{}, fmt.Errorf("read a coverage row: %w", err)
 	}
 	r.Key = coverage.Key{Shift: shared.ScheduledShiftId(shift), Path: shared.QualificationName(path)}
